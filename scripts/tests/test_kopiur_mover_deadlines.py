@@ -26,10 +26,10 @@ def mover_labels(app):
 
 
 class MoverDeadlineTests(unittest.TestCase):
-    def mutated_deadline(self, key, value, namespace='arrs', manager='kopiur'):
+    def mutated_job(self, key, value, namespace='arrs', manager='kopiur', name='deadline-fixture'):
         job = {
             'apiVersion': 'batch/v1', 'kind': 'Job',
-            'metadata': {'name': 'deadline-fixture', 'namespace': namespace,
+            'metadata': {'name': name, 'namespace': namespace,
                          'labels': {'app.kubernetes.io/managed-by': manager,
                                     PREFIX + key: value}},
             'spec': {'activeDeadlineSeconds': 172800,
@@ -54,7 +54,32 @@ class MoverDeadlineTests(unittest.TestCase):
             )
             documents = [json.loads(line) for line in parsed.stdout.splitlines() if line.strip()]
             self.assertEqual(len(documents), 1)
-            return documents[0]['spec']['activeDeadlineSeconds']
+            return documents[0]
+
+    def mutated_deadline(self, key, value, namespace='arrs', manager='kopiur'):
+        return self.mutated_job(key, value, namespace, manager)['spec']['activeDeadlineSeconds']
+
+    def test_bazarr_quick_placement_is_soft_and_specific(self):
+        for name, app, expected in (
+            ('bazarr-vfy-q-fixture', 'bazarr', True),
+            ('bazarr-vfy-d-fixture', 'bazarr', False),
+            ('sonarr-vfy-q-fixture', 'sonarr', False),
+        ):
+            with self.subTest(name=name):
+                spec = self.mutated_job('verify', app, name=name)['spec']
+                self.assertEqual(spec['activeDeadlineSeconds'], 3600)
+                pod = spec['template']['spec']
+                if expected:
+                    self.assertEqual(pod['affinity'], {'nodeAffinity': {
+                        'preferredDuringSchedulingIgnoredDuringExecution': [{
+                            'weight': 100, 'preference': {'matchExpressions': [{
+                                'key': 'kubernetes.io/hostname', 'operator': 'NotIn',
+                                'values': ['k8s-rhea'],
+                            }]},
+                        }],
+                    }})
+                else:
+                    self.assertNotIn('affinity', pod)
 
     def test_cohort_job_types_are_capped(self):
         for app in APPS:

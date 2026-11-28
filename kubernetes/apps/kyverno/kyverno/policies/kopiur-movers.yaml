@@ -217,6 +217,34 @@ spec:
       patchStrategicMerge:
         spec:
           activeDeadlineSeconds: 3600
+  # Bazarr quick verification uses a node-local cache. Prefer a different node
+  # when available rather than competing with Rhea's saturated /var disk.
+  - name: prefer-bazarr-quick-verify-away-from-rhea
+    match:
+      any:
+      - resources:
+          kinds: ["batch/v1/Job"]
+          namespaces: ["arrs"]
+          names: ["bazarr-vfy-q-*"]
+          operations: ["CREATE"]
+          selector:
+            matchLabels:
+              app.kubernetes.io/managed-by: kopiur
+              kopiur.home-operations.com/verify: bazarr
+    mutate:
+      patchStrategicMerge:
+        spec:
+          template:
+            spec:
+              +(affinity):
+                nodeAffinity:
+                  preferredDuringSchedulingIgnoredDuringExecution:
+                  - weight: 100
+                    preference:
+                      matchExpressions:
+                      - key: kubernetes.io/hostname
+                        operator: NotIn
+                        values: ["k8s-rhea"]
   - name: cap-media-kopiur-movers
     match:
       any:

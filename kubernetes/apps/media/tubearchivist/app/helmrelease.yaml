@@ -31,7 +31,7 @@ spec:
           app:
             image:
               repository: bbilly1/tubearchivist
-              tag: v0.6.0@sha256:0cbc18aa953c72ec7dfdd6f8fa7c2fe89b5d04489857d7baa354fecbd6181e69
+              tag: v0.6.1@sha256:f316baf5263588f47f63343e9145c59c59c1b37489249c2c303f5ea8c430a9e6
             env:
               ES_URL: http://elasticsearch.database.svc.cluster.local:9200
               REDIS_CON: redis://dragonfly.database.svc.cluster.local:6379/15

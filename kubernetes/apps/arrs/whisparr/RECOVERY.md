@@ -12,7 +12,7 @@ The current production effective-key authenticated API also returned HTTP200. Ex
 
 ## Daily protection and retained history
 
-Supported daily primary capture is enabled at 23:50 UTC, with offsite copy at 00:30 UTC. Only that primary lane is active; the older draft daily lane stays suspended. Both are daily, never hourly. The same already-qualified inline online helper remains delivered without a production PodTemplate change, stop, pause, freeze, restart, scale-down or writer hold. Accepted actual NAS/R2 native recovery is reused without a redundant controller-restore or arbitrary calendar-day waiting gate.
+Supported daily primary capture is enabled at 22:50 UTC, ahead of the observed midnight metadata refreshes, with offsite copy unchanged at 00:30 UTC. Only that primary lane is active; the older draft daily lane stays suspended. Both are daily, never hourly. The same already-qualified inline online helper remains delivered without a production PodTemplate change, stop, pause, freeze, restart, scale-down or writer hold. Accepted actual NAS/R2 native recovery is reused without a redundant controller-restore or arbitrary calendar-day waiting gate.
 
 Before retirement, exact production PVC UID `c33f4bc5-94d5-48cf-8349-949d638e61c9` was verified Bound and prune-disabled. The unchanged bound PVC/PV and existingClaim survive removal of the old Flux bootstrap declaration. Its immutable historical dataSourceRef is provenance, not a running VolSync dependency. Never delete or recreate that bound production claim to clear it.
 

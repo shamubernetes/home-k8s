@@ -80,22 +80,6 @@ checksum = "sha256:cf86526d730010193d3e858f13242e5f0c94fdcefe5e001716c552211b1e9
 url = "https://github.com/budimanjojo/talhelper/releases/download/v3.1.17/talhelper_darwin_arm64.tar.gz"
 url_api = "https://api.github.com/repos/budimanjojo/talhelper/releases/assets/530086691"
 
-[[tools."github:home-operations/flate"]]
-version = "0.8.0"
-backend = "github:home-operations/flate"
-
-[tools."github:home-operations/flate"."platforms.linux-x64"]
-checksum = "sha256:76940fb6ff060e09a40e1a835fc9c5cd24e18fdd29e4e79382852821e0ac01c2"
-checksum_source = "mise-versions"
-url = "https://github.com/home-operations/flate/releases/download/v0.8.0/flate_0.8.0_linux_amd64.tar.gz"
-url_api = "https://api.github.com/repos/home-operations/flate/releases/assets/768879874"
-
-[tools."github:home-operations/flate"."platforms.macos-arm64"]
-checksum = "sha256:b881cfbef651084d0c9b97c6c2d60103022b43a2caeddc1d06febf93c065dd7d"
-checksum_source = "mise-versions"
-url = "https://github.com/home-operations/flate/releases/download/v0.8.0/flate_0.8.0_darwin_arm64.tar.gz"
-url_api = "https://api.github.com/repos/home-operations/flate/releases/assets/768879873"
-
 [[tools."github:home-operations/yayamlls"]]
 version = "0.3.3"
 backend = "github:home-operations/yayamlls"

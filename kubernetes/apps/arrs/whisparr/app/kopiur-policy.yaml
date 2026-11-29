@@ -114,7 +114,8 @@ spec:
   schedule:
     suspend: false
     timezone: UTC
-    cron: "50 23 * * *"
+    # Leave room for both strict capture attempts before midnight metadata refreshes.
+    cron: "50 22 * * *"
     jitter: 10m
     runOnCreate: true
     concurrencyPolicy: Forbid

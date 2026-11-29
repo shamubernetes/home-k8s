@@ -1,0 +1,16 @@
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/externaldns.k8s.io/dnsendpoint_v1alpha1.json
+apiVersion: externaldns.k8s.io/v1alpha1
+kind: DNSEndpoint
+metadata:
+  name: leonida-site
+spec:
+  endpoints:
+  # The Leonida Atlas support site is the Vercel project leonida-site. Vercel issues its certificate itself, so the
+  # record stays DNS-only.
+  - dnsName: "atlas.${DEV_DOMAIN}"
+    recordType: CNAME
+    recordTTL: 300
+    targets: ["5b85a95bb68b3864.vercel-dns-016.com"]
+    providerSpecific:
+    - name: cloudflare-proxied
+      value: "false"

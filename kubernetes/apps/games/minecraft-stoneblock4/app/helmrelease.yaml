@@ -13,7 +13,7 @@ spec:
         kind: HelmRepository
         namespace: flux-system
         name: minecraft-server-charts
-      version: 5.4.0
+      version: 5.4.1
   install:
     remediation:
       retries: 3

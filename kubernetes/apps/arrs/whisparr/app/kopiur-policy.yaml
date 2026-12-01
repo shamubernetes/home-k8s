@@ -149,6 +149,15 @@ spec:
   migrate:
     parallel: 2
     policies: none
+  mover:
+    cache:
+      # Both repository connections share this PVC. Keep the current per-connection
+      # budgets while leaving room for writes between Kopia cache sweeps.
+      capacity: 16Gi
+      contentCacheSize:
+        size: 2457Mi
+      metadataCacheSize:
+        size: 614Mi
   pruning:
     none: {}
   # Qualify the accepted current point within the existing bounded mover.

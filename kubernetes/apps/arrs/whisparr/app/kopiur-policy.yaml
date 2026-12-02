@@ -151,13 +151,13 @@ spec:
     policies: none
   mover:
     cache:
-      # Both repository connections share this PVC. Keep the current per-connection
-      # budgets while leaving room for writes between Kopia cache sweeps.
+      # Kopiur splits these shared budgets between the source and destination.
+      # Each connection keeps 2457Mi content and 614Mi metadata cache.
       capacity: 16Gi
       contentCacheSize:
-        size: 2457Mi
+        size: 4914Mi
       metadataCacheSize:
-        size: 614Mi
+        size: 1228Mi
   pruning:
     none: {}
   # Qualify the accepted current point within the existing bounded mover.

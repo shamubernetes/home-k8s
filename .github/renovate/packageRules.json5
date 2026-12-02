@@ -2,6 +2,19 @@
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "packageRules": [
     {
+      description: "Preserve the PostgreSQL image on retained original-recovery and completed grants Jobs",
+      matchDatasources: ["docker"],
+      matchFileNames: [
+        "kubernetes/apps/arrs/chaptarr/app/kopiur-native-originals.yaml",
+        "kubernetes/apps/arrs/kopiur-backup-identities/app/jobs.yaml",
+        "kubernetes/apps/home-assistant/home-assistant/backup-native/original-native-job.yaml",
+      ],
+      matchPackageNames: ["docker.io/library/postgres"],
+      matchCurrentValue: "17",
+      matchJsonata: ["currentDigest = 'sha256:223efeb196329b55b3b9a13db144956411dbc18e727e59f681c3e0aede6475cf'"],
+      enabled: false,
+    },
+    {
       description: "Preserve the qualified Wizarr original-recovery image",
       matchDatasources: ["docker"],
       matchFileNames: ["kubernetes/apps/arrs/wizarr/app/kopiur-native-originals.yaml"],

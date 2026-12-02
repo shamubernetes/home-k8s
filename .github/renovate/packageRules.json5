@@ -2,6 +2,15 @@
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "packageRules": [
     {
+      description: "Preserve the qualified Wizarr original-recovery image",
+      matchDatasources: ["docker"],
+      matchFileNames: ["kubernetes/apps/arrs/wizarr/app/kopiur-native-originals.yaml"],
+      matchPackageNames: ["ghcr.io/wizarrrr/wizarr"],
+      matchCurrentValue: "v2026.10.1",
+      matchJsonata: ["currentDigest = 'sha256:08f2c6de534ec7d36d39a4f55b7c5c379021ca881dc519c702aad0ddafbdc67a'"],
+      enabled: false,
+    },
+    {
       description: "Preserve the qualified Homarr original-recovery image",
       matchDatasources: ["docker"],
       matchFileNames: ["kubernetes/apps/services/homarr/app/kopiur-native-originals.yaml"],

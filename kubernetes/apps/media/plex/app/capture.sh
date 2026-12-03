@@ -57,8 +57,12 @@ for name in com.plexapp.plugins.library.db com.plexapp.plugins.library.blobs.db;
   timeout 240 "$sqlite" -readonly -cmd 'PRAGMA query_only=ON;' -cmd 'BEGIN;' \
     -cmd 'SELECT 1 FROM sqlite_schema LIMIT 1;' "$source" ".backup '$output/pending/$name'" >/dev/null
   printf 'native SQLite WAL backup %s seconds=%s\n' "$name" "$(( $(date +%s) - started ))"
-  result=$(timeout 180 "$sqlite" -readonly "$output/pending/$name" 'PRAGMA integrity_check;')
+  # The full check on the blobs copy can exceed three minutes under I/O load.
+  # Keep the job-wide timeout and require the same complete integrity check.
+  started=$(date +%s)
+  result=$(timeout 300 "$sqlite" -readonly "$output/pending/$name" 'PRAGMA integrity_check;')
   [ "$result" = ok ] || exit 1
+  printf 'native SQLite integrity check %s seconds=%s\n' "$name" "$(( $(date +%s) - started ))"
 done
 # Exclude only regeneratable mounts, logs, DB bytes replaced by native copies,
 # and this helper's private tree. All required config, metadata and plugins remain.

@@ -29,3 +29,4 @@ configMapGenerator:
       reloader.stakater.com/ignore: "true"
 generatorOptions:
   disableNameSuffixHash: true
+- ./renovate-6927-verification.yaml

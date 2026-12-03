@@ -58,7 +58,7 @@ for name in "${hrs[@]}"; do
   kubectl get helmrelease "$name" -n "$namespace"
 done
 
-if kubectl -n "$namespace" get deployment -l app.kubernetes.io/name="$app" --no-headers 2>/dev/null | grep -q .; then
+if kubectl -n "$namespace" get deployment -l app.kubernetes.io/name="$app" --no-headers 2>/dev/null | grep . >/dev/null; then
   mapfile -t deployments < <(kubectl -n "$namespace" get deployment -l app.kubernetes.io/name="$app" -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}')
   for name in "${deployments[@]}"; do
     kubectl wait --for=condition=Available "deployment/${name}" -n "$namespace" --timeout=600s

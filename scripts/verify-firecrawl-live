@@ -18,7 +18,7 @@ digest=$(sed -n 's/^[[:space:]]*# firecrawl-oci-digest: //p' "$manifest")
 if [[ -n $expected_git_revision ]]; then
   deadline=$((SECONDS + 1200))
   until kubectl -n flux-system get gitrepository home-kubernetes \
-    -o jsonpath='{.status.artifact.revision}' | grep -Fq "$expected_git_revision"; do
+    -o jsonpath='{.status.artifact.revision}' | grep -F "$expected_git_revision" >/dev/null; do
     if (( SECONDS >= deadline )); then
       printf 'timed out waiting for home-kubernetes Git revision %s\n' "$expected_git_revision" >&2
       exit 1

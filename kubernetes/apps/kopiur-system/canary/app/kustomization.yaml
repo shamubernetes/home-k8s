@@ -13,3 +13,4 @@ resources:
 - ./renovate-6519-snapshot.yaml
 - ./renovate-6568-snapshot.yaml
 - ./renovate-6592-snapshot.yaml
+- ./rq6929-kopiur-canary.yaml

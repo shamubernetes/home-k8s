@@ -1,0 +1,104 @@
+# yaml-language-server: $schema=https://kubernetes-schemas.pages.dev/external-secrets.io/externalsecret_v1.json
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: talaria-feedback-sanitizer
+spec:
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: op-secret-store
+  target:
+    name: talaria-feedback-sanitizer-secret
+    creationPolicy: Owner
+  data:
+  - secretKey: SANITIZER_TOKEN
+    remoteRef:
+      key: talaria-feedback-sanitizer
+      property: SANITIZER_TOKEN
+---
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/kubernetes/master/deployment-apps-v1.json
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: talaria-feedback-sanitizer
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/instance: talaria-feedback-sanitizer
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/instance: talaria-feedback-sanitizer
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+      - name: sanitizer
+        image: ghcr.io/maudecode/talaria-feedback-bridge:1.26.0@sha256:ee35ff0c88eb2b0a512255005df65eecd8bc146636e3840b3c7798d4ecdf7d0a
+        command: ["node", "sanitizer.ts"]
+        ports:
+        - name: http
+          containerPort: 8080
+        env:
+        - name: SANITIZER_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: talaria-feedback-sanitizer-secret
+              key: SANITIZER_TOKEN
+        readinessProbe:
+          httpGet:
+            path: /healthz
+            port: http
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities: {drop: ["ALL"]}
+        resources:
+          requests: {cpu: 100m, memory: 256Mi}
+          limits: {cpu: "2", memory: 1Gi}
+        volumeMounts:
+        - name: tmp
+          mountPath: /tmp
+      volumes:
+      - name: tmp
+        emptyDir:
+          sizeLimit: 256Mi
+---
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/kubernetes/master/service-v1.json
+apiVersion: v1
+kind: Service
+metadata:
+  name: talaria-feedback-sanitizer
+spec:
+  selector:
+    app.kubernetes.io/instance: talaria-feedback-sanitizer
+  ports:
+  - name: http
+    port: 8080
+    targetPort: http
+---
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/kubernetes/master/networkpolicy-networking-v1.json
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: talaria-feedback-sanitizer
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/instance: talaria-feedback-sanitizer
+  policyTypes: [Ingress, Egress]
+  ingress:
+  - from:
+    - podSelector:
+        matchLabels:
+          app.kubernetes.io/name: talaria-feedback-bridge
+          app.kubernetes.io/instance: talaria-feedback-bridge
+    ports:
+    - protocol: TCP
+      port: 8080
+  egress: []

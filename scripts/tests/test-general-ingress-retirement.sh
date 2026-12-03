@@ -9,7 +9,7 @@ fail() {
 [[ ! -d kubernetes/apps/network/ingress-nginx ]] || fail 'legacy ingress-nginx app directory still exists'
 
 while IFS= read -r file; do
-  if yq ea -N '[select(.apiVersion == "networking.k8s.io/v1" and .kind == "Ingress")] | length' "$file" | grep -qx '1'; then
+  if yq ea -N '[select(.apiVersion == "networking.k8s.io/v1" and .kind == "Ingress")] | length' "$file" | grep -x '1' >/dev/null; then
     printf '%s\n' "$file"
     fail 'Kubernetes Ingress manifests are forbidden after Envoy cutover'
   fi

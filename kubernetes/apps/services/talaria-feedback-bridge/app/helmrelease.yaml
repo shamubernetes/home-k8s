@@ -33,7 +33,7 @@ spec:
           app:
             image:
               repository: ghcr.io/maudecode/talaria-feedback-bridge
-              tag: 1.25.1@sha256:5b0fdd6ca78572536e67b01ac8b2a4d5e97bfaf2d24066054d110204234acb66
+              tag: 1.26.0@sha256:ee35ff0c88eb2b0a512255005df65eecd8bc146636e3840b3c7798d4ecdf7d0a
             # Watch mode: an outbound Convex subscription delivers each report as soon as it is pending.
             env:
               RELAY_URL: https://relay.talaria.${DEV_DOMAIN}
@@ -41,6 +41,12 @@ spec:
               KANVIL_URL: http://kanvil.services.svc.cluster.local:5180
               KANVIL_PROJECT_ID: a9c3bfa2-755f-459e-9f98-694ce7590f33
               HEALTH_PORT: "8080"
+              SANITIZER_URL: http://talaria-feedback-sanitizer.services.svc.cluster.local:8080
+              SANITIZER_TOKEN:
+                valueFrom:
+                  secretKeyRef:
+                    name: talaria-feedback-sanitizer-secret
+                    key: SANITIZER_TOKEN
             envFrom:
             - secretRef:
                 name: talaria-feedback-bridge-secret

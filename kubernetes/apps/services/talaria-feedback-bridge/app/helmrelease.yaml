@@ -41,6 +41,12 @@ spec:
               KANVIL_URL: http://kanvil.services.svc.cluster.local:5180
               KANVIL_PROJECT_ID: a9c3bfa2-755f-459e-9f98-694ce7590f33
               HEALTH_PORT: "8080"
+              SANITIZER_URL: http://talaria-feedback-sanitizer.services.svc.cluster.local:8080
+              SANITIZER_TOKEN:
+                valueFrom:
+                  secretKeyRef:
+                    name: talaria-feedback-sanitizer-secret
+                    key: SANITIZER_TOKEN
             envFrom:
             - secretRef:
                 name: talaria-feedback-bridge-secret

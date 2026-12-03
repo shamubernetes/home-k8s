@@ -102,10 +102,10 @@ spec:
             resources:
               requests:
                 cpu: 50m
-                memory: 256Mi
+                memory: 1Gi
               limits:
-                # The previous 1Gi cgroup limit was reached before OOMKilled.
-                memory: 2Gi
+                # Leave headroom above the 2Gi peak confirmed by the kernel OOM record.
+                memory: 3Gi
       dashboard:
         strategy: RollingUpdate
         containers:

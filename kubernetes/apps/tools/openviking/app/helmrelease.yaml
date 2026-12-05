@@ -47,7 +47,7 @@ spec:
           app:
             image:
               repository: ghcr.io/volcengine/openviking
-              tag: v0.5.5.4@sha256:c7bee472a77ba600f86229db37c3a317396f90eed47b538e2020a67b6efed4c9
+              tag: v0.5.7.202612022101@sha256:78516dbbfe86af765c863e96ee4905cc606840eb9162b2e47cc4bd9d03604b5d
             command:
             - /bin/sh
             - -c

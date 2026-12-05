@@ -21,7 +21,7 @@ spec:
         fsGroupChangePolicy: OnRootMismatch
       containers:
       - name: mover
-        image: ghcr.io/home-operations/kopiur-mover@sha256:711690425a0d6d90991998b508c337f19286cf19c0c1abae58d5ab61c05b75ad
+        image: ghcr.io/home-operations/kopiur-mover@sha256:965512bb19350d03e7d0561a0555f0d63f7174230b476327323d7145cc097d93
         env:
         - name: KOPIUR_WORK_SPEC
           value: >-

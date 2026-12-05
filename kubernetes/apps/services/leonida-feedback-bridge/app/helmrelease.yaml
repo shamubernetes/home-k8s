@@ -32,7 +32,7 @@ spec:
           app:
             image:
               repository: ghcr.io/maudecode/talaria-feedback-bridge
-              tag: 1.25.1@sha256:5b0fdd6ca78572536e67b01ac8b2a4d5e97bfaf2d24066054d110204234acb66
+              tag: 1.26.1@sha256:f1edad1d3acc3abeb8d95e0adeeeac52a5b50254d1baf95b33b3c86e13679b90
             # Watch mode: an outbound Convex subscription delivers each report as soon as it is pending.
             env:
               RELAY_URL: https://perfect-cormorant-151.convex.site

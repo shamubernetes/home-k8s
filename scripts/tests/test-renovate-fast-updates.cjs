@@ -33,7 +33,7 @@ test('GitHub transport failures identify the operation without exposing credenti
 
 test('only PR listing retries one observed socket failure, without retrying writes or HTTP rejections', async t => {
   const listing = '/repos/shamubernetes/home-k8s/pulls?state=open&base=main&page=1';
-  const socket = () => new TypeError('fetch failed', { cause: Object.assign(new Error('socket closed'), { code: 'UND_ERR_SOCKET' }) });
+  const socket = code => new TypeError('fetch failed', { cause: Object.assign(new Error('socket closed'), { code }) });
   let calls = 0, responses = [];
   t.mock.method(global, 'fetch', async () => {
     const response = responses[calls++];
@@ -41,23 +41,30 @@ test('only PR listing retries one observed socket failure, without retrying writ
     return response;
   });
   const configure = (...values) => { calls = 0; responses = values; };
-  configure(socket(), { ok: true, status: 200, json: async () => [] });
-  assert.deepEqual(await runner.github(listing, 'synthetic-token'), []);
-  assert.equal(calls, 2);
+  for (const code of ['UND_ERR_SOCKET', 'EPIPE', 'ECONNRESET']) {
+    await t.test(`${code} gets one retry on listing only`, async () => {
+      configure(socket(code), { ok: true, status: 200, json: async () => [] });
+      assert.deepEqual(await runner.github(listing, 'synthetic-token'), []);
+      assert.equal(calls, 2);
 
-  const final = socket();
-  configure(socket(), final);
-  await assert.rejects(runner.github(listing, 'synthetic-token'), error => error === final);
-  assert.equal(calls, 2);
+      const final = socket(code);
+      configure(socket(code), final);
+      await assert.rejects(runner.github(listing, 'synthetic-token'), error => error === final);
+      assert.equal(calls, 2);
 
-  for (const [route, method, rejected] of [
-    [listing, 'GET', { ok: false, status: 429 }],
-    [listing, 'GET', new SyntaxError('invalid JSON')],
-    ['/repos/shamubernetes/home-k8s/pulls/123', 'GET', socket()],
-    ['/repos/shamubernetes/home-k8s/pulls/123/merge', 'PUT', socket()],
-  ]) {
+      for (const [route, method] of [
+        ['/repos/shamubernetes/home-k8s/pulls/123', 'GET'],
+        ['/repos/shamubernetes/home-k8s/pulls/123/merge', 'PUT'],
+      ]) {
+        configure(socket(code));
+        await assert.rejects(runner.github(route, 'synthetic-token', method));
+        assert.equal(calls, 1);
+      }
+    });
+  }
+  for (const rejected of [{ ok: false, status: 429 }, new SyntaxError('invalid JSON'), socket('EAI_AGAIN')]) {
     configure(rejected);
-    await assert.rejects(runner.github(route, 'synthetic-token', method));
+    await assert.rejects(runner.github(listing, 'synthetic-token'));
     assert.equal(calls, 1);
   }
 });

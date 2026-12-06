@@ -17,7 +17,7 @@ spec:
     name: home-assistant-dst
   resources:
     requests:
-      storage: 10Gi
+      storage: 20Gi
   storageClassName: ceph-block
   volumeMode: Filesystem
   volumeName: pvc-8193b50a-9c1d-4e36-a39d-ec56ba7e50ff

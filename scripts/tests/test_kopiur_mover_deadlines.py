@@ -26,16 +26,20 @@ def mover_labels(app):
 
 
 class MoverDeadlineTests(unittest.TestCase):
-    def mutated_job(self, key, value, namespace='arrs', manager='kopiur', name='deadline-fixture'):
+    def mutated_job(self, key, value, namespace='arrs', manager='kopiur', name='deadline-fixture',
+                    affinity=None):
         job = {
             'apiVersion': 'batch/v1', 'kind': 'Job',
             'metadata': {'name': name, 'namespace': namespace,
                          'labels': {'app.kubernetes.io/managed-by': manager,
+                                    'app.kubernetes.io/component': key,
                                     PREFIX + key: value}},
             'spec': {'activeDeadlineSeconds': 172800,
                      'template': {'spec': {'restartPolicy': 'Never', 'containers': [
                          {'name': 'mover', 'image': 'fixture.invalid/not-executed:v1'}]}}},
         }
+        if affinity is not None:
+            job['spec']['template']['spec']['affinity'] = affinity
         with tempfile.TemporaryDirectory() as tmp:
             resource = Path(tmp) / 'resource.json'
             output = Path(tmp) / 'mutated.yaml'
@@ -80,6 +84,34 @@ class MoverDeadlineTests(unittest.TestCase):
                     }})
                 else:
                     self.assertNotIn('affinity', pod)
+
+    def test_whisparr_quick_preference_preserves_existing_placement(self):
+        required_key = 'requiredDuringSchedulingIgnoredDuringExecution'
+        preferred_key = 'preferredDuringSchedulingIgnoredDuringExecution'
+        required = {'nodeSelectorTerms': [{'matchExpressions': [{
+            'key': 'kubernetes.io/hostname', 'operator': 'NotIn',
+            'values': ['k8s-chronos', 'k8s-rhea'],
+        }]}]}
+        affinity = {'nodeAffinity': {required_key: required}}
+        for name, app, namespace, manager, changed, deadline in (
+            ('whisparr-vfy-q-fixture', 'whisparr', 'arrs', 'kopiur', True, 3600),
+            ('whisparr-vfy-d-fixture', 'whisparr', 'arrs', 'kopiur', False, 3600),
+            ('whisparr-vfy-q-fixture', 'radarr', 'arrs', 'kopiur', False, 3600),
+            ('whisparr-vfy-q-fixture', 'whisparr', 'default', 'kopiur', False, 172800),
+            ('whisparr-vfy-q-fixture', 'whisparr', 'arrs', 'other', False, 172800),
+        ):
+            with self.subTest(name=name, app=app, namespace=namespace, manager=manager):
+                spec = self.mutated_job('verify', app, namespace, manager, name, affinity)['spec']
+                self.assertEqual(spec['activeDeadlineSeconds'], deadline)
+                expected: dict[str, object] = {required_key: required}
+                if changed:
+                    expected[preferred_key] = [{
+                        'weight': 100, 'preference': {'matchExpressions': [{
+                            'key': 'kubernetes.io/hostname', 'operator': 'NotIn',
+                            'values': ['k8s-oceanus'],
+                        }]},
+                    }]
+                self.assertEqual(spec['template']['spec']['affinity'], {'nodeAffinity': expected})
 
     def test_cohort_job_types_are_capped(self):
         for app in APPS:

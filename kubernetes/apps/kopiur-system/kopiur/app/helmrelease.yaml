@@ -60,6 +60,25 @@ spec:
           - op: replace
             path: /spec/groups/0/rules/11/labels/severity
             value: warning
+      # A policy-level signal already alerts on the latest failure. Keep per-Snapshot
+      # alerts only when that signal is unavailable, rather than replaying retained failures.
+      - target:
+          group: monitoring.coreos.com
+          version: v1
+          kind: PrometheusRule
+          name: kopiur-controller
+        patch: |-
+          - op: test
+            path: /spec/groups/0/rules/4/alert
+            value: KopiurSnapshotFailed
+          - op: replace
+            path: /spec/groups/0/rules/4/expr
+            value: >-
+              max by (namespace, name, policy) (kopiur_resource_phase{kind="Snapshot", phase="Failed"}) == 1
+              unless on (namespace, policy) kopiur_snapshotpolicy_last_backup_success
+          - op: replace
+            path: /spec/groups/0/rules/4/annotations/description
+            value: 'Snapshot {{ $labels.namespace }}/{{ $labels.name }} is Failed and has no matching policy-level latest-backup metric.'
       # The completed original remains recoverable, but is not recurring protection.
       # Keep failures visible, and never exempt the active daily radarr policy.
       - target:

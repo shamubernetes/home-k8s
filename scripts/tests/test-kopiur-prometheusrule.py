@@ -135,5 +135,62 @@ class KopiurStaleSelectorTests(unittest.TestCase):
         print(f'Validated {len(cases)} Kopiur PromQL regression cases')
 
 
+class KopiurSnapshotFailureTests(unittest.TestCase):
+    def test_retained_failures_do_not_replay_when_latest_backup_fails(self):
+        patched = subprocess.check_output([
+            'yq', '-o=json',
+            '.spec.postRenderers[].kustomize.patches[].patch | from_yaml | .[] | '
+            'select(.op == "replace" and .path == "/spec/groups/0/rules/4/expr") | .value',
+            str(RELEASE),
+        ], text=True).strip()
+        # On the pre-fix tree, exercise the actual upstream expression.
+        if patched:
+            detail = json.loads(patched)
+        else:
+            chart = RELEASE.with_name('ocirepository.yaml')
+            url, version = (subprocess.check_output(['yq', field, str(chart)], text=True).strip()
+                            for field in ('.spec.url', '.spec.ref.tag'))
+            rendered = subprocess.check_output([
+                'helm', 'template', 'kopiur-controller', url, '--version', version,
+                '--set', 'monitoring.prometheusRule.enabled=true',
+            ], text=True)
+            detail = json.loads(subprocess.check_output([
+                'yq', '-o=json', 'select(.kind == "PrometheusRule") | '
+                '.spec.groups[].rules[] | select(.alert == "KopiurSnapshotFailed") | .expr', '-',
+            ], input=rendered, text=True))
+
+        def snapshot(name, namespace=NAMESPACE):
+            return series('kopiur_resource_phase', 'app', 1, namespace,
+                          kind='Snapshot', phase='Failed', name=name)
+
+        def expected(name, namespace=NAMESPACE):
+            return {'labels': f'{{name="{name}",namespace="{namespace}",policy="app"}}', 'value': 1}
+
+        status = series(SUCCESS, 'app', 1, repository='nas')
+        status['values'] = '1+0x19 0+0x20'
+        cases = [{
+            'name': 'known policy becomes unhealthy without replaying retained objects',
+            'interval': '1m',
+            'input_series': [status, snapshot('old-a'), snapshot('old-b'), snapshot('newest')],
+            'promql_expr_test': [
+                {'expr': detail, 'eval_time': t, 'exp_samples': []} for t in ('10m', '30m')
+            ],
+        }, {
+            'name': 'failed Snapshot without a matching policy signal still alerts',
+            'interval': '1m',
+            'input_series': [status, snapshot('standalone', 'other')],
+            'promql_expr_test': [{
+                'expr': detail, 'eval_time': '30m',
+                'exp_samples': [expected('standalone', 'other')],
+            }],
+        }]
+        with tempfile.TemporaryDirectory(prefix='kopiur-failure-promql-') as temporary:
+            fixture = Path(temporary) / 'tests.json'
+            fixture.write_text(json.dumps({'evaluation_interval': '1m', 'tests': cases}))
+            result = subprocess.run([os.environ.get('PROMTOOL', 'promtool'), 'test', 'rules',
+                                     str(fixture)], text=True, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+
 if __name__ == '__main__':
     unittest.main()

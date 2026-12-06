@@ -245,6 +245,35 @@ spec:
                       - key: kubernetes.io/hostname
                         operator: NotIn
                         values: ["k8s-rhea"]
+  # Whisparr's quick scan has a node-local cache and has repeatedly timed out
+  # on Oceanus under disk contention. Keep all eligible nodes as fallbacks.
+  - name: prefer-whisparr-quick-verify-away-from-oceanus
+    match:
+      any:
+      - resources:
+          kinds: ["batch/v1/Job"]
+          namespaces: ["arrs"]
+          names: ["whisparr-vfy-q-*"]
+          operations: ["CREATE"]
+          selector:
+            matchLabels:
+              app.kubernetes.io/managed-by: kopiur
+              app.kubernetes.io/component: verify
+              kopiur.home-operations.com/verify: whisparr
+    mutate:
+      patchStrategicMerge:
+        spec:
+          template:
+            spec:
+              affinity:
+                nodeAffinity:
+                  +(preferredDuringSchedulingIgnoredDuringExecution):
+                  - weight: 100
+                    preference:
+                      matchExpressions:
+                      - key: kubernetes.io/hostname
+                        operator: NotIn
+                        values: ["k8s-oceanus"]
   - name: cap-media-kopiur-movers
     match:
       any:

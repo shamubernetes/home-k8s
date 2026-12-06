@@ -134,7 +134,9 @@ spec:
   verification:
     quick:
       schedule:
-        cron: 0 10 * * *
+        # The full-history scan takes up to about 2.5 hours before jitter.
+        cron: 45 14 * * *
+        timezone: America/New_York
         jitter: 30m
       parallel: 2
       maxErrors: 0

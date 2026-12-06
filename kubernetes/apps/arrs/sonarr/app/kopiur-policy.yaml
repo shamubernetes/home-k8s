@@ -46,7 +46,8 @@ spec:
   verification:
     quick:
       schedule:
-        cron: "45 8 * * *"
+        cron: "40 11 * * *"
+        timezone: America/New_York
         jitter: 30m
       parallel: 4
       # Full-history verification is I/O-bound; keep coverage and deadline intact.

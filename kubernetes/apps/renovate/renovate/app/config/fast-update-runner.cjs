@@ -172,9 +172,10 @@ async function github(url, token, method = 'GET', body) {
   try { return await githubRequest(url, token, method, body); }
   catch (error) {
     const { operation, httpStatus, causeCodes } = failureDetails(error);
-    // A closed socket before headers can be retried once for this read, never for a GitHub write.
-    if (method !== 'GET' || operation !== 'github-list-pulls' || httpStatus !== undefined || !causeCodes.includes('UND_ERR_SOCKET')) throw error;
-    report({ phase: 'github-list-pulls-retry', operation, causeCodes: ['UND_ERR_SOCKET'] });
+    // Retry observed pre-response socket failures once for this read, never for a GitHub write.
+    const retryCodes = causeCodes.filter(code => ['UND_ERR_SOCKET', 'EPIPE', 'ECONNRESET'].includes(code));
+    if (method !== 'GET' || operation !== 'github-list-pulls' || httpStatus !== undefined || !retryCodes.length) throw error;
+    report({ phase: 'github-list-pulls-retry', operation, causeCodes: retryCodes });
     await sleep(250);
     return githubRequest(url, token, method, body);
   }

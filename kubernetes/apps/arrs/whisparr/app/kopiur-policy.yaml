@@ -66,7 +66,8 @@ spec:
   verification:
     quick:
       schedule:
-        cron: "45 8 * * *"
+        cron: "5 13 * * *"
+        timezone: America/New_York
         jitter: 30m
       parallel: 4
       # Kopia 0.23.1 uses fileParallelism for tree and file verification workers.
@@ -76,7 +77,9 @@ spec:
       maxErrors: 0
     deep:
       schedule:
-        cron: "45 9 * * 0"
+        # Keep the large host-local scratch load out of the Sunday verifier wave.
+        cron: "30 4 * * 4"
+        timezone: America/New_York
         jitter: 1h
       capacity: 45Gi
       # Disposable native restore scratch, not application or repository storage.

@@ -25,8 +25,8 @@ spec:
         containers:
           app: &runtime
             image:
-              repository: ghcr.io/apollo-reborn/apollo-backend
-              tag: latest@sha256:25ac298843fc9e94365a0ca3471febc8af86ec481f524d3da26a981400168e08
+              repository: ghcr.io/kiliantyler/apollo-backend
+              tag: sha-30c1c9dcf234662352d6e56e8f911c0a519974d8@sha256:59502e3bbc0f9d8001ce3d9e2aa5730d6b860460fa33ab21568c3cb06251c97f
             args: ["api"]
             env: &env
               TZ: ${TIMEZONE}

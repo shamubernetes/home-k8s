@@ -26,17 +26,24 @@ spec:
           reloader.stakater.com/auto: "true"
         initContainers:
           init-db:
-            image:
+            image: &initImage
               repository: ghcr.io/home-operations/postgres-init
               tag: 17.6.0@sha256:86a1992d46273c58fd4ad95b626081dfaabfe16bd56944675169e406d1a660dd
             envFrom: &envFrom
             - secretRef:
                 name: romm-secret
+          prepare-run:
+            image: *initImage
+            command: ["/bin/sh", "-ec", "mkdir -p -m 0755 /runtime/s6"]
+            securityContext:
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities: {drop: ["ALL"]}
         containers:
           app:
             image:
               repository: ghcr.io/rommapp/romm
-              tag: 5.4.1@sha256:8677fb7b81b1d3db20b849e989a1dadc2a11159e51eb34a2acdcb01102274edf
+              tag: 5.5.1@sha256:9cf791699654b73f94de5bb4d2433561023f2038738e9b484fe531a54980264b
             env:
               ROMM_DB_DRIVER: postgresql
               REDIS_HOST: dragonfly.database.svc.cluster.local
@@ -115,6 +122,15 @@ spec:
           subPath: resources
       tmp:
         type: emptyDir
+      s6-runtime:
+        type: emptyDir
+        advancedMounts:
+          romm:
+            prepare-run:
+            - path: /runtime
+            app:
+            - path: /run
+              subPath: s6
       nginx-conf:
         type: emptyDir
         globalMounts:

@@ -40,7 +40,7 @@ spec:
             image:
               repository: docker.io/n8nio/n8n
               # Retained legacy definition must follow the same stable channel.
-              tag: stable@sha256:307d6065be25619aa24cfc63a7c2f04ca56d084a08c05c8e9f189a89f353b1ec
+              tag: stable@sha256:099941b764c43f6f3acd2683714fe32abb3a7eb3a2f3cb9ace1c7ad9bd0d668d
             env:
               GENERIC_TIMEZONE: "${TIMEZONE}"
               TZ: "${TIMEZONE}"

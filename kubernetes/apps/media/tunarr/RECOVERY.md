@@ -1,8 +1,9 @@
 # Tunarr frozen rollback recovery
 
-K8S-92 protects the retained Kubernetes PVC, not the active NAS ZooTV instance.
-Keep the Kubernetes Deployment at zero replicas, its HelmRelease suspended and
-its application Flux Kustomization suspended. Gamekeeper is unrelated.
+K8S-92 protected the frozen Kubernetes PVC, not the active NAS ZooTV instance.
+The cluster workload and its rollback Ingress are retired. The application Flux
+Kustomization still owns the NAS DNS record and the existing health check.
+Gamekeeper is unrelated.
 
 ## Accepted originals
 
@@ -36,12 +37,9 @@ Decisive evidence is also recorded in Kaneo K8S-92. Supplementary current-attemp
 receipt: `cli8623-tunarr-existing-native-proofs.json`. Existing accepted original
 and legacy repository histories remain retained.
 
-## Daily protection
+## Frozen source retirement
 
-The rollback policy reads the original retained PVC through a fresh CSI point.
-The primary schedule is daily at 02:44 America/New_York, and offsite copy is daily
-at 03:43. This does not enable the retained application or operate the NAS app.
-The original PVC is declared separately with Flux pruning disabled before legacy
-source removal. Source retirement requires observed enabled daily policy and
-schedule, exact-revision convergence, unchanged bound PVC/PV identity, unchanged
-suspended application state, and preserved legacy repository Secret identity.
+The frozen Kubernetes PVC is no longer part of desired state. Its daily capture
+and offsite replication are suspended. The accepted NAS and R2 recovery points,
+restore recipes, repository definitions and legacy recovery credentials are
+retained. Active NAS ZooTV and its backups are outside this change.

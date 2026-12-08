@@ -4,11 +4,8 @@ kind: Kustomization
 metadata:
   name: &app tunarr
   namespace: "${KS_NAMESPACE}"
-  annotations:
-    kustomize.toolkit.fluxcd.io/reconcile: disabled
 spec:
-  # The active ZooTV service is on the NAS. Retain this old rollback only.
-  suspend: true
+  # Only the active NAS ZooTV DNS record is managed here.
   targetNamespace: &namespace media
   commonMetadata:
     labels:

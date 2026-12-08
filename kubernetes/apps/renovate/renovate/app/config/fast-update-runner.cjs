@@ -172,10 +172,14 @@ async function github(url, token, method = 'GET', body) {
   try { return await githubRequest(url, token, method, body); }
   catch (error) {
     const { operation, httpStatus, causeCodes } = failureDetails(error);
-    // Retry observed pre-response socket failures once for this read, never for a GitHub write.
-    const retryCodes = causeCodes.filter(code => ['UND_ERR_SOCKET', 'EPIPE', 'ECONNRESET', 'ETIMEDOUT'].includes(code));
-    if (method !== 'GET' || operation !== 'github-list-pulls' || httpStatus !== undefined || !retryCodes.length) throw error;
-    report({ phase: 'github-list-pulls-retry', operation, causeCodes: retryCodes });
+    // Retry only the transport failures observed on these two reads.
+    if (method !== 'GET' || httpStatus !== undefined) throw error;
+    const allowed = operation === 'github-list-pulls'
+      ? ['UND_ERR_SOCKET', 'EPIPE', 'ECONNRESET', 'ETIMEDOUT']
+      : operation === 'github-read-main' ? ['UND_ERR_CONNECT_TIMEOUT'] : [];
+    const retryCodes = causeCodes.filter(code => allowed.includes(code));
+    if (!retryCodes.length) throw error;
+    report({ phase: operation + '-retry', operation, causeCodes: retryCodes });
     await sleep(250);
     return githubRequest(url, token, method, body);
   }

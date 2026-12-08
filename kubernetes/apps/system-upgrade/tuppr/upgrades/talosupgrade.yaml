@@ -5,10 +5,10 @@ metadata:
   name: talos
 spec:
   parallelism: 1
-  # Prove recovery of the Chronos-bound Alertmanager peer before the fleet.
+  # Chronos passed the worker canary. Start the control-plane rollout with Coeus only.
   nodeSelector:
     matchLabels:
-      kubernetes.io/hostname: k8s-chronos
+      kubernetes.io/hostname: k8s-coeus
   talos:
     # renovate: datasource=github-releases depName=siderolabs/talos
     version: v1.14.7

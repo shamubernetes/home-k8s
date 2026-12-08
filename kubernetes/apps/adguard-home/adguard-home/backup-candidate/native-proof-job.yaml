@@ -48,7 +48,7 @@ spec:
               mountPath: /native
       containers:
         - name: proof
-          image: docker.io/library/python:3.15.2-alpine@sha256:35fad10462b4c7729c6a7e79f902c0d33a0ca7e65c01fb44b0bb6dcbe1efe54a
+          image: docker.io/library/python:3.15.3-alpine@sha256:26d2dffd352142540cf826ffdaa865d49c5288052372d2893b2d33cc34fd8d19
           command: [python3, /proof/native-proof.py]
           securityContext: *restricted
           env:

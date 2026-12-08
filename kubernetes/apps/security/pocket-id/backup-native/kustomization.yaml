@@ -20,6 +20,7 @@ resources:
 - ./replication.yaml
 - ./original.yaml
 - ./verify-helper-6138.yaml
+- ./rq7009-pocket-id.yaml
 configMapGenerator:
 - name: pocket-id-native-validation
   files:

@@ -133,8 +133,7 @@ spec:
     priorityClassName: system-cluster-critical
     podDisruptionBudget:
       enabled: true
-      # Temporary for the Rhea drain. Restore minAvailable: 1 after verifying the node.
-      minAvailable: 0
+      minAvailable: 1
     topologySpreadConstraints:
     - maxSkew: 1
       topologyKey: kubernetes.io/hostname

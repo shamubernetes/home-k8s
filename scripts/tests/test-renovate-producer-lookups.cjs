@@ -20,8 +20,8 @@ async function main() {
   const zooFile = "kubernetes/apps/services/zoo-operator/app/ocirepository.yaml";
   const zoo = fluxExtract(fs.readFileSync(path.join(repo, zooFile), "utf8"), zooFile, {}).deps;
   assert.equal(zoo.length, 1);
-  assert.equal(zoo[0].currentValue, "0.6.7");
-  assert.equal(zoo[0].currentDigest, "sha256:104fec9e78caf19c0b6044d75c11f06eee5ca2ae527ae1b61059b09b4a0f0ffb");
+  assert.equal(zoo[0].currentValue, "0.6.8");
+  assert.equal(zoo[0].currentDigest, "sha256:6642ab29243cc16cabd6b7d00b541b5dba980c029a75ea3fd34aa96a00a9b804");
   assert.equal(zoo[0].skipReason, undefined);
   assert.ok(zoo[0].autoReplaceStringTemplate.includes("{{newValue}}"));
   assert.ok(zoo[0].autoReplaceStringTemplate.includes("{{newDigest}}"));

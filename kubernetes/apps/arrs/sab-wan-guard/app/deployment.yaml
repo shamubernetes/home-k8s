@@ -27,13 +27,13 @@ spec:
           type: RuntimeDefault
       containers:
       - name: guard
-        image: docker.io/library/python:3.15-alpine@sha256:0f9552bb28711333da16915ec146f5e6bb44a7fdac9ced15dc17c2e0206346dd
+        image: docker.io/library/python:3.15-alpine@sha256:5958ff510401d845cd39ae2c4a56503425026b4a9b344d86df5454918adbee79
         command: [python3, -B, -u, /app/guard.py]
         env:
         - name: UNIFI_URL
           value: https://${IPAM_IP_GATEWAY}
         - name: UNIFI_CERT_SHA256
-          value: 78e83a9fdbbd9abc2aaf298e36e28f7d562ed78e41f9fac3bdcaa65afa30905b
+          value: e44537e53d71eb8258dcc8c12a9dc4f67343b89c556f156b4f0e5fd80fad2233
         - name: UNIFI_USER
           valueFrom:
             secretKeyRef:

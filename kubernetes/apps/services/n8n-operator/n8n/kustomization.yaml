@@ -13,8 +13,7 @@ resources:
   - credentials/onepassword.yaml
   - credentials/smtp.yaml
   - plugins/onepassword.yaml
-  - migrations/openclaw-notifications.yaml
-  - migrations/codex-usage-alert-events.yaml
+
   - workflows/endpoint-smoketest.yaml
   - workflows/cowtail-weekly-review.yaml
   - workflows/error-handler.yaml

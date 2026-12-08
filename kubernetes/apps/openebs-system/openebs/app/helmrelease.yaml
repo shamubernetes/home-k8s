@@ -17,11 +17,7 @@ spec:
       retries: 3
   values:
     alloy:
-      configReloader:
-        image:
-          digest: sha256:959d47672fbff2776a04ec62b8afcec89e8c036af84dc5fade50019dab212746
-      image:
-        digest: sha256:7790f6f7fbd8e4486b4b6c6fc6a7293a73605bb79aaa7f49003cb366943724f6
+      enabled: false
     loki:
       enabled: false
     minio:

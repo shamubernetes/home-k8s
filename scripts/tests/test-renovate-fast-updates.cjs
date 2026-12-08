@@ -31,7 +31,7 @@ test('GitHub transport failures identify the operation without exposing credenti
   } finally { global.fetch = original; }
 });
 
-test('only PR listing retries one observed socket failure, without retrying writes or HTTP rejections', async t => {
+test('PR listing retries one observed socket failure, without retrying writes or HTTP rejections', async t => {
   const listing = '/repos/shamubernetes/home-k8s/pulls?state=open&base=main&page=1';
   const socket = code => new TypeError('fetch failed', { cause: Object.assign(new Error('socket closed'), { code }) });
   let calls = 0, responses = [];
@@ -72,6 +72,41 @@ test('only PR listing retries one observed socket failure, without retrying writ
     configure(rejected);
     await assert.rejects(runner.github(listing, 'synthetic-token'));
     assert.equal(calls, 1);
+  }
+});
+
+test('read-main retries one pre-response connection timeout and no other failure', async t => {
+  const branch = '/repos/shamubernetes/home-k8s/commits/main';
+  const failure = code => new TypeError('fetch failed', { cause: Object.assign(new Error('transport failure'), { code }) });
+  const timeout = () => failure('UND_ERR_CONNECT_TIMEOUT');
+  const sha = 'b'.repeat(40);
+  const ok = { ok: true, status: 200, json: async () => ({ sha }) };
+  const responses = [timeout(), ok];
+  const fetch = t.mock.method(global, 'fetch', async () => {
+    const response = responses.shift();
+    if (response instanceof Error) throw response;
+    return response;
+  });
+  assert.deepEqual(await runner.github(branch, 'synthetic-token'), { sha });
+  assert.equal(fetch.mock.callCount(), 2);
+
+  const final = timeout();
+  responses.push(timeout(), final);
+  await assert.rejects(runner.github(branch, 'synthetic-token'), error => error === final);
+  assert.equal(fetch.mock.callCount(), 4);
+
+  for (const [route, method, response] of [
+    [branch, 'GET', failure('ECONNRESET')],
+    [branch, 'GET', { ok: false, status: 503 }],
+    [branch, 'GET', { ok: true, status: 200, json: async () => { throw timeout(); } }],
+    [branch, 'POST', timeout()],
+    ['/repos/shamubernetes/home-k8s/pulls?state=open', 'GET', timeout()],
+    ['/repos/shamubernetes/home-k8s/pulls/123/merge', 'PUT', timeout()],
+  ]) {
+    const count = fetch.mock.callCount();
+    responses.push(response);
+    await assert.rejects(runner.github(route, 'synthetic-token', method));
+    assert.equal(fetch.mock.callCount(), count + 1);
   }
 });
 

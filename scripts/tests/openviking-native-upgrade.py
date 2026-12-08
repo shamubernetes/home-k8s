@@ -55,8 +55,13 @@ async def check_backup(work):
     with patch.object(EmbeddingConfig, "get_embedder", lambda _: FixtureEmbedder()):
         service = OpenVikingService(path=str(work), user=owner)
         await service.initialize()
-        set_service(service)
         try:
+            # Newer runtimes prepare shared services in initialize(), but do
+            # not consume the bootstrap work until recovery and startup.
+            if hasattr(service, "recover") and hasattr(service, "start_background"):
+                await service.recover()
+                await service.start_background()
+            set_service(service)
             queues = await service.resources.wait_processed()
             if any(q["error_count"] for q in queues.values()):
                 raise RuntimeError("OpenViking bootstrap queue reported an error")

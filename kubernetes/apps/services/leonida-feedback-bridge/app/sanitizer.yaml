@@ -1,0 +1,104 @@
+# yaml-language-server: $schema=https://kubernetes-schemas.pages.dev/external-secrets.io/externalsecret_v1.json
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: leonida-feedback-sanitizer
+spec:
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: op-secret-store
+  target:
+    name: leonida-feedback-sanitizer-secret
+    creationPolicy: Owner
+  data:
+  - secretKey: SANITIZER_TOKEN
+    remoteRef:
+      key: leonida-feedback-sanitizer
+      property: SANITIZER_TOKEN
+---
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/kubernetes/master/deployment-apps-v1.json
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: leonida-feedback-sanitizer
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/instance: leonida-feedback-sanitizer
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/instance: leonida-feedback-sanitizer
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+      - name: sanitizer
+        image: ghcr.io/maudecode/talaria-feedback-bridge:1.26.1@sha256:f1edad1d3acc3abeb8d95e0adeeeac52a5b50254d1baf95b33b3c86e13679b90
+        command: ["node", "sanitizer.ts"]
+        ports:
+        - name: http
+          containerPort: 8080
+        env:
+        - name: SANITIZER_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: leonida-feedback-sanitizer-secret
+              key: SANITIZER_TOKEN
+        readinessProbe:
+          httpGet:
+            path: /healthz
+            port: http
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities: {drop: ["ALL"]}
+        resources:
+          requests: {cpu: 100m, memory: 256Mi}
+          limits: {cpu: "2", memory: 1Gi}
+        volumeMounts:
+        - name: tmp
+          mountPath: /tmp
+      volumes:
+      - name: tmp
+        emptyDir:
+          sizeLimit: 256Mi
+---
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/kubernetes/master/service-v1.json
+apiVersion: v1
+kind: Service
+metadata:
+  name: leonida-feedback-sanitizer
+spec:
+  selector:
+    app.kubernetes.io/instance: leonida-feedback-sanitizer
+  ports:
+  - name: http
+    port: 8080
+    targetPort: http
+---
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/kubernetes/master/networkpolicy-networking-v1.json
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: leonida-feedback-sanitizer
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/instance: leonida-feedback-sanitizer
+  policyTypes: [Ingress, Egress]
+  ingress:
+  - from:
+    - podSelector:
+        matchLabels:
+          app.kubernetes.io/name: leonida-feedback-bridge
+          app.kubernetes.io/instance: leonida-feedback-bridge
+    ports:
+    - protocol: TCP
+      port: 8080
+  egress: []

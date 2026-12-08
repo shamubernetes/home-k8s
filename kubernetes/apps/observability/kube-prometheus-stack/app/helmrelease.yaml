@@ -230,6 +230,13 @@ spec:
                 version: v1alpha1
                 kind: TalosUpgrade
               metricNamePrefix: tuppr_ceph
+              # Resource-level labels resolve against the CR, not the Gauge's scalar path.
+              labelsFromPath:
+                upgrade: [metadata, name]
+                hostname: [status, currentNode]
+                phase: [status, phase]
+                parallelism: [spec, parallelism]
+                run_started_at: [status, startedAt]
               metrics:
               - name: upgrade_status_timestamp_seconds
                 help: Time of the Tuppr status write that contains the target node and phase.
@@ -237,12 +244,6 @@ spec:
                   type: Gauge
                   gauge:
                     path: [status, lastUpdated]
-                    labelsFromPath:
-                      upgrade: [metadata, name]
-                      hostname: [status, currentNode]
-                      phase: [status, phase]
-                      parallelism: [spec, parallelism]
-                      run_started_at: [status, startedAt]
       prometheus:
         monitor:
           enabled: true

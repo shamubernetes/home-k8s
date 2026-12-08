@@ -8,6 +8,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 CLUSTER = ROOT / 'kubernetes/apps/rook-ceph/rook-ceph/cluster'
+OBSERVABILITY = ROOT / 'kubernetes/apps/observability/kube-prometheus-stack/app'
 ALERTS = ('CephOSDDownHigh', 'CephOSDDown', 'CephOSDHostDown', 'CephPGUnavailableBlockingIO')
 CEPH = 'cluster="rook-ceph"'
 DRAIN = 'tuppr_ceph_upgrade_status_timestamp_seconds{upgrade="talos",parallelism="1",run_started_at="run1"'
@@ -56,6 +57,16 @@ def fixture(name, *, marker=True, first='1 0+0x90', other='1+0x91', active='8+0x
 
 
 def main():
+    values = yaml_obj(OBSERVABILITY / 'helmrelease.yaml')['spec']['values']
+    resources = values['kube-state-metrics']['customResourceState']['config']['spec']['resources']
+    resource, = [r for r in resources if r.get('metricNamePrefix') == 'tuppr_ceph']
+    assert resource['labelsFromPath'] == {
+        'upgrade': ['metadata', 'name'], 'hostname': ['status', 'currentNode'],
+        'phase': ['status', 'phase'], 'parallelism': ['spec', 'parallelism'],
+        'run_started_at': ['status', 'startedAt'],
+    }, 'the custom resource labels must resolve from the resource, not the timestamp scalar'
+    metric, = resource['metrics']
+    assert metric['each']['gauge'] == {'path': ['status', 'lastUpdated']}
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
         source = yaml_obj(CLUSTER / 'ocirepository.yaml')['spec']

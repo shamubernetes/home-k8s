@@ -14,7 +14,6 @@ resources:
 - ./homarr/ks.yaml
 - ./homepage/ks.yaml
 - ./documenso/ks.yaml
-- ./kaneo/ks.yaml
 - ./kanvil/ks.yaml
 - ./leonida-feedback-bridge/ks.yaml
 - ./talaria-feedback-bridge/ks.yaml

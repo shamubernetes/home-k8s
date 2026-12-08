@@ -12,7 +12,6 @@ resources:
 - ./git-mirror-operator/ks.yaml
 - ./hermes-webhooks/ks.yaml
 - ./homarr/ks.yaml
-- ./homepage/ks.yaml
 - ./documenso/ks.yaml
 - ./kaneo/ks.yaml
 - ./kanvil/ks.yaml

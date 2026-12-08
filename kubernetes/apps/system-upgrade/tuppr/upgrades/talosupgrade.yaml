@@ -5,6 +5,10 @@ metadata:
   name: talos
 spec:
   parallelism: 1
+  # Prove recovery of the Chronos-bound Alertmanager peer before the fleet.
+  nodeSelector:
+    matchLabels:
+      kubernetes.io/hostname: k8s-chronos
   talos:
     # renovate: datasource=github-releases depName=siderolabs/talos
     version: v1.14.7
@@ -30,6 +34,15 @@ spec:
        has(object.metadata.ownerReferences) &&
        object.metadata.ownerReferences.exists(o, o.kind in ['Repository', 'ClusterRepository']) &&
        object.spec.template.spec.volumes.all(v, !has(v.persistentVolumeClaim) && !has(v.hostPath)))
+  - apiVersion: apps/v1
+    kind: StatefulSet
+    name: alertmanager-kube-prometheus-stack
+    namespace: observability
+    description: Both Alertmanager peers are Ready on the current StatefulSet revision
+    expr: |-
+      has(status.observedGeneration) && status.observedGeneration == object.metadata.generation &&
+      has(status.readyReplicas) && status.readyReplicas >= 2 &&
+      has(status.currentRevision) && has(status.updateRevision) && status.currentRevision == status.updateRevision
   - apiVersion: ceph.rook.io/v1
     kind: CephCluster
     expr: |-

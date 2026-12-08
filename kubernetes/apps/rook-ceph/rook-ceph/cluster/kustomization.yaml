@@ -4,6 +4,7 @@ kind: Kustomization
 resources:
 - ./ocirepository.yaml
 - ./helmrelease.yaml
+- ./tuppr-osd-maintenance.yaml
 - ./gatus-rook.yaml
 - ./gatus-rwg.yaml
 - ./fs-fuse.yaml

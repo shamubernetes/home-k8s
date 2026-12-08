@@ -2,7 +2,7 @@
 image:
   repository: ghcr.io/controlplaneio-fluxcd/flux-operator
   # renovate: datasource=docker depName=ghcr.io/controlplaneio-fluxcd/flux-operator
-  tag: v0.64.0@sha256:80365b4ecd7de226471369db171134a0d7effea320a0a75431cf99fcff42bf1e
+  tag: v0.64.1@sha256:aa4bd34923569f5ecd57d5fecaefff0163e7797ee6c4f16e63561ea4b57168ae
 priorityClassName: system-cluster-critical
 serviceMonitor:
   create: true

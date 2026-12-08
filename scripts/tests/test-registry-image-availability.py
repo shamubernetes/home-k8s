@@ -57,10 +57,13 @@ class AvailabilityTests(unittest.TestCase):
             crane.chmod(0o755)
             log = temp / 'log'
             env = dict(os.environ, CRANE=str(crane), LOG=str(log), MODE=mode)
+            # Process startup on a loaded runner must not count as a registry retry.
+            # The deliberate timeout fixture keeps its short timeout.
+            probe_timeout = '0.2' if mode == 'timeout' else '1.5'
             result = subprocess.run([
                 sys.executable, str(ROOT / 'scripts/check-registry-image-availability'),
                 '--images-json', json.dumps([IMAGE] if images is None else images),
-                '--timeout', '0.2', '--retry-delay', '0.001',
+                '--timeout', probe_timeout, '--retry-delay', '0.001',
             ], env=env, capture_output=True, text=True, timeout=10)
             return result, log.read_text().splitlines() if log.exists() else []
 

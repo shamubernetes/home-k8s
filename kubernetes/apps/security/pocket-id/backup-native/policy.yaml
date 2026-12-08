@@ -77,7 +77,7 @@ spec:
                     type: RuntimeDefault
                 initContainers:
                   - name: objects
-                    image: docker.io/amazon/aws-cli:2.43.3@sha256:60216609894490414bd7b7e59738bd5fccbc885d131dd2d862c704766307c25d
+                    image: docker.io/amazon/aws-cli:2.43.4@sha256:5fd62223d23c67e52e126f203861ff79c77c53522db4fabf02c6afeee92b96c0
                     command:
                       - sh
                       - -ec
@@ -233,7 +233,7 @@ spec:
                         readOnly: true
                     env: []
                   - name: objects-validate
-                    image: docker.io/amazon/aws-cli:2.43.3@sha256:60216609894490414bd7b7e59738bd5fccbc885d131dd2d862c704766307c25d
+                    image: docker.io/amazon/aws-cli:2.43.4@sha256:5fd62223d23c67e52e126f203861ff79c77c53522db4fabf02c6afeee92b96c0
                     command:
                       - sh
                       - -ec
@@ -282,7 +282,7 @@ spec:
                             key: BUCKET_NAME
                 containers:
                   - name: publish
-                    image: ghcr.io/home-operations/home-assistant:2026.12.0@sha256:e637c3bf473647e851fbd6e59bb8600e80db2ebf09cc00769f5f789fa093020b
+                    image: ghcr.io/home-operations/home-assistant:2026.12.1@sha256:36c8e684994cbb657d9c263336a3b67c994fe7b995e2084aba00e75f3c1be00c
                     command:
                       - sh
                       - -ec

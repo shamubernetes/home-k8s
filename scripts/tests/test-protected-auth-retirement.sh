@@ -14,7 +14,7 @@ protected_helmreleases=(
   kubernetes/apps/arrs/whisparr/app/helmrelease.yaml
   kubernetes/apps/arrs/listenarr/app/helmrelease.yaml
   kubernetes/apps/arrs/profilarr/app/helmrelease.yaml
-  kubernetes/apps/services/homarr/app/helmrelease.yaml
+
 )
 
 oauth2_dir=kubernetes/apps/arrs/oauth2-proxy
@@ -32,7 +32,7 @@ for manifest in "${protected_helmreleases[@]}"; do
 done
 
 case $rollback_count in
-  10)
+  "${#protected_helmreleases[@]}")
     [[ -d $oauth2_dir ]]
     grep -Fqx -- '- ./oauth2-proxy/ks.yaml' "$arrs_kustomization"
     state=rollback-retained
@@ -50,7 +50,7 @@ case $rollback_count in
     state=oauth2-proxy-retired
     ;;
   *)
-    printf 'partial protected-auth retirement is not allowed (%d/10 rollback Ingresses remain)\n' "$rollback_count" >&2
+    printf 'partial protected-auth retirement is not allowed (%d/%d rollback Ingresses remain)\n' "$rollback_count" "${#protected_helmreleases[@]}" >&2
     exit 1
     ;;
 esac

@@ -4,7 +4,6 @@ kind: Kustomization
 namespace: home-assistant
 resources:
   - ./rq6935-ha-bundle.yaml
-  - ./rq7009-ha-bundle.yaml
   - renovate-6484-verification.yaml
   - renovate-20261105-verification.yaml
   - policy-config.yaml

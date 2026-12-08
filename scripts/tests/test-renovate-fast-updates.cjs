@@ -41,7 +41,7 @@ test('only PR listing retries one observed socket failure, without retrying writ
     return response;
   });
   const configure = (...values) => { calls = 0; responses = values; };
-  for (const code of ['UND_ERR_SOCKET', 'EPIPE', 'ECONNRESET']) {
+  for (const code of ['UND_ERR_SOCKET', 'EPIPE', 'ECONNRESET', 'ETIMEDOUT']) {
     await t.test(`${code} gets one retry on listing only`, async () => {
       configure(socket(code), { ok: true, status: 200, json: async () => [] });
       assert.deepEqual(await runner.github(listing, 'synthetic-token'), []);
@@ -53,6 +53,7 @@ test('only PR listing retries one observed socket failure, without retrying writ
       assert.equal(calls, 2);
 
       for (const [route, method] of [
+        ['/repos/shamubernetes/home-k8s/commits/main', 'GET'],
         ['/repos/shamubernetes/home-k8s/pulls/123', 'GET'],
         ['/repos/shamubernetes/home-k8s/pulls/123/merge', 'PUT'],
       ]) {
@@ -62,7 +63,12 @@ test('only PR listing retries one observed socket failure, without retrying writ
       }
     });
   }
-  for (const rejected of [{ ok: false, status: 429 }, new SyntaxError('invalid JSON'), socket('EAI_AGAIN')]) {
+  for (const rejected of [
+    { ok: false, status: 429 },
+    { ok: true, status: 200, json: async () => { throw socket('ETIMEDOUT'); } },
+    new SyntaxError('invalid JSON'),
+    socket('EAI_AGAIN'),
+  ]) {
     configure(rejected);
     await assert.rejects(runner.github(listing, 'synthetic-token'));
     assert.equal(calls, 1);

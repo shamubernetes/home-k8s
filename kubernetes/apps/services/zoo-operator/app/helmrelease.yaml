@@ -21,7 +21,7 @@ spec:
     crds: CreateReplace
   values:
     image:
-      reference: ghcr.io/thezoo-house/operator@sha256:68300eaabaf1f1396b0a19f07f4064f957e2db393d2be91c065137c2a8a1c2f3
+      reference: ghcr.io/thezoo-house/operator@sha256:c927d4eeb29043d97119760d7e4e474fda54dc4949378db2e884b01ae3a8541d
       pullPolicy: IfNotPresent
     imagePullSecrets:
       - name: ghcr-pull-secret

@@ -11,6 +11,6 @@ spec:
     mediaType: application/vnd.cncf.helm.chart.content.v1.tar+gzip
     operation: copy
   ref:
-    tag: 0.6.7
-    digest: sha256:104fec9e78caf19c0b6044d75c11f06eee5ca2ae527ae1b61059b09b4a0f0ffb
+    tag: 0.6.8
+    digest: sha256:6642ab29243cc16cabd6b7d00b541b5dba980c029a75ea3fd34aa96a00a9b804
   url: oci://ghcr.io/thezoo-house/charts/zoo-operator

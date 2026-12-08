@@ -19,6 +19,12 @@ spec:
       strategy: rollback
       retries: 3
   values:
+    # Same image index already running on both peers.
+    imageURL: docker.io/kuberhealthy/kuberhealthy:v2.8.0-rc2@sha256:08f2840c15268c8bde78cc9f7e8d3b591ba673805df71496cc63e4056ee9ace2
+    resources:
+      requests:
+        cpu: 100m
+        memory: 96Mi
     # Clean up completed/failed checker pods
     checkReaper:
       enabled: true

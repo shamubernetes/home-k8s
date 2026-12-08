@@ -4,3 +4,10 @@ kind: Kustomization
 resources:
 - ./service-nas-dns.yaml
 - ../../../../templates/gatus/guarded
+patches:
+- patch: |-
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: ${APP}-app-gatus-ep
+    $patch: delete

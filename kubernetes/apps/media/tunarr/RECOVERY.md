@@ -2,7 +2,7 @@
 
 K8S-92 protected the frozen Kubernetes PVC, not the active NAS ZooTV instance.
 The cluster workload and its rollback Ingress are retired. The application Flux
-Kustomization still owns the NAS DNS record and the existing health check.
+Kustomization still owns the NAS DNS record and its DNS check.
 Gamekeeper is unrelated.
 
 ## Accepted originals

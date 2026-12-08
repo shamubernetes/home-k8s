@@ -5,10 +5,12 @@ metadata:
   name: talos
 spec:
   parallelism: 1
-  # Chronos passed the worker canary. Start the control-plane rollout with Coeus only.
+  # Chronos and Coeus passed. Roll the two remaining control-plane nodes serially.
   nodeSelector:
-    matchLabels:
-      kubernetes.io/hostname: k8s-coeus
+    matchExpressions:
+    - key: kubernetes.io/hostname
+      operator: In
+      values: [k8s-oceanus, k8s-tethys]
   talos:
     # renovate: datasource=github-releases depName=siderolabs/talos
     version: v1.14.7

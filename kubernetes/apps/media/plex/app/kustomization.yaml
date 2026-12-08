@@ -5,7 +5,6 @@ resources:
 - ./kopiur-native-original-r2-resume.yaml
 - ./kopiur-native-original-nas-resume.yaml
 - ./ocirepository.yaml
-- ./pvc.yaml
 - ./kopiur-retained-pvc.yaml
 - ./legacy-recovery-secrets.yaml
 - ./helmrelease.yaml

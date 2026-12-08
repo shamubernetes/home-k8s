@@ -3,6 +3,7 @@ kind: Kustomization
 namespace: tools
 resources:
   - renovate-6507-verification.yaml
+  - renovate-6834-verification.yaml
   - policy-data.yaml
   - hook-recovery.yaml
   - policy-auth.yaml

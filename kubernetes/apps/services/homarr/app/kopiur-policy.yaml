@@ -113,6 +113,7 @@ spec:
   policyRef:
     name: homarr
   schedule:
+    suspend: true
     cron: "30 2 * * *"
     jitter: 15m
     runOnCreate: false
@@ -148,4 +149,4 @@ spec:
     retention:
       keepDaily: 7
       keepWeekly: 4
-  suspend: false
+  suspend: true

@@ -182,8 +182,8 @@ spec:
           tag: v1.18.2@sha256:0a540e2ddf74d0d2d3d45f9ef248d7dbc96576accdbcc6a2dd7eaff9fea56504
         resources:
           requests:
-            cpu: 500m
-            memory: 384Mi
+            cpu: 200m
+            memory: 256Mi
           limits:
             memory: 512Mi
       nodeAffinity: *nodeAffinity

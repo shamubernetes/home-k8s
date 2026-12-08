@@ -103,4 +103,3 @@ validate_full_host() {
 }
 validate_full_host arrs listenarr listenarr listenarr listenarr 4545
 validate_full_host arrs profilarr profilarr profilarr profilarr 6868
-validate_full_host services homarr homarr dash homarr 7575

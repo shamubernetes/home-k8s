@@ -33,7 +33,7 @@ spec:
         - name: UNIFI_URL
           value: https://${IPAM_IP_GATEWAY}
         - name: UNIFI_CERT_SHA256
-          value: 78e83a9fdbbd9abc2aaf298e36e28f7d562ed78e41f9fac3bdcaa65afa30905b
+          value: e44537e53d71eb8258dcc8c12a9dc4f67343b89c556f156b4f0e5fd80fad2233
         - name: UNIFI_USER
           valueFrom:
             secretKeyRef:

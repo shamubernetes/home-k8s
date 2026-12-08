@@ -6,5 +6,5 @@ resources:
 - ./cloudnative-pg/ks.yaml
 - ./dragonfly/ks.yaml
 - ./elasticsearch/ks.yaml
-- ./mariadb-operator/ks.yaml
+
 - ./rabbitmq/ks.yaml

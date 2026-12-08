@@ -38,11 +38,7 @@
       matchPackageNames: ["ghcr.io/home-operations/home-assistant"],
       enabled: false,
     },
-    {
-      description: "Cowbell chart promotion is managed by its signed webhook",
-      matchFileNames: ["kubernetes/apps/services/cowbell/app/ocirepository.yaml"],
-      enabled: false,
-    },
+
     {
       description: "Ignore Vector's container image metadata field",
       matchFileNames: ["kubernetes/apps/observability/vector/app/agent/resources/vector.yaml"],
@@ -273,21 +269,7 @@
       "minimumGroupSize": 2,
       "separateMinorPatch": true,
     },
-    {
-      "description": "MariaDB Operator and CRDs charts",
-      "groupName": "mariadb-operator",
-      "matchPackageNames": [
-        "ghcr.io/mariadb-operator/charts/mariadb-operator",
-        "ghcr.io/mariadb-operator/charts/mariadb-operator-crds",
-      ],
-      "matchDatasources": ["docker"],
-      "semanticCommitScope": "group",
-      "group": {
-        "commitMessageTopic": "{{{groupName}}}",
-      },
-      "minimumGroupSize": 2,
-      "separateMinorPatch": true,
-    },
+
     {
       "description": "Git Mirror Operator release artifacts",
       "groupName": "git-mirror-operator",
@@ -531,8 +513,7 @@
         "quay.io/cilium/charts/cilium",
         "ghcr.io/coredns/charts/coredns",
         "ghcr.io/prometheus-community/charts/prometheus-operator-crds",
-        "ghcr.io/mariadb-operator/charts/mariadb-operator",
-        "ghcr.io/mariadb-operator/charts/mariadb-operator-crds",
+
         "ghcr.io/rook/rook-ceph",
         "ghcr.io/rook/rook-ceph-cluster",
         "ghcr.io/shamubernetes/charts/git-mirror-operator",

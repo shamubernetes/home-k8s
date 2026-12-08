@@ -130,6 +130,15 @@ jobs:
         GHCR_USERNAME: ${{ vars.GHCR_READ_USERNAME }}
       run: printf '%s' "$GHCR_TOKEN" | helm registry login ghcr.io --username "$GHCR_USERNAME" --password-stdin
 
+    - name: Test Tuppr Ceph alerts against the rendered chart
+      run: |
+        archive=prometheus-3.13.2.linux-amd64.tar.gz
+        curl --fail --silent --show-error --location --retry 2 \
+          -o "$RUNNER_TEMP/$archive" "https://github.com/prometheus/prometheus/releases/download/v3.13.2/$archive"
+        printf '%s  %s\n' 0e8c4d46101bd025ea8265e377d2caabc57f488fc1be1c367f37db69ea41be6f "$RUNNER_TEMP/$archive" | sha256sum -c -
+        tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP" prometheus-3.13.2.linux-amd64/promtool
+        PROMTOOL="$RUNNER_TEMP/prometheus-3.13.2.linux-amd64/promtool" python scripts/tests/test-tuppr-osd-alerts.py
+
     - name: Run validation fixtures
       run: |
         python scripts/tests/test_backup_cadence.py

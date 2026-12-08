@@ -48,6 +48,23 @@ spec:
       enabled: true
       createPrometheusRules: true
       prometheusRuleOverrides:
+        CephOSDDownHigh:
+          expr: |
+            (
+              count by (cluster) (min by (cluster, ceph_daemon) (ceph_osd_up) == 0)
+              / count by (cluster) (min by (cluster, ceph_daemon) (ceph_osd_up)) * 100 >= 10
+            ) unless on (cluster) ceph:tuppr_expected_osd_down
+        CephOSDHostDown:
+          expr: |
+            (ceph_health_detail{name="OSD_HOST_DOWN"} == 1)
+            unless on (cluster) ceph:tuppr_expected_osd_down
+        CephOSDDown:
+          expr: |
+            (ceph_health_detail{name="OSD_DOWN"} == 1)
+            unless on (cluster) ceph:tuppr_expected_osd_down
+        CephPGUnavailableBlockingIO:
+          # OSD_DOWN and PG_AVAILABILITY can both be real at the same time.
+          expr: ceph_health_detail{name="PG_AVAILABILITY"} == 1
         CephNodeDiskspaceWarning:
           expr: |
             (

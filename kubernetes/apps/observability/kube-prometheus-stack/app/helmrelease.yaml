@@ -147,6 +147,9 @@ spec:
         - apiGroups: [image.toolkit.fluxcd.io]
           resources: [imagerepositories, imagepolicies, imageupdateautomations]
           verbs: [list, watch]
+        - apiGroups: [tuppr.home-operations.com]
+          resources: [talosupgrades]
+          verbs: [list, watch]
       customResourceState:
         enabled: true
         config:
@@ -222,6 +225,24 @@ spec:
                 kind: ImageUpdateAutomation
               metricNamePrefix: gotk
               metrics: *gotkResourceInfoMetrics
+            - groupVersionKind:
+                group: tuppr.home-operations.com
+                version: v1alpha1
+                kind: TalosUpgrade
+              metricNamePrefix: tuppr_ceph
+              metrics:
+              - name: upgrade_status_timestamp_seconds
+                help: Time of the Tuppr status write that contains the target node and phase.
+                each:
+                  type: Gauge
+                  gauge:
+                    path: [status, lastUpdated]
+                    labelsFromPath:
+                      upgrade: [metadata, name]
+                      hostname: [status, currentNode]
+                      phase: [status, phase]
+                      parallelism: [spec, parallelism]
+                      run_started_at: [status, startedAt]
       prometheus:
         monitor:
           enabled: true

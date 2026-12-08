@@ -33,6 +33,13 @@ spec:
     - protocol: TCP
       port: 5180
   - to:
+    - podSelector:
+        matchLabels:
+          app.kubernetes.io/instance: leonida-feedback-sanitizer
+    ports:
+    - protocol: TCP
+      port: 8080
+  - to:
     - ipBlock:
         cidr: 0.0.0.0/0
         except:

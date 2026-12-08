@@ -40,6 +40,12 @@ spec:
               KANVIL_URL: http://kanvil.services.svc.cluster.local:5180
               KANVIL_PROJECT_ID: 1a1cd903-e8c1-46e5-8d95-a433f475c6c3
               HEALTH_PORT: "8080"
+              SANITIZER_URL: http://leonida-feedback-sanitizer.services.svc.cluster.local:8080
+              SANITIZER_TOKEN:
+                valueFrom:
+                  secretKeyRef:
+                    name: leonida-feedback-sanitizer-secret
+                    key: SANITIZER_TOKEN
             envFrom:
             - secretRef:
                 name: leonida-feedback-bridge-secret

@@ -28,7 +28,7 @@ spec:
           app:
             image:
               repository: ghcr.io/maudecode/github-scheduler
-              tag: 1.10.0@sha256:c6530bb6d290bc33bf9cc055f112dd5b93729529fc620665e16d8393c8e77d11
+              tag: 1.11.0@sha256:6aee9e8f0256d742408a9e36aa5307334b76efa8376241182e2f674f8088d0ee
             # The image defaults to PORT=8080 and DATA_DIR=/data.
             env:
               OIDC_ISSUER_URL: https://sso.${HOME_DOMAIN}

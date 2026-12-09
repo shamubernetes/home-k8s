@@ -16,8 +16,10 @@ BASE = ROOT / '.kopiur-vm'
 URL = 'http://victoria-metrics-ha.observability.svc.cluster.local:8428'
 
 
-def api(path):
-    with urllib.request.urlopen(URL + path, timeout=120) as response:
+def snapshot_write(path):
+    # VictoriaMetrics v1.158+ requires POST for snapshot creation and deletion.
+    request = urllib.request.Request(URL + path, method='POST')
+    with urllib.request.urlopen(request, timeout=120) as response:
         assert response.status == 200
         value = json.load(response)
     assert value['status'] == 'ok'
@@ -52,7 +54,7 @@ def main():
         pending = BASE / ('pending-' + uuid.uuid4().hex)
         name = None
         try:
-            name = api('/snapshot/create')['snapshot']
+            name = snapshot_write('/snapshot/create')['snapshot']
             assert re.fullmatch(r'[0-9]{14}-[A-F0-9]+', name)
             source = ROOT / 'snapshots' / name
             files, size = link_native(source, pending)
@@ -85,7 +87,7 @@ def main():
                               'bytes': size, 'production_writer_held': False}), flush=True)
         finally:
             if name is not None:
-                api('/snapshot/delete?snapshot=' + urllib.parse.quote(name, safe=''))
+                snapshot_write('/snapshot/delete?snapshot=' + urllib.parse.quote(name, safe=''))
             if pending.exists():
                 shutil.rmtree(pending)
 

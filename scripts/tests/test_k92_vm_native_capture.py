@@ -1,15 +1,33 @@
-"""Filesystem unit tests for VM's same-volume native snapshot export."""
+"""Unit tests for VM's native snapshot API and same-volume export."""
 import importlib.util
+import io
 import os
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 MODULE = Path(__file__).resolve().parents[2] / 'kubernetes/apps/observability/victoria-metrics-ha/app/capture-native.py'
 spec = importlib.util.spec_from_file_location('vm_native_capture', MODULE)
 assert spec is not None and spec.loader is not None
 capture = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(capture)
+
+
+class OKResponse(io.BytesIO):
+    status = 200
+
+
+class SnapshotAPI(unittest.TestCase):
+    def test_snapshot_writes_use_post(self):
+        for path in ('/snapshot/create', '/snapshot/delete?snapshot=20260101000000-ABCD'):
+            with self.subTest(path=path), patch.object(capture.urllib.request, 'urlopen') as urlopen:
+                urlopen.return_value = OKResponse(b'{"status":"ok"}')
+                self.assertEqual(capture.snapshot_write(path), {'status': 'ok'})
+                request, = urlopen.call_args.args
+                self.assertEqual(request.get_method(), 'POST')
+                self.assertEqual(request.full_url, capture.URL + path)
+                self.assertEqual(urlopen.call_args.kwargs, {'timeout': 120})
 
 
 class NativeLinks(unittest.TestCase):

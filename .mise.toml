@@ -1,5 +1,5 @@
 [tools]
-node = "26.14.0"
+node = "26.15.0"
 actionlint = "1.7.12"
 kubectl = "1.37.3"
 sops = "3.13.3"

@@ -23,7 +23,7 @@ spec:
   values:
     image:
       repository: docker.io/rook/ceph
-      tag: v1.20.10@sha256:2dfe2db04eed2ff2725a72375b89cf299dd2b499c62818bbc8af109953ce1852
+      tag: v1.20.11@sha256:1cf3c1cf0601b6f45091a043458a7be675ca9852c2c159191bafe61f06a797a4
     ceph-csi-operator:
       controllerManager:
         manager:

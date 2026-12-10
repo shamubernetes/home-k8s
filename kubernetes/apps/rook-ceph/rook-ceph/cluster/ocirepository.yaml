@@ -9,8 +9,8 @@ spec:
   interval: 30m
   url: oci://ghcr.io/rook/rook-ceph-cluster
   ref:
-    tag: v1.20.10
-    digest: sha256:d05f4ef2f61f7f1bc18d3d41361aaf4bdf5ee2aec2ee548b2f19528d17adeca0
+    tag: v1.20.11
+    digest: sha256:90f7818b16000faaede70da5411ec108c8141e0bd4ca4f65cff946e7a586a9f0
   layerSelector:
     mediaType: application/vnd.cncf.helm.chart.content.v1.tar+gzip
     operation: copy

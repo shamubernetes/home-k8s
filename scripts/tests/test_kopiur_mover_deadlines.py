@@ -94,7 +94,7 @@ class MoverDeadlineTests(unittest.TestCase):
         }]}]}
         affinity = {'nodeAffinity': {required_key: required}}
         for name, app, namespace, manager, changed, deadline in (
-            ('whisparr-vfy-q-fixture', 'whisparr', 'arrs', 'kopiur', True, 3600),
+            ('whisparr-vfy-q-fixture', 'whisparr', 'arrs', 'kopiur', True, 7200),
             ('whisparr-vfy-d-fixture', 'whisparr', 'arrs', 'kopiur', False, 3600),
             ('whisparr-vfy-q-fixture', 'radarr', 'arrs', 'kopiur', False, 3600),
             ('whisparr-vfy-q-fixture', 'whisparr', 'default', 'kopiur', False, 172800),

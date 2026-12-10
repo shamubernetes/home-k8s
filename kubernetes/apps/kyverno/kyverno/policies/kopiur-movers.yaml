@@ -213,10 +213,41 @@ spec:
             - key: kopiur.home-operations.com/verify
               operator: In
               values: ["bazarr", "radarr", "radarr-3d", "sonarr", "whisparr"]
+    exclude:
+      any:
+      - resources:
+          kinds: ["batch/v1/Job"]
+          namespaces: ["arrs"]
+          names: ["whisparr-vfy-q-*"]
+          selector:
+            matchLabels:
+              app.kubernetes.io/managed-by: kopiur
+              app.kubernetes.io/component: verify
+              kopiur.home-operations.com/verify: whisparr
     mutate:
       patchStrategicMerge:
         spec:
           activeDeadlineSeconds: 3600
+  # Whisparr quick verification reads ~42 GiB across retained snapshots over SMB
+  # at 100% file coverage and routinely takes 53-64m, exceeding the 3600s cap.
+  # Keep a bounded 7200s cap only for whisparr-vfy-q-* while keeping deep verify
+  # and all other ARR movers at 3600s.
+  - name: cap-whisparr-quick-verify-mover
+    match:
+      any:
+      - resources:
+          kinds: ["batch/v1/Job"]
+          namespaces: ["arrs"]
+          names: ["whisparr-vfy-q-*"]
+          selector:
+            matchLabels:
+              app.kubernetes.io/managed-by: kopiur
+              app.kubernetes.io/component: verify
+              kopiur.home-operations.com/verify: whisparr
+    mutate:
+      patchStrategicMerge:
+        spec:
+          activeDeadlineSeconds: 7200
   # Bazarr quick verification uses a node-local cache. Prefer a different node
   # when available rather than competing with Rhea's saturated /var disk.
   - name: prefer-bazarr-quick-verify-away-from-rhea

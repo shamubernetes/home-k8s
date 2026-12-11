@@ -29,7 +29,7 @@ spec:
   - name: runnerImage
     expression: "'ghcr.io/home-operations/actions-runner:2.339.0@sha256:3e45750261eb93878836409c04d1cd7a36a1c4fa7e77de994d33cb8e70f9a1f2'"
   - name: talosImage
-    expression: "'ghcr.io/siderolabs/talosctl:v1.14.7@sha256:5567c99a07bec8415dd863c182e2854a93e81c97d7efc87ce06d7802e17a9d93'"
+    expression: "'ghcr.io/siderolabs/talosctl:v1.14.8@sha256:b57594815969e7dcd4e3bf59b4da39a23902217fdcc6f0cc1924dac17482883f'"
   validations:
   - expression: request.userInfo.username == 'system:serviceaccount:actions-runner-system:ghar-controller'
     message: Only the ARC controller may create Pods in actions-runner-talos.

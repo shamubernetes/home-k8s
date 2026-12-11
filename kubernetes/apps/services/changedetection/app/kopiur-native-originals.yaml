@@ -26,7 +26,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: native
-          image: ghcr.io/dgtlmoon/changedetection.io:0.71.2@sha256:19effb0ee18d76b0eae2fbd4c440be54909ad15ca33ad68e0da987bfdcbf3f2d
+          image: ghcr.io/dgtlmoon/changedetection.io:0.71.3@sha256:44a0cf5e8dfd1d003fb4d08c7a58013868ea039e32d130d315e9474f494a1c46
           command:
             - python3
             - /kopiur/original-native.py

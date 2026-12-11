@@ -13,6 +13,7 @@ resources:
 - ./hermes-webhooks/ks.yaml
 - ./homarr/ks.yaml
 - ./documenso/ks.yaml
+- ./feedback-bridge/ks.yaml
 - ./kanvil/ks.yaml
 - ./leonida-feedback-bridge/ks.yaml
 - ./talaria-feedback-bridge/ks.yaml

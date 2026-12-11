@@ -1,0 +1,86 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/bjw-s/helm-charts/main/charts/other/app-template/schemas/helmrelease-helm-v2.schema.json
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: &app feedback-bridge
+spec:
+  interval: 10m
+  chartRef:
+    kind: OCIRepository
+    name: feedback-bridge
+  install:
+    remediation:
+      retries: 3
+  upgrade:
+    cleanupOnFail: true
+    remediation:
+      strategy: rollback
+      retries: 3
+  values:
+    controllers:
+      watch:
+        suffix: watch
+        replicas: 1
+        # Never two bridges at once; a delivery cut short by a rollout is safe to rerun.
+        strategy: Recreate
+        annotations:
+          reloader.stakater.com/auto: "true"
+        pod:
+          terminationGracePeriodSeconds: 300
+        containers:
+          app:
+            image:
+              repository: ghcr.io/maudecode/feedback-bridge
+              tag: 0.1.0@sha256:82938d2d150104273ca9a5f8659d6f9301297ce7f314bb6621d49817d373ab5c
+            # Watch mode: outbound Convex subscriptions deliver each report as soon as it is pending.
+            env:
+              KANVIL_URL: http://kanvil.services.svc.cluster.local:5180
+              HEALTH_PORT: "8080"
+              SANITIZER_URL: http://feedback-sanitizer.services.svc.cluster.local:8080
+              SANITIZER_TOKEN:
+                valueFrom:
+                  secretKeyRef:
+                    name: feedback-sanitizer-secret
+                    key: SANITIZER_TOKEN
+            envFrom:
+            - secretRef:
+                name: feedback-bridge-secret
+            probes:
+              # /healthz is 200 only while every configured Convex subscription is authorized and connected.
+              readiness:
+                enabled: true
+                custom: true
+                spec:
+                  httpGet:
+                    path: /healthz
+                    port: &port 8080
+                  periodSeconds: 10
+                  timeoutSeconds: 5
+                  failureThreshold: 3
+            securityContext:
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities: {drop: ["ALL"]}
+            resources:
+              requests: {cpu: 100m, memory: 256Mi}
+              limits: {memory: 1Gi}
+    defaultPodOptions:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile: {type: RuntimeDefault}
+    service:
+      app:
+        controller: watch
+        ports:
+          http:
+            port: *port
+    persistence:
+      # Per-report attachment staging for sharp and ffmpeg: a 20 MB upload plus its transcode.
+      tmp:
+        type: emptyDir
+        sizeLimit: 256Mi
+        globalMounts:
+        - path: /tmp

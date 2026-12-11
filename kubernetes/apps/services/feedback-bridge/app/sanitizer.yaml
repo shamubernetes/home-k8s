@@ -1,0 +1,104 @@
+# yaml-language-server: $schema=https://kubernetes-schemas.pages.dev/external-secrets.io/externalsecret_v1.json
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: feedback-sanitizer
+spec:
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: op-secret-store
+  target:
+    name: feedback-sanitizer-secret
+    creationPolicy: Owner
+  data:
+  - secretKey: SANITIZER_TOKEN
+    remoteRef:
+      key: feedback-sanitizer
+      property: SANITIZER_TOKEN
+---
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/kubernetes/master/deployment-apps-v1.json
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: feedback-sanitizer
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/instance: feedback-sanitizer
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/instance: feedback-sanitizer
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+      - name: sanitizer
+        image: ghcr.io/maudecode/feedback-bridge:0.1.0@sha256:82938d2d150104273ca9a5f8659d6f9301297ce7f314bb6621d49817d373ab5c
+        command: ["node", "sanitizer.ts"]
+        ports:
+        - name: http
+          containerPort: 8080
+        env:
+        - name: SANITIZER_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: feedback-sanitizer-secret
+              key: SANITIZER_TOKEN
+        readinessProbe:
+          httpGet:
+            path: /healthz
+            port: http
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities: {drop: ["ALL"]}
+        resources:
+          requests: {cpu: 100m, memory: 256Mi}
+          limits: {cpu: "2", memory: 1Gi}
+        volumeMounts:
+        - name: tmp
+          mountPath: /tmp
+      volumes:
+      - name: tmp
+        emptyDir:
+          sizeLimit: 256Mi
+---
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/kubernetes/master/service-v1.json
+apiVersion: v1
+kind: Service
+metadata:
+  name: feedback-sanitizer
+spec:
+  selector:
+    app.kubernetes.io/instance: feedback-sanitizer
+  ports:
+  - name: http
+    port: 8080
+    targetPort: http
+---
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/kubernetes/master/networkpolicy-networking-v1.json
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: feedback-sanitizer
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/instance: feedback-sanitizer
+  policyTypes: [Ingress, Egress]
+  ingress:
+  - from:
+    - podSelector:
+        matchLabels:
+          app.kubernetes.io/name: feedback-bridge
+          app.kubernetes.io/instance: feedback-bridge
+    ports:
+    - protocol: TCP
+      port: 8080
+  egress: []

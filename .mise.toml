@@ -12,7 +12,7 @@ python = "3.15.3"
 "github:budimanjojo/talhelper" = "v3.1.17"
 "github:home-operations/flate" = "v0.8.2"
 "github:home-operations/yayamlls" = "0.3.3"
-talosctl = "1.14.6"
+talosctl = "1.14.7"
 krew = "0.5.0"
 "npm:renovate" = { version = "45.28.5", trust_policy_excludes = ["@yarnpkg/libzip@3.2.2"] }
 shellcheck = "0.12.0"

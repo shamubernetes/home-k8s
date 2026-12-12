@@ -116,7 +116,10 @@ spec:
         cron: "15 8 * * *"
         jitter: 30m
       parallel: 4
-      fileParallelism: 12
+      # Kopia 0.23.1 couples tree walking and file readers to this worker count.
+      # 12 workers approached (3525s) and exceeded the fixed 1h cap with CPU/memory headroom.
+      # Preserve full retained-history coverage while increasing read concurrency.
+      fileParallelism: 64
       maxErrors: 0
     deep:
       schedule:

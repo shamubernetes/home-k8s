@@ -27,6 +27,8 @@ spec:
       onFailure: Degrade
   maintenance:
     enabled: true
+    failurePolicy:
+      activeDeadlineSeconds: 7200
     mover:
       resources:
         requests:

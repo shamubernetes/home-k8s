@@ -83,7 +83,6 @@ spec:
               - tautulli-nas
               - tautulli-nas-smb
               - tautulli-r2
-              - wizarr-nas-smb
               - wizarr-r2
               - changedetection-nas-smb
               - changedetection-r2
@@ -103,6 +102,25 @@ spec:
       patchStrategicMerge:
         spec:
           activeDeadlineSeconds: 3600
+  # Wizarr full maintenance compaction over SMB/rclone has grown past 3600s while
+  # actively compacting (~260 KB/s, ~439 MiB peak RSS). Align the Kyverno cap
+  # with Repository/wizarr-nas-smb's 7200s maintenance activeDeadlineSeconds
+  # while keeping all other low-risk maintenance movers capped at 3600s.
+  - name: cap-wizarr-nas-smb-maintenance-mover
+    match:
+      any:
+      - resources:
+          kinds: ["batch/v1/Job"]
+          namespaces: ["arrs"]
+          selector:
+            matchLabels:
+              app.kubernetes.io/managed-by: kopiur
+              app.kubernetes.io/component: maintenance
+              kopiur.home-operations.com/maintenance: wizarr-nas-smb
+    mutate:
+      patchStrategicMerge:
+        spec:
+          activeDeadlineSeconds: 7200
   - name: cap-low-risk-kopiur-snapshot-delete-movers
     match:
       any:

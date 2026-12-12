@@ -39,7 +39,7 @@ spec:
             - /app/app.jar
             image:
               repository: docker.io/grimmory/grimmory
-              tag: v3.5.1@sha256:9fa586bff003956493aa851cbb69ae3d15a977b19913deba62f1dafc62e78c3f
+              tag: v3.6.0@sha256:0b33b9bb3973287228e6f0238a6e93f12803bfe06865405db0380ef8d14ec6f6
             env:
               KOPIUR_POD_UID:
                 valueFrom:

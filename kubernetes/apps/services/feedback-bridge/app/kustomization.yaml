@@ -7,3 +7,27 @@ resources:
 - ./helmrelease.yaml
 - ./networkpolicy.yaml
 - ./sanitizer.yaml
+# Keep the isolated Deployment on the same release as the watch controller.
+replacements:
+- source:
+    kind: HelmRelease
+    name: feedback-bridge
+    fieldPath: spec.values.controllers.watch.containers.app.image.repository
+  targets:
+  - select: &sanitizer
+      kind: Deployment
+      name: feedback-sanitizer
+    fieldPaths: &image
+    - spec.template.spec.containers.[name=sanitizer].image
+    options:
+      create: true
+- source:
+    kind: HelmRelease
+    name: feedback-bridge
+    fieldPath: spec.values.controllers.watch.containers.app.image.tag
+  targets:
+  - select: *sanitizer
+    fieldPaths: *image
+    options:
+      delimiter: ":"
+      index: 1

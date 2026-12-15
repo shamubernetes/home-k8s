@@ -3,6 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { execFileSync } = require('node:child_process');
 const root = path.resolve(__dirname, '../..');
 const Module = require('node:module');
 const sourcePath = path.join(root, 'kubernetes/apps/renovate/renovate/app/config/fast-update-runner.cjs');
@@ -197,6 +198,17 @@ test('another application is enabled by adding one allowlist rule', () => {
   assert.equal(config.packageRules.at(-1).versioning, 'semver');
   assert.equal(config.packageRules.at(-1).allowedVersions, '/^\\d+\\.\\d+\\.\\d+$/');
   assert.deepEqual(config.includePaths, [...preset.packageRules.map(rule => rule.matchFileNames[0]), second.matchFileNames[0]]);
+});
+
+test('a feedback bridge pin update also rolls the isolated sanitizer', t => {
+  const app = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'feedback-render-'));
+  t.after(() => fs.rmSync(app, { recursive: true, force: true }));
+  fs.cpSync(path.join(root, 'kubernetes/apps/services/feedback-bridge/app'), app, { recursive: true });
+  const pin = '9.8.7@sha256:' + 'a'.repeat(64);
+  execFileSync('yq', ['-i', `.spec.values.controllers.watch.containers.app.image.tag = "${pin}"`, path.join(app, 'helmrelease.yaml')]);
+  const rendered = execFileSync('kubectl', ['kustomize', app]);
+  const image = execFileSync('yq', ['-rN', 'select(.kind == "Deployment" and .metadata.name == "feedback-sanitizer") | .spec.template.spec.containers[] | select(.name == "sanitizer") | .image', '-'], { input: rendered });
+  assert.equal(image.toString().trim(), 'ghcr.io/maudecode/feedback-bridge:' + pin);
 });
 
 test('wildcard, duplicate, enabled, non-image and out-of-scope targets fail closed', () => {

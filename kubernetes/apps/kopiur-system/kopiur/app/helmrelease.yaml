@@ -107,6 +107,8 @@ spec:
                 or
                 (kopiur_snapshotpolicy_last_backup_success{namespace="media",policy="tunarr-rollback"} == 1)
                 or
+                (kopiur_snapshotpolicy_last_backup_success{namespace="services",policy="homarr"} == 1)
+                or
                 (
                   (kopiur_snapshotpolicy_last_backup_success{namespace="home-assistant",policy="home-assistant-native"} == 1)
                   and on (namespace)

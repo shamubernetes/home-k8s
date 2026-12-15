@@ -121,6 +121,22 @@ class KopiurStaleSelectorTests(unittest.TestCase):
             timestamp('radarr', THRESHOLD + 1, namespace='arrs'),
             series(SUCCESS, 'radarr', 1, namespace='arrs')],
              [sample('radarr', THRESHOLD + 1, namespace='arrs')])
+        for success in (0, 1):
+            case(f'preserve retired Tunarr rollback success={success} behavior', [
+                timestamp('tunarr-rollback', THRESHOLD + 1, namespace='media'),
+                series(SUCCESS, 'tunarr-rollback', success, namespace='media')],
+                 [] if success else [sample('tunarr-rollback', THRESHOLD + 1, namespace='media')])
+        case('retired Tunarr rollback missing success metric remains covered', [
+            timestamp('tunarr-rollback', THRESHOLD + 1, namespace='media')],
+             [sample('tunarr-rollback', THRESHOLD + 1, namespace='media')])
+        case('retired Tunarr rollback in other namespace remains covered', [
+            timestamp('tunarr-rollback', THRESHOLD + 1, namespace='other'),
+            series(SUCCESS, 'tunarr-rollback', 1, namespace='other')],
+             [sample('tunarr-rollback', THRESHOLD + 1, namespace='other')])
+        case('lookalike active Tunarr policy in media remains covered', [
+            timestamp('tunarr', THRESHOLD + 1, namespace='media'),
+            series(SUCCESS, 'tunarr', 1, namespace='media')],
+             [sample('tunarr', THRESHOLD + 1, namespace='media')])
         case('success in repository A does not hide no-success failure in repository B', [
             timestamp('other-native', repository='a'),
             series(FAILURES, 'other-native', 2, repository='b')],

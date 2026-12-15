@@ -137,6 +137,22 @@ class KopiurStaleSelectorTests(unittest.TestCase):
             timestamp('tunarr', THRESHOLD + 1, namespace='media'),
             series(SUCCESS, 'tunarr', 1, namespace='media')],
              [sample('tunarr', THRESHOLD + 1, namespace='media')])
+        for success in (0, 1):
+            case(f'preserve retired Homarr success={success} behavior', [
+                timestamp('homarr', THRESHOLD + 1, namespace='services'),
+                series(SUCCESS, 'homarr', success, namespace='services')],
+                 [] if success else [sample('homarr', THRESHOLD + 1, namespace='services')])
+        case('retired Homarr missing success metric remains covered', [
+            timestamp('homarr', THRESHOLD + 1, namespace='services')],
+             [sample('homarr', THRESHOLD + 1, namespace='services')])
+        case('retired Homarr in other namespace remains covered', [
+            timestamp('homarr', THRESHOLD + 1, namespace='other'),
+            series(SUCCESS, 'homarr', 1, namespace='other')],
+             [sample('homarr', THRESHOLD + 1, namespace='other')])
+        case('lookalike active Homarr policy in services remains covered', [
+            timestamp('homarr-active', THRESHOLD + 1, namespace='services'),
+            series(SUCCESS, 'homarr-active', 1, namespace='services')],
+             [sample('homarr-active', THRESHOLD + 1, namespace='services')])
         case('success in repository A does not hide no-success failure in repository B', [
             timestamp('other-native', repository='a'),
             series(FAILURES, 'other-native', 2, repository='b')],

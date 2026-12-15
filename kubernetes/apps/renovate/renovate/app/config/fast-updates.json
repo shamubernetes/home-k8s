@@ -11,6 +11,13 @@
       "enabled": false
     },
     {
+      "description": "The feedback bridge and sanitizer share one fast-update image pin",
+      "matchDatasources": ["docker"],
+      "matchFileNames": ["kubernetes/apps/services/feedback-bridge/app/helmrelease.yaml"],
+      "matchPackageNames": ["ghcr.io/maudecode/feedback-bridge"],
+      "enabled": false
+    },
+    {
       "description": "Cowtail is managed by the opt-in fast-update lane",
       "matchDatasources": ["docker"],
       "matchFileNames": ["kubernetes/apps/services/cowtail/app/helmrelease.yaml"],

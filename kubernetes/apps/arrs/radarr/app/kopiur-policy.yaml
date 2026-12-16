@@ -65,9 +65,9 @@ spec:
         jitter: 30m
       parallel: 4
       # Kopia 0.23.1 couples tree walking and file readers to this worker count.
-      # Both 64-worker attempts exceeded the fixed 1h cap with CPU headroom.
+      # 128-worker runs took 41-59m over 14d and exceeded the 1h cap with CPU/memory headroom.
       # Preserve full retained-history coverage while increasing read concurrency.
-      fileParallelism: 128
+      fileParallelism: 256
       maxErrors: 0
     deep:
       schedule:

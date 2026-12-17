@@ -27,7 +27,7 @@ spec:
           app:
             image:
               repository: joseluisq/static-web-server
-              tag: 2.44.3-alpine@sha256:b3f7db31db9a68754205b3c0831fe5b066bd1daeb4f45aaa5007847a8c29ede2
+              tag: 2.44.4-alpine@sha256:aea1e92c0356af5e512845dee98823bf684e6fa89959f274c62f9c052d27aa58
             env:
               SERVER_PORT: &port 80
               SERVER_ROOT: /public

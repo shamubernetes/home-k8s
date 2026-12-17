@@ -5,12 +5,6 @@ metadata:
   name: talos
 spec:
   parallelism: 1
-  # Chronos and Coeus passed. Roll the two remaining control-plane nodes serially.
-  nodeSelector:
-    matchExpressions:
-    - key: kubernetes.io/hostname
-      operator: In
-      values: [k8s-oceanus, k8s-tethys]
   talos:
     # renovate: datasource=github-releases depName=siderolabs/talos
     version: v1.14.8

@@ -137,7 +137,8 @@ spec:
     priorityClassName: system-cluster-critical
     podDisruptionBudget:
       enabled: true
-      minAvailable: 1
+      # Temporary for supervised Talos v1.14.8 rollout. Restore minAvailable: 1 after fleet verification.
+      minAvailable: 0
     topologySpreadConstraints:
     - maxSkew: 1
       topologyKey: kubernetes.io/hostname

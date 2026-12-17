@@ -27,7 +27,7 @@ spec:
     expression: object.metadata.namespace == 'actions-runner-talos'
   variables:
   - name: runnerImage
-    expression: "'ghcr.io/home-operations/actions-runner:2.339.0@sha256:3e45750261eb93878836409c04d1cd7a36a1c4fa7e77de994d33cb8e70f9a1f2'"
+    expression: "'ghcr.io/home-operations/actions-runner:2.339.1@sha256:134b7ee276b3f4aa1dc2b5284355605110fea03d3517a21d9b14838b1e52a1dc'"
   - name: talosImage
     expression: "'ghcr.io/siderolabs/talosctl:v1.14.8@sha256:b57594815969e7dcd4e3bf59b4da39a23902217fdcc6f0cc1924dac17482883f'"
   validations:

@@ -40,7 +40,7 @@ spec:
             - name: native
               mountPath: /native
         - name: yaml-binary
-          image: docker.io/mikefarah/yq:4.54.3@sha256:729b025841f0a6f55c7977482d5da4e0684376176d820a5f665e7a34770050aa
+          image: docker.io/mikefarah/yq:4.55.1@sha256:81391c62d49cfc1a6be02521edecf1ad096122868317d933d8e6b4fac43aa8e9
           command: [/bin/cp, /usr/bin/yq, /native/yq]
           securityContext: *restricted
           volumeMounts:

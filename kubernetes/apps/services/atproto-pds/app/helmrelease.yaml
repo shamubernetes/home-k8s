@@ -30,7 +30,7 @@ spec:
           app:
             image:
               repository: ghcr.io/bluesky-social/pds
-              tag: 0.4@sha256:5094def7910176782d073dd0c291015d642ae98028ff231f4f180f87907128e2
+              tag: 0.4@sha256:d4a86d53ae73458570fecaaef5504b7e81a7ac06f0bcb883a78fb2c985fae6cd
             env:
               LOG_ENABLED: "true"
               LOG_LEVEL: info

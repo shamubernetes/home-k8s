@@ -30,40 +30,20 @@ def tree(root):
 
 
 def pack(path):
-    import struct
     from openviking.storage.ovpack.operations import (
-        OVPACK_DENSE_PATH, base_name_from_entries, internal_zip_path,
-        iter_index_records, manifest_dense_info, manifest_entries_by_path,
-        read_manifest, validate_manifest_content,
+        base_name_from_entries, read_manifest, validate_manifest_content, read_dense_vectors,
     )
-    from openviking.storage.ovpack.validation import (
-        _zip_file_members_by_path, record_dense_ref,
-    )
+    from openviking.storage.ovpack.validation import _zip_file_members_by_path
     with zipfile.ZipFile(path) as archive:
-        entries = archive.infolist()
-        base = base_name_from_entries(entries)
+        base = base_name_from_entries(archive.infolist())
         manifest = read_manifest(archive, base)
-        summary = validate_manifest_content(archive, manifest, entries, base)
-        manifest_entries = manifest_entries_by_path(manifest)
-        records = list(iter_index_records(archive, base, manifest_entries))
-        assert len(records) == summary.record_count
-        vectors = {}
-        if manifest_dense_info(manifest) is not None:
-            dense_bytes = archive.read(internal_zip_path(base, OVPACK_DENSE_PATH))
-            for record in records:
-                dense = record_dense_ref(record)
-                if dense is not None:
-                    start = dense['offset'] * 4
-                    dims = dense['dimensions']
-                    vectors[record['record_id']] = list(
-                        struct.unpack(f'<{dims}f', dense_bytes[start:start + dims * 4])
-                    )
-        assert len(vectors) == summary.dense_count
+        records = validate_manifest_content(archive, manifest, archive.infolist(), base)
+        vectors = read_dense_vectors(archive, manifest, base, records)
         # Use the exact image's canonical mapping. ZIP members include a content
         # prefix which is not present in the manifest's logical file paths.
         files = {name: hashlib.sha256(archive.read(safe_path)).hexdigest()
                  for name, (_, safe_path) in
-                 _zip_file_members_by_path(entries, base).items()}
+                 _zip_file_members_by_path(archive.infolist(), base).items()}
     assert files, 'native package has no protected file entries'
     return records, vectors, files
 

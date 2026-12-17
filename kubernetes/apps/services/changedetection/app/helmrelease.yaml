@@ -29,7 +29,7 @@ spec:
           app:
             image:
               repository: ghcr.io/dgtlmoon/changedetection.io
-              tag: 0.71.2@sha256:19effb0ee18d76b0eae2fbd4c440be54909ad15ca33ad68e0da987bfdcbf3f2d
+              tag: 0.71.4@sha256:828b036de10b81ec3fb5392e2144999b07850d4583651d0c83f3a8b7111d94ac
             env:
               BASE_URL: https://changedetection.${HOME_DOMAIN}
               DISABLE_VERSION_CHECK: "true"

@@ -69,6 +69,43 @@ def validate_archive(path):
         return data
 
 
+async def cleanup_kopiur_backups(client, base, token, current_backup_id=None):
+    async with client.ws_connect(base + "/api/websocket") as ws:
+        if (await ws.receive_json())["type"] != "auth_required":
+            raise ValueError("unexpected native auth handshake")
+        await ws.send_json({"type": "auth", "access_token": token})
+        if (await ws.receive_json())["type"] != "auth_ok":
+            raise ValueError("native backup authentication failed")
+        ident = 0
+
+        async def command(kind, **fields):
+            nonlocal ident
+            ident += 1
+            await ws.send_json({"id": ident, "type": kind, **fields})
+            result = await ws.receive_json()
+            if result.get("id") != ident or not result.get("success"):
+                raise ValueError("native backup command failed")
+            return result.get("result")
+
+        info = await command("backup/info")
+        to_delete = []
+        for item in info.get("backups") or []:
+            bid = item.get("backup_id")
+            if not isinstance(bid, str) or not bid:
+                continue
+            bname = item.get("name") or ""
+            agents = item.get("agents")
+            is_local_only = isinstance(agents, dict) and list(agents.keys()) == ["backup.local"]
+            if bid == current_backup_id or (
+                bname.startswith("kopiur-")
+                and not item.get("with_automatic_settings")
+                and is_local_only
+            ):
+                to_delete.append(bid)
+        for bid in to_delete:
+            await command("backup/delete", backup_id=bid)
+
+
 async def capture():
     import aiohttp
     root = Path("/capture")
@@ -149,6 +186,7 @@ async def capture():
             "sha256": digest, "completed": time.time(),
             "database": "external-postgresql", "cross_store_atomicity_qualified": False,
         }, sort_keys=True) + "\n")
+        await cleanup_kopiur_backups(client, base, token, current_backup_id=backup_id)
 
 
 if __name__ == "__main__":

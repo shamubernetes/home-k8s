@@ -158,7 +158,7 @@ spec:
             timeoutSeconds: 5
             failureThreshold: 30
         - name: application
-          image: docker.io/grimmory/grimmory:v3.5.1@sha256:9fa586bff003956493aa851cbb69ae3d15a977b19913deba62f1dafc62e78c3f
+          image: docker.io/grimmory/grimmory:v3.6.0@sha256:0b33b9bb3973287228e6f0238a6e93f12803bfe06865405db0380ef8d14ec6f6
           command:
             - sh
             - /contract/controller-app.sh
@@ -463,7 +463,7 @@ spec:
             timeoutSeconds: 5
             failureThreshold: 30
         - name: application
-          image: docker.io/grimmory/grimmory:v3.5.1@sha256:9fa586bff003956493aa851cbb69ae3d15a977b19913deba62f1dafc62e78c3f
+          image: docker.io/grimmory/grimmory:v3.6.0@sha256:0b33b9bb3973287228e6f0238a6e93f12803bfe06865405db0380ef8d14ec6f6
           command:
             - sh
             - /contract/controller-app.sh

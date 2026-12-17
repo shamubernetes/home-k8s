@@ -21,6 +21,10 @@ spec:
   values:
     hubble:
       enabled: true
+      tls:
+        auto:
+          enabled: true
+          method: cronJob
       metrics:
         enabled:
         - dns:query

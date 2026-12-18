@@ -9,6 +9,10 @@ spec:
       configSecretRef:
         name: atproto-pds-kopiur-nas
       startupTimeout: 2m
+  bootstrap:
+    failurePolicy:
+      # Cold rclone repository connection measured 148s (quiet) to 633s (contended), above the 120s default.
+      activeDeadlineSeconds: 900
   encryption:
     passwordSecretRef:
       name: atproto-pds-kopiur-nas

@@ -48,11 +48,12 @@ spec:
         memory: 128Mi
       limits:
         memory: 4Gi
-    # The repository holds 20.2 GB of physical content across 71 retained points.
-    # Keep that working set cached instead of rereading it through a 5 GB budget.
+    # Full-history quick verify pinned the 24 GiB content cache at 25.9 GB and
+    # thrashed SMB reads (119-134 GB RX, ~0.02 MB/s cache reads), hitting the 1h cap.
+    # Give the ephemeral cache headroom to retain the verified working set.
     cache:
-      capacity: 32Gi
-      contentCacheSizeMb: 24576
+      capacity: 64Gi
+      contentCacheSizeMb: 49152
     podSecurityContext:
       runAsUser: 568
       runAsGroup: 568

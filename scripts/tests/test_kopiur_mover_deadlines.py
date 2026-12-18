@@ -113,6 +113,19 @@ class MoverDeadlineTests(unittest.TestCase):
                     }]
                 self.assertEqual(spec['template']['spec']['affinity'], {'nodeAffinity': expected})
 
+    def test_radarr_quick_verify_deadline_is_scoped(self):
+        for name, app, namespace, manager, deadline in (
+            ('radarr-vfy-q-fixture', 'radarr', 'arrs', 'kopiur', 7200),
+            ('radarr-vfy-d-fixture', 'radarr', 'arrs', 'kopiur', 3600),
+            ('radarr-vfy-q-fixture', 'sonarr', 'arrs', 'kopiur', 3600),
+            ('radarr-vfy-q-fixture', 'radarr', 'default', 'kopiur', 172800),
+            ('radarr-vfy-q-fixture', 'radarr', 'arrs', 'other', 172800),
+        ):
+            with self.subTest(name=name, app=app, namespace=namespace, manager=manager):
+                spec = self.mutated_job('verify', app, namespace, manager, name)['spec']
+                self.assertEqual(spec['activeDeadlineSeconds'], deadline)
+                self.assertNotIn('affinity', spec['template']['spec'])
+
     def test_cohort_job_types_are_capped(self):
         for app in APPS:
             for key, value in mover_labels(app):

@@ -2,7 +2,7 @@
 # renovate: datasource=github-releases depName=siderolabs/talos
 talosVersion: v1.14.8
 # renovate: datasource=github-releases depName=siderolabs/kubelet
-kubernetesVersion: v1.37.4
+kubernetesVersion: v1.38.0
 
 clusterName: &cluster titans
 endpoint: https://10.100.47.10:6443

@@ -52,8 +52,9 @@ spec:
         timezone: America/New_York
         jitter: 30m
       parallel: 4
-      # Full-history verification is I/O-bound; keep coverage and deadline intact.
-      fileParallelism: 8
+      # Full-history verification is I/O-bound; 8 workers exceeded the 1h deadline over 255 points.
+      # Keep 100% coverage, zero-error predicate, and 1h deadline intact.
+      fileParallelism: 64
       maxErrors: 0
     deep:
       schedule:

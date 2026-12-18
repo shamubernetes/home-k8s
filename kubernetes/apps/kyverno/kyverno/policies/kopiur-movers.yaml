@@ -242,6 +242,15 @@ spec:
               app.kubernetes.io/managed-by: kopiur
               app.kubernetes.io/component: verify
               kopiur.home-operations.com/verify: whisparr
+      - resources:
+          kinds: ["batch/v1/Job"]
+          namespaces: ["arrs"]
+          names: ["radarr-vfy-q-*"]
+          selector:
+            matchLabels:
+              app.kubernetes.io/managed-by: kopiur
+              app.kubernetes.io/component: verify
+              kopiur.home-operations.com/verify: radarr
     mutate:
       patchStrategicMerge:
         spec:
@@ -262,6 +271,27 @@ spec:
               app.kubernetes.io/managed-by: kopiur
               app.kubernetes.io/component: verify
               kopiur.home-operations.com/verify: whisparr
+    mutate:
+      patchStrategicMerge:
+        spec:
+          activeDeadlineSeconds: 7200
+  # Radarr quick verification reads ~47 GiB across 137 retained snapshots over
+  # SMB at 100% file coverage, taking 41-59m standalone and exceeding 3600s
+  # under concurrent SMB verification even with the 64 GiB cache. Keep a
+  # bounded 7200s cap only for radarr-vfy-q-* while keeping deep verify and all
+  # other Radarr/ARR movers at 3600s.
+  - name: cap-radarr-quick-verify-mover
+    match:
+      any:
+      - resources:
+          kinds: ["batch/v1/Job"]
+          namespaces: ["arrs"]
+          names: ["radarr-vfy-q-*"]
+          selector:
+            matchLabels:
+              app.kubernetes.io/managed-by: kopiur
+              app.kubernetes.io/component: verify
+              kopiur.home-operations.com/verify: radarr
     mutate:
       patchStrategicMerge:
         spec:

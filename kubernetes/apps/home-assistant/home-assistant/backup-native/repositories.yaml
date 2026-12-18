@@ -11,6 +11,10 @@ spec:
       configSecretRef:
         name: home-assistant-kopiur-nas
       startupTimeout: 2m
+  bootstrap:
+    failurePolicy:
+      # Cold rclone repository connection measured 189s-476s (259s on recovery), above the 120s default.
+      activeDeadlineSeconds: 600
   encryption:
     passwordSecretRef:
       name: home-assistant-kopiur-nas

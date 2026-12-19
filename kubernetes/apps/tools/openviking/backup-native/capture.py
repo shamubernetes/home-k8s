@@ -11,9 +11,10 @@ import zipfile
 
 
 def validate_pack(path):
+    from openviking.storage.ovpack import operations as ovpack_operations
     from openviking.storage.ovpack.operations import (
         base_name_from_entries, read_manifest, validate_manifest_root_matches_zip,
-        is_backup_package, validate_manifest_content, read_dense_vectors,
+        is_backup_package, validate_manifest_content,
     )
     with zipfile.ZipFile(path) as archive:
         entries = archive.infolist()
@@ -22,11 +23,16 @@ def validate_pack(path):
         validate_manifest_root_matches_zip(manifest, base)
         if not is_backup_package(manifest):
             raise ValueError("native backup package required, export packages are insufficient")
-        records = validate_manifest_content(archive, manifest, entries, base)
-        vectors = read_dense_vectors(archive, manifest, base, records)
-        if records and not vectors:
+        validated = validate_manifest_content(archive, manifest, entries, base)
+        if isinstance(validated, list):
+            record_count = len(validated)
+            dense_count = len(ovpack_operations.read_dense_vectors(archive, manifest, base, validated))
+        else:
+            record_count = validated.record_count
+            dense_count = validated.dense_count
+        if record_count and not dense_count:
             raise ValueError("dense vectors required for vector_mode=require recovery")
-        return {"index_records": len(records), "dense_vectors": len(vectors)}
+        return {"index_records": record_count, "dense_vectors": dense_count}
 
 
 def capture_auth(work, auth=Path("/auth/codex_auth.json")):

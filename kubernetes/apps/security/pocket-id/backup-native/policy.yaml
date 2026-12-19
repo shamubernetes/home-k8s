@@ -77,7 +77,7 @@ spec:
                     type: RuntimeDefault
                 initContainers:
                   - name: objects
-                    image: docker.io/amazon/aws-cli:2.44.3@sha256:d65adaae3d922167c7e726bc66049180e199db21b69fe73677d4a1c134064ee6
+                    image: docker.io/amazon/aws-cli:2.44.5@sha256:ac9e777bb646806860458cb4f10d89301e3208f3c0e8d44dc20fc47af12d0835
                     command:
                       - sh
                       - -ec
@@ -128,7 +128,7 @@ spec:
                             name: pocket-id-bucket
                             key: BUCKET_NAME
                   - name: database
-                    image: docker.io/library/postgres:17@sha256:2c8b5bd9fc09bfde001dd6a6f7cd19294a20be098d555b64c945a1de8a233a49
+                    image: docker.io/library/postgres:17@sha256:aeac2e34763ea1a47606d94ebee87f87da534d7d0620b29590d63b1754877101
                     command:
                       - sh
                       - -ec
@@ -186,7 +186,7 @@ spec:
                             name: pocket-id-kopiur-postgres
                             key: PGDATABASE
                   - name: database-references
-                    image: docker.io/library/postgres:17@sha256:2c8b5bd9fc09bfde001dd6a6f7cd19294a20be098d555b64c945a1de8a233a49
+                    image: docker.io/library/postgres:17@sha256:aeac2e34763ea1a47606d94ebee87f87da534d7d0620b29590d63b1754877101
                     command:
                       - sh
                       - -ec
@@ -233,7 +233,7 @@ spec:
                         readOnly: true
                     env: []
                   - name: objects-validate
-                    image: docker.io/amazon/aws-cli:2.44.3@sha256:d65adaae3d922167c7e726bc66049180e199db21b69fe73677d4a1c134064ee6
+                    image: docker.io/amazon/aws-cli:2.44.5@sha256:ac9e777bb646806860458cb4f10d89301e3208f3c0e8d44dc20fc47af12d0835
                     command:
                       - sh
                       - -ec

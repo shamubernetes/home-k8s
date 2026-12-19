@@ -11,10 +11,10 @@ from openviking.models.embedder.base import DenseEmbedderBase, EmbedResult
 from openviking.server.dependencies import set_service
 from openviking.server.identity import RequestContext, Role
 from openviking.service.core import OpenVikingService
+from openviking.storage.ovpack import operations as ovpack_operations
 from openviking.storage.ovpack.operations import (
     base_name_from_entries,
     is_backup_package,
-    read_dense_vectors,
     read_manifest,
     validate_manifest_content,
     validate_manifest_root_matches_zip,
@@ -80,8 +80,14 @@ async def check_backup(work):
                 validate_manifest_root_matches_zip(manifest, root)
                 if not is_backup_package(manifest) or archive.testzip() is not None:
                     raise RuntimeError("Expected a valid native OpenViking backup package")
-                records = validate_manifest_content(archive, manifest, entries, root)
-                if not records or not read_dense_vectors(archive, manifest, root, records):
+                validated = validate_manifest_content(archive, manifest, entries, root)
+                if isinstance(validated, list):
+                    record_count = len(validated)
+                    dense_count = len(ovpack_operations.read_dense_vectors(archive, manifest, root, validated))
+                else:
+                    record_count = validated.record_count
+                    dense_count = validated.dense_count
+                if not record_count or not dense_count:
                     raise RuntimeError("Native backup did not include index records and dense vectors")
         finally:
             await service.close()

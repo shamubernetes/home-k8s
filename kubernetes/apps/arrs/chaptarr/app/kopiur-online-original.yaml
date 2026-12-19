@@ -81,7 +81,7 @@ spec:
                             key: INIT_POSTGRES_PASS
                       - name: PGCONNECT_TIMEOUT
                         value: "10"
-                    image: docker.io/library/postgres:17@sha256:2c8b5bd9fc09bfde001dd6a6f7cd19294a20be098d555b64c945a1de8a233a49
+                    image: docker.io/library/postgres:17@sha256:aeac2e34763ea1a47606d94ebee87f87da534d7d0620b29590d63b1754877101
                     name: capture
                     resources:
                       limits:

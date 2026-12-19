@@ -128,7 +128,7 @@ spec:
                             name: pocket-id-bucket
                             key: BUCKET_NAME
                   - name: database
-                    image: docker.io/library/postgres:17@sha256:2c8b5bd9fc09bfde001dd6a6f7cd19294a20be098d555b64c945a1de8a233a49
+                    image: docker.io/library/postgres:17@sha256:aeac2e34763ea1a47606d94ebee87f87da534d7d0620b29590d63b1754877101
                     command:
                       - sh
                       - -ec
@@ -186,7 +186,7 @@ spec:
                             name: pocket-id-kopiur-postgres
                             key: PGDATABASE
                   - name: database-references
-                    image: docker.io/library/postgres:17@sha256:2c8b5bd9fc09bfde001dd6a6f7cd19294a20be098d555b64c945a1de8a233a49
+                    image: docker.io/library/postgres:17@sha256:aeac2e34763ea1a47606d94ebee87f87da534d7d0620b29590d63b1754877101
                     command:
                       - sh
                       - -ec

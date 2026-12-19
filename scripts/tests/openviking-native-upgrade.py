@@ -7,9 +7,13 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 from zipfile import ZipFile
 
+from fastapi import FastAPI
+import httpx
 from openviking.models.embedder.base import DenseEmbedderBase, EmbedResult
+from openviking.server.auth import get_request_context
 from openviking.server.dependencies import set_service
 from openviking.server.identity import RequestContext, Role
+from openviking.server.routers.pack import router as pack_router
 from openviking.service.core import OpenVikingService
 from openviking.storage.ovpack import operations as ovpack_operations
 from openviking.storage.ovpack.operations import (
@@ -19,7 +23,7 @@ from openviking.storage.ovpack.operations import (
     validate_manifest_content,
     validate_manifest_root_matches_zip,
 )
-from openviking_cli.exceptions import InvalidArgumentError
+from openviking_cli.exceptions import InvalidArgumentError, PermissionDeniedError
 from openviking_cli.session.user_id import UserIdentifier
 from openviking_cli.utils.config import OpenVikingConfigSingleton
 from openviking_cli.utils.config.embedding_config import EmbeddingConfig
@@ -35,6 +39,14 @@ class FixtureEmbedder(DenseEmbedderBase):
 
     def embed(self, text, is_query=False):
         return EmbedResult(dense_vector=[0.1] * 8)
+
+
+class MultiUserKeyManager:
+    async def get_account(self, account_id):
+        return {"account_id": account_id, "user_count": 3}
+
+    async def get_user_membership(self, account_id, user_id):
+        return {"account_id": account_id, "user_id": user_id, "role": Role.ADMIN}
 
 
 async def check_backup(work):
@@ -66,13 +78,34 @@ async def check_backup(work):
             if any(q["error_count"] for q in queues.values()):
                 raise RuntimeError("OpenViking bootstrap queue reported an error")
             # Do not repair the fixture. The candidate must export the state it
-            # generated itself, including any files seeded on account bootstrap.
-            try:
-                await service.pack.backup_ovpack(str(output), ctx=admin, include_vectors=True)
-            except InvalidArgumentError as error:
-                if error.details.get("missing_record_count", 0) > 0:
-                    raise SystemExit("OpenViking startup left an incomplete vector index") from None
-                raise
+            # generated itself, including any files seeded on account bootstrap,
+            # through the HTTP /api/v1/pack/backup route on a multi-user account.
+            app = FastAPI()
+            app.include_router(pack_router)
+            app.state.api_key_manager = MultiUserKeyManager()
+            app.dependency_overrides[get_request_context] = lambda: admin
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app),
+                base_url="http://test",
+            ) as client:
+                try:
+                    response = await client.post(
+                        "/api/v1/pack/backup",
+                        json={"include_vectors": True},
+                    )
+                except PermissionDeniedError as error:
+                    raise SystemExit(
+                        f"Multi-user OVPack backup rejected by /api/v1/pack/backup: {error}"
+                    ) from None
+                except InvalidArgumentError as error:
+                    if error.details.get("missing_record_count", 0) > 0:
+                        raise SystemExit("OpenViking startup left an incomplete vector index") from None
+                    raise
+            if response.status_code != 200:
+                raise SystemExit(
+                    f"HTTP POST /api/v1/pack/backup failed for multi-user account: status={response.status_code}"
+                )
+            output.write_bytes(response.content)
             with ZipFile(output) as archive:
                 entries = archive.infolist()
                 root = base_name_from_entries(entries)

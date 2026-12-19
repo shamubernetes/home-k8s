@@ -30,15 +30,35 @@ def tree(root):
 
 
 def pack(path):
+    import struct
+    from openviking.storage.ovpack import operations as ovpack_operations
     from openviking.storage.ovpack.operations import (
-        base_name_from_entries, read_manifest, validate_manifest_content, read_dense_vectors,
+        base_name_from_entries, read_manifest, validate_manifest_content,
     )
     from openviking.storage.ovpack.validation import _zip_file_members_by_path
     with zipfile.ZipFile(path) as archive:
         base = base_name_from_entries(archive.infolist())
         manifest = read_manifest(archive, base)
-        records = validate_manifest_content(archive, manifest, archive.infolist(), base)
-        vectors = read_dense_vectors(archive, manifest, base, records)
+        validated = validate_manifest_content(archive, manifest, archive.infolist(), base)
+        if isinstance(validated, list):
+            records = validated
+            vectors = ovpack_operations.read_dense_vectors(archive, manifest, base, records)
+        else:
+            from openviking.storage.ovpack.format import OVPACK_DENSE_PATH, internal_zip_path
+            from openviking.storage.ovpack.manifest import manifest_dense_info, manifest_entries_by_path
+            from openviking.storage.ovpack.validation import iter_index_records, record_dense_ref
+            records = list(iter_index_records(archive, base, manifest_entries_by_path(manifest)))
+            vectors = {}
+            if manifest_dense_info(manifest) is not None:
+                dense_bytes = archive.read(internal_zip_path(base, OVPACK_DENSE_PATH))
+                for record in records:
+                    dense = record_dense_ref(record)
+                    if dense is None:
+                        continue
+                    dims = dense['dimensions']
+                    vectors[record['record_id']] = [
+                        float(v) for v in struct.unpack_from(f'<{dims}f', dense_bytes, dense['offset'] * 4)
+                    ]
         # Use the exact image's canonical mapping. ZIP members include a content
         # prefix which is not present in the manifest's logical file paths.
         files = {name: hashlib.sha256(archive.read(safe_path)).hexdigest()

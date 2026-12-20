@@ -37,7 +37,7 @@ spec:
           app:
             image:
               repository: ghcr.io/mend/renovate-ce
-              tag: '16.0.0-full@sha256:621c0667200f9655047e9c66b88cfc345052913bd90ab5ead6c809a777ba547e'
+              tag: '16.1.0-full@sha256:f588b1d6325d97974ffe97ab33855dd2dcefb62c73a52e90a1aba88dc6a1a9e5'
             envFrom: *envFrom
             env:
               TZ: ${TIMEZONE}

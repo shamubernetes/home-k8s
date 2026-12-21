@@ -75,7 +75,7 @@ spec:
         - {name: config, mountPath: /config, readOnly: true}
         - {name: tokens, mountPath: /data}
       - name: edge
-        image: docker.io/nginxinc/nginx-unprivileged@sha256:f5116ed4606f3eb015dd4a8e28cb9b351476dc0ad4bc6e9f93b19cec130cdf03
+        image: docker.io/nginxinc/nginx-unprivileged@sha256:09b0d3eda2aa592d2487f284519419015cab010d7df16cd0fe224b585fc60eb6
         command: [nginx, -e, /dev/null, -c, /config/nginx.conf, -g, "daemon off;"]
         readinessProbe:
           tcpSocket: {port: 8443}

@@ -27,7 +27,7 @@ spec:
           reloader.stakater.com/auto: "true"
         containers:
           app:
-            image:
+            image: &image
               repository: ghcr.io/advplyr/audiobookshelf
               tag: 3.0.0@sha256:fa87af8f53744247b52ccefbfa7a99e825eb561acad2012e41fe562387db97ef
             env:
@@ -50,7 +50,7 @@ spec:
                 spec:
                   failureThreshold: 30
                   periodSeconds: 10
-            securityContext:
+            securityContext: &securityContext
               allowPrivilegeEscalation: false
               readOnlyRootFilesystem: true
               capabilities: {drop: ["ALL"]}
@@ -59,6 +59,14 @@ spec:
                 cpu: 10m
               limits:
                 memory: 1Gi
+        initContainers:
+          seed-client-next:
+            image: *image
+            command:
+            - sh
+            - -c
+            - cp -a /app/client-react/.next/. /client-next/
+            securityContext: *securityContext
     defaultPodOptions:
       securityContext:
         runAsNonRoot: true
@@ -84,6 +92,14 @@ spec:
         type: emptyDir
         globalMounts:
         - path: /.npm
+      client-next:
+        type: emptyDir
+        advancedMounts:
+          ${APP}:
+            seed-client-next:
+            - path: /client-next
+            app:
+            - path: /app/client-react/.next
       audiobooks:
         type: nfs
         server: "${IPAM_IP_NFS}"

@@ -3,13 +3,11 @@ apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 namespace: feedback-updates
 resources:
-- ./publisher.yaml
-- ./relay.yaml
+- ./namespace.yaml
 - ./default-deny.yaml
 - ./networkpolicy.yaml
 - ./externalsecret.yaml
+- ./publisher.yaml
+- ./httproute.yaml
+- ./podmonitor.yaml
 - ./prometheusrule.yaml
-configMapGenerator:
-- name: feedback-edge
-  files:
-  - nginx.conf

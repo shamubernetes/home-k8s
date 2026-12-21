@@ -57,7 +57,7 @@ spec:
               mountPath: /tools
           containers:
           - name: renovate
-            image: ghcr.io/mend/renovate-ce:16.0.0-full@sha256:621c0667200f9655047e9c66b88cfc345052913bd90ab5ead6c809a777ba547e
+            image: ghcr.io/mend/renovate-ce:16.1.0-full@sha256:f588b1d6325d97974ffe97ab33855dd2dcefb62c73a52e90a1aba88dc6a1a9e5
             command: [/usr/local/renovate/node, /config/fast-update-runner.cjs]
             env:
             - name: MEND_RNV_GITHUB_APP_ID

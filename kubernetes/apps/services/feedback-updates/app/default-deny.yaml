@@ -1,0 +1,8 @@
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/kubernetes/master/networkpolicy-networking-v1.json
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: feedback-default-deny
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]

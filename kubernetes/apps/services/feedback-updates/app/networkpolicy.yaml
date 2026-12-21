@@ -1,0 +1,85 @@
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/cilium.io/ciliumnetworkpolicy_v2.json
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: &app feedback-publisher
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: *app
+  ingress: []
+  egress:
+  - toEndpoints:
+    - matchLabels:
+        k8s:io.kubernetes.pod.namespace: kube-system
+        k8s:k8s-app: kube-dns
+    toPorts:
+    - ports:
+      - {port: "53", protocol: ANY}
+      rules:
+        dns:
+        - matchName: feedback-relay.feedback-updates.svc.cluster.local
+        - matchName: feedback-origin.network.svc.cluster.local
+  - toEndpoints:
+    - matchLabels:
+        k8s:io.kubernetes.pod.namespace: feedback-updates
+        app.kubernetes.io/name: feedback-relay
+    toPorts:
+    - ports:
+      - {port: "9443", protocol: TCP}
+  # Dedicated private TLS front end for publisher operations and outcome reads.
+  - toEndpoints:
+    - matchLabels:
+        k8s:io.kubernetes.pod.namespace: network
+        app.kubernetes.io/name: feedback-origin
+    toPorts:
+    - ports:
+      - {port: "8443", protocol: TCP}
+---
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/cilium.io/ciliumnetworkpolicy_v2.json
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: &app feedback-relay
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: *app
+  ingress:
+  - fromEndpoints:
+    - matchLabels:
+        k8s:io.kubernetes.pod.namespace: network
+        app.kubernetes.io/name: feedback-passthrough
+    toPorts:
+    - ports:
+      - {port: "8443", protocol: TCP}
+  - fromEndpoints:
+    - matchLabels:
+        k8s:io.kubernetes.pod.namespace: feedback-updates
+        app.kubernetes.io/name: feedback-publisher
+    toPorts:
+    - ports:
+      - {port: "9443", protocol: TCP}
+  - fromEndpoints:
+    - matchLabels:
+        k8s:io.kubernetes.pod.namespace: observability
+        app.kubernetes.io/name: feedback-collector
+    toPorts:
+    - ports:
+      - {port: "10443", protocol: TCP}
+  egress:
+  - toEndpoints:
+    - matchLabels:
+        k8s:io.kubernetes.pod.namespace: kube-system
+        k8s:k8s-app: kube-dns
+    toPorts:
+    - ports:
+      - {port: "53", protocol: ANY}
+      rules:
+        dns:
+        - matchName: api.push.apple.com
+  - toFQDNs:
+    - matchName: api.push.apple.com
+    toPorts:
+    - ports:
+      - {port: "443", protocol: TCP}

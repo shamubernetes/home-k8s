@@ -1,0 +1,119 @@
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/kubernetes/master/serviceaccount-v1.json
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: feedback-relay
+automountServiceAccountToken: false
+---
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/kubernetes/master/persistentvolumeclaim-v1.json
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: feedback-tokens
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: ceph-block
+  resources:
+    requests: {storage: 1Gi}
+---
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/kubernetes/master/deployment-apps-v1.json
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: &app feedback-relay
+  annotations:
+    reloader.stakater.com/auto: "true"
+spec:
+  replicas: 0
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: &labels
+      app.kubernetes.io/name: *app
+  template:
+    metadata:
+      labels: *labels
+    spec:
+      serviceAccountName: *app
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      dnsConfig:
+        options:
+        - {name: ndots, value: "1"}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+      - name: relay
+        # Non-resolving staging pin. Replace only with a verified relay release.
+        image: registry.invalid/feedback-relay@sha256:2222222222222222222222222222222222222222222222222222222222222222
+        env:
+        - name: WAKE_ENABLED
+          value: "false"
+        - name: WAKE_DATABASE
+          value: /data/relay.sqlite
+        - name: WAKE_KEY_FILE
+          value: /config/storage
+        - name: WAKE_CONFIG_FILE
+          value: /config/apps.json
+        readinessProbe: &health
+          httpGet: {port: 8080, path: /healthz}
+          timeoutSeconds: 3
+        livenessProbe: *health
+        securityContext: &restricted
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities: {drop: ["ALL"]}
+        resources:
+          requests: {cpu: 100m, memory: 128Mi}
+          limits: {cpu: "1", memory: 512Mi}
+        volumeMounts:
+        - {name: config, mountPath: /config, readOnly: true}
+        - {name: tokens, mountPath: /data}
+      - name: edge
+        image: docker.io/nginxinc/nginx-unprivileged@sha256:f5116ed4606f3eb015dd4a8e28cb9b351476dc0ad4bc6e9f93b19cec130cdf03
+        command: [nginx, -e, /dev/null, -c, /config/nginx.conf, -g, "daemon off;"]
+        readinessProbe:
+          tcpSocket: {port: 8443}
+        securityContext: *restricted
+        resources:
+          requests: {cpu: 20m, memory: 16Mi}
+          limits: {cpu: 250m, memory: 64Mi}
+        volumeMounts:
+        - {name: edge, mountPath: /config, readOnly: true}
+        - {name: tls, mountPath: /tls, readOnly: true}
+        - {name: tmp, mountPath: /tmp}
+      volumes:
+      - name: config
+        secret:
+          secretName: feedback-relay-secret
+          defaultMode: 0440
+      - name: tokens
+        persistentVolumeClaim:
+          claimName: feedback-tokens
+      - name: edge
+        configMap:
+          name: feedback-edge
+      - name: tls
+        secret:
+          secretName: feedback-edge-secret
+          defaultMode: 0440
+      - name: tmp
+        emptyDir: {medium: Memory, sizeLimit: 8Mi}
+---
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/kubernetes/master/service-v1.json
+apiVersion: v1
+kind: Service
+metadata:
+  name: feedback-relay
+spec:
+  selector:
+    app.kubernetes.io/name: feedback-relay
+  ports:
+  - {name: client, port: 443, targetPort: 8443}
+  - {name: signal, port: 9443, targetPort: 9443}
+  - {name: aggregate, port: 10443, targetPort: 10443}

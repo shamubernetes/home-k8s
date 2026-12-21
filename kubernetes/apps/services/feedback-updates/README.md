@@ -24,7 +24,7 @@ One replica only, because generations must stay ordered.
 | GitHub via `envoy-external` | publisher 8080 | Only `POST /v1/triggers/github` on `feedback-hooks.${HOME_DOMAIN}`. Its payloads are public repository data. |
 | Kanvil (`services`) | publisher 8080 | XEN project-destination webhook. Kanvil runs with `KANVIL_DELIVERY_ALLOW_PRIVATE`. |
 | `observability` | publisher 8080 | `/metrics`: last success and failure times, failure count. |
-| publisher | `feedback-relay:9443` | Tailscale egress (operator proxy in `network`) to the off-cluster relay's tailnet-only signal listener. TLS is verified against the relay host's Caddy root, `ca.crt`. |
+| publisher | `feedback-relay:9443` | Tailscale egress (operator proxy in `tailscale`) to the off-cluster relay's tailnet-only signal listener. TLS is verified against the relay host's Caddy root, `ca.crt`. |
 | publisher, evidence | `envoy-internal` 10443 | Kanvil's public hostname, which resolves to the internal gateway. |
 | publisher, evidence | public 443 | Convex intake, GitHub and, at checkout, the npm registry. |
 

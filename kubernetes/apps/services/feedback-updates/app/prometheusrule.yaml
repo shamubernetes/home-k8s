@@ -1,0 +1,42 @@
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/monitoring.coreos.com/prometheusrule_v1.json
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: feedback-updates
+spec:
+  groups:
+  - name: feedback-updates
+    rules:
+    - alert: FeedbackRelayUnavailable
+      expr: |-
+        kube_deployment_spec_replicas{namespace="feedback-updates",deployment="feedback-relay"}
+          > kube_deployment_status_replicas_available{namespace="feedback-updates",deployment="feedback-relay"}
+      for: 5m
+      labels: {severity: warning}
+      annotations:
+        summary: Feedback relay has no ready instance
+    - alert: FeedbackPublisherBacklog
+      expr: |-
+        (time() - kube_cronjob_next_schedule_time{namespace="feedback-updates",cronjob="feedback-publisher"} > 600)
+          and on(namespace, cronjob) (kube_cronjob_spec_suspend{namespace="feedback-updates",cronjob="feedback-publisher"} == 0)
+      for: 2m
+      labels: {severity: warning}
+      annotations:
+        summary: Feedback publisher is behind schedule
+    # The private collector measures feed freshness and converts relay JSON counters.
+    - alert: FeedbackFeedStale
+      expr: |-
+        (kube_cronjob_spec_suspend{namespace="feedback-updates",cronjob="feedback-publisher"} == 0)
+          unless on() (min(feedback_feed_valid_until_seconds) > time() + 600)
+      for: 5m
+      labels: {severity: warning}
+      annotations:
+        summary: Feedback feed is missing or nearing expiry
+    - alert: FeedbackProviderErrors
+      expr: |-
+        (kube_deployment_spec_replicas{namespace="feedback-updates",deployment="feedback-relay"} > 0)
+          unless on() (sum(increase(feedback_relay_failed_total[15m])) == 0)
+      for: 5m
+      labels: {severity: warning}
+      annotations:
+        summary: Background delivery failures or missing aggregate counters

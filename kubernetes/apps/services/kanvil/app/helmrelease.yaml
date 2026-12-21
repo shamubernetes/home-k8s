@@ -65,6 +65,10 @@ spec:
               OIDC_NAME: Pocket ID
               KANVIL_PUSH_ENABLED: "false"
               KANVIL_API_KEY_RATE_LIMIT_ENABLED: "false"
+              # Xenon inbox -> XEN, read through the feedback-only publisher key.
+              KANVIL_FEEDBACK_ROUTES: '{"db366f51-b221-4f22-8a35-77d9d406c122":{"destinationId":"fcbd1d7f-f163-42f5-94d6-d90e40069390","credentialId":"kWtdnfIiOjEZl6XhHDpaxjVvMEG5O8NK"}}'
+              # Destination webhooks reach in-cluster services such as the feedback publisher.
+              KANVIL_DELIVERY_ALLOW_PRIVATE: "true"
             probes:
               liveness:
                 enabled: true

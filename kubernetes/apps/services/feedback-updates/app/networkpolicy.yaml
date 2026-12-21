@@ -1,85 +1,76 @@
-# yaml-language-server: $schema=https://k8s-schemas.pages.dev/cilium.io/ciliumnetworkpolicy_v2.json
-apiVersion: cilium.io/v2
-kind: CiliumNetworkPolicy
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/kubernetes/master/networkpolicy-networking-v1.json
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
 metadata:
-  name: &app feedback-publisher
+  name: feedback-publisher
 spec:
-  endpointSelector:
+  podSelector:
     matchLabels:
-      app.kubernetes.io/name: *app
-  ingress: []
-  egress:
-  - toEndpoints:
-    - matchLabels:
-        k8s:io.kubernetes.pod.namespace: kube-system
-        k8s:k8s-app: kube-dns
-    toPorts:
-    - ports:
-      - {port: "53", protocol: ANY}
-      rules:
-        dns:
-        - matchName: feedback-relay.feedback-updates.svc.cluster.local
-        - matchName: feedback-origin.network.svc.cluster.local
-  - toEndpoints:
-    - matchLabels:
-        k8s:io.kubernetes.pod.namespace: feedback-updates
-        app.kubernetes.io/name: feedback-relay
-    toPorts:
-    - ports:
-      - {port: "9443", protocol: TCP}
-  # Dedicated private TLS front end for publisher operations and outcome reads.
-  - toEndpoints:
-    - matchLabels:
-        k8s:io.kubernetes.pod.namespace: network
-        app.kubernetes.io/name: feedback-origin
-    toPorts:
-    - ports:
-      - {port: "8443", protocol: TCP}
----
-# yaml-language-server: $schema=https://k8s-schemas.pages.dev/cilium.io/ciliumnetworkpolicy_v2.json
-apiVersion: cilium.io/v2
-kind: CiliumNetworkPolicy
-metadata:
-  name: &app feedback-relay
-spec:
-  endpointSelector:
-    matchLabels:
-      app.kubernetes.io/name: *app
+      app.kubernetes.io/name: feedback-publisher
+  policyTypes: [Ingress, Egress]
   ingress:
-  - fromEndpoints:
-    - matchLabels:
-        k8s:io.kubernetes.pod.namespace: network
-        app.kubernetes.io/name: feedback-passthrough
-    toPorts:
-    - ports:
-      - {port: "8443", protocol: TCP}
-  - fromEndpoints:
-    - matchLabels:
-        k8s:io.kubernetes.pod.namespace: feedback-updates
-        app.kubernetes.io/name: feedback-publisher
-    toPorts:
-    - ports:
-      - {port: "9443", protocol: TCP}
-  - fromEndpoints:
-    - matchLabels:
-        k8s:io.kubernetes.pod.namespace: observability
-        app.kubernetes.io/name: feedback-collector
-    toPorts:
-    - ports:
-      - {port: "10443", protocol: TCP}
+  # GitHub webhooks through the public gateway (path-limited by the HTTPRoute).
+  - from:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: network
+      podSelector:
+        matchLabels:
+          gateway.envoyproxy.io/owning-gateway-name: envoy-external
+    ports:
+    - {protocol: TCP, port: 8080}
+  # Kanvil destination webhooks, and metrics scraping.
+  - from:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: services
+      podSelector:
+        matchLabels:
+          app.kubernetes.io/name: kanvil
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: observability
+    ports:
+    - {protocol: TCP, port: 8080}
   egress:
-  - toEndpoints:
-    - matchLabels:
-        k8s:io.kubernetes.pod.namespace: kube-system
-        k8s:k8s-app: kube-dns
-    toPorts:
-    - ports:
-      - {port: "53", protocol: ANY}
-      rules:
-        dns:
-        - matchName: api.push.apple.com
-  - toFQDNs:
-    - matchName: api.push.apple.com
-    toPorts:
-    - ports:
-      - {port: "443", protocol: TCP}
+  - to:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: kube-system
+      podSelector:
+        matchLabels:
+          k8s-app: kube-dns
+    ports:
+    - {protocol: UDP, port: 53}
+    - {protocol: TCP, port: 53}
+  # Kanvil's public hostname resolves to the internal gateway.
+  - to:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: network
+      podSelector:
+        matchLabels:
+          gateway.envoyproxy.io/owning-gateway-name: envoy-internal
+    ports:
+    - {protocol: TCP, port: 10443}
+  # Tailscale egress proxy to the off-cluster relay's signal listener.
+  - to:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: network
+      podSelector:
+        matchLabels:
+          tailscale.com/parent-resource: feedback-relay
+          tailscale.com/parent-resource-ns: feedback-updates
+    ports:
+    - {protocol: TCP, port: 9443}
+  # Intake (Convex), GitHub and the npm registry for the evidence checkout.
+  - to:
+    - ipBlock:
+        cidr: 0.0.0.0/0
+        except:
+        - 10.0.0.0/8
+        - 172.16.0.0/12
+        - 192.168.0.0/16
+    ports:
+    - {protocol: TCP, port: 443}

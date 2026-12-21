@@ -5,69 +5,135 @@ metadata:
   name: feedback-publisher
 automountServiceAccountToken: false
 ---
-# yaml-language-server: $schema=https://k8s-schemas.pages.dev/kubernetes/master/cronjob-batch-v1.json
-apiVersion: batch/v1
-kind: CronJob
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/kubernetes/master/deployment-apps-v1.json
+apiVersion: apps/v1
+kind: Deployment
 metadata:
   name: &app feedback-publisher
+  annotations:
+    reloader.stakater.com/auto: "true"
 spec:
-  suspend: true
-  schedule: "*/10 * * * *"
-  concurrencyPolicy: Forbid
-  startingDeadlineSeconds: 120
-  successfulJobsHistoryLimit: 1
-  failedJobsHistoryLimit: 1
-  jobTemplate:
+  # One reconciler per app: intake generations must stay strictly ordered.
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: *app
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: *app
     spec:
-      backoffLimit: 0
-      activeDeadlineSeconds: 180
-      template:
-        metadata:
-          labels:
-            app.kubernetes.io/name: *app
-        spec:
-          serviceAccountName: *app
-          automountServiceAccountToken: false
-          enableServiceLinks: false
-          restartPolicy: Never
-          dnsConfig:
-            options:
-            - {name: ndots, value: "1"}
-          securityContext:
-            runAsNonRoot: true
-            runAsUser: 1000
-            runAsGroup: 1000
-            fsGroup: 1000
-            seccompProfile: {type: RuntimeDefault}
-          containers:
-          - name: publisher
-            # Non-resolving staging pin. The released bridge must contain the publisher.
-            image: registry.invalid/feedback-bridge@sha256:1111111111111111111111111111111111111111111111111111111111111111
-            command: [node, publisher/main.ts]
-            env:
-            - name: PUBLISHER_CONFIG
-              value: /config/publisher.json
-            - name: PUBLISHER_EVIDENCE
-              value: /evidence/snapshot.json
-            - name: NODE_EXTRA_CA_CERTS
-              value: /config/ca.crt
-            securityContext:
-              allowPrivilegeEscalation: false
-              readOnlyRootFilesystem: true
-              capabilities: {drop: ["ALL"]}
-            resources:
-              requests: {cpu: 100m, memory: 128Mi}
-              limits: {cpu: "1", memory: 512Mi}
-            volumeMounts:
-            - {name: config, mountPath: /config, readOnly: true}
-            - {name: evidence, mountPath: /evidence, readOnly: true}
-          volumes:
-          - name: config
-            secret:
-              secretName: feedback-publisher-secret
-              defaultMode: 0440
-          # Pre-provisioned by the trusted release evidence writer.
-          - name: evidence
-            persistentVolumeClaim:
-              claimName: feedback-evidence
-              readOnly: true
+      serviceAccountName: *app
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      dnsConfig:
+        options:
+        - {name: ndots, value: "1"}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile: {type: RuntimeDefault}
+      initContainers:
+      # Full history: release-note anchors and fix evidence read git log on main.
+      - name: checkout
+        image: docker.io/library/node:26-bookworm@sha256:46b1474ea201f33d5e7e48161021d9951de265d886ec0e638ebfb430ac3e84be
+        workingDir: /work
+        command: [sh, -ec]
+        args:
+        - |
+          rm -rf xenon
+          git clone --quiet https://github.com/xenonbrowser/browser.git xenon
+          cd xenon
+          npm exec --yes pnpm@12.16.1 -- install --frozen-lockfile --ignore-scripts --reporter=silent
+        env:
+        - {name: HOME, value: /work/home}
+        - {name: npm_config_cache, value: /work/npm}
+        securityContext: &restricted
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities: {drop: ["ALL"]}
+        resources:
+          requests: {cpu: 200m, memory: 512Mi}
+          limits: {cpu: "2", memory: 2Gi}
+        volumeMounts: &work
+        - {name: work, mountPath: /work}
+        - {name: tmp, mountPath: /tmp}
+      # Loopback evidence builder (xenonbrowser/browser scripts/feedback-evidence.mjs).
+      - name: evidence
+        image: docker.io/library/node:26-bookworm@sha256:46b1474ea201f33d5e7e48161021d9951de265d886ec0e638ebfb430ac3e84be
+        restartPolicy: Always
+        workingDir: /work/xenon
+        command: [node, scripts/feedback-evidence.mjs, serve]
+        env:
+        - {name: HOME, value: /work/home}
+        - {name: PORT, value: "8787"}
+        - {name: KANVIL_URL, value: "https://kanvil.${HOME_DOMAIN}"}
+        - name: KANVIL_TOKEN
+          valueFrom:
+            secretKeyRef: {name: feedback-evidence-secret, key: KANVIL_TOKEN}
+        startupProbe:
+          tcpSocket: {port: 8787}
+          periodSeconds: 2
+          failureThreshold: 30
+        securityContext: *restricted
+        resources:
+          requests: {cpu: 50m, memory: 256Mi}
+          limits: {cpu: "1", memory: 1Gi}
+        volumeMounts: *work
+      containers:
+      - name: publisher
+        image: ghcr.io/maudecode/feedback-bridge:0.4.0@sha256:6c449d378d09d7ac290170754652f3c76002e10851e5c25807fc30ea75c5e088
+        command: [node, publisher/main.ts]
+        env:
+        - {name: PORT, value: "8080"}
+        - {name: PUBLISHER_CONFIG, value: /config/publisher.json}
+        - {name: NODE_EXTRA_CA_CERTS, value: /config/ca.crt}
+        ports:
+        - {name: http, containerPort: 8080}
+        readinessProbe:
+          httpGet: {path: /healthz, port: 8080}
+        livenessProbe:
+          httpGet: {path: /healthz, port: 8080}
+          periodSeconds: 30
+        securityContext: *restricted
+        resources:
+          requests: {cpu: 20m, memory: 96Mi}
+          limits: {cpu: "1", memory: 512Mi}
+        volumeMounts:
+        - {name: config, mountPath: /config, readOnly: true}
+      volumes:
+      - name: config
+        secret:
+          secretName: feedback-publisher-secret
+          defaultMode: 0440
+      - {name: work, emptyDir: {sizeLimit: 4Gi}}
+      - {name: tmp, emptyDir: {sizeLimit: 512Mi}}
+---
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/kubernetes/master/service-v1.json
+apiVersion: v1
+kind: Service
+metadata:
+  name: feedback-publisher
+spec:
+  selector:
+    app.kubernetes.io/name: feedback-publisher
+  ports:
+  - {name: http, port: 8080, targetPort: 8080}
+---
+# The relay runs off-cluster (MaudeCode/feedback-intake relay/deploy). The Tailscale
+# operator proxies this name to its tailnet-only signal listener.
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/kubernetes/master/service-v1.json
+apiVersion: v1
+kind: Service
+metadata:
+  name: feedback-relay
+  annotations:
+    tailscale.com/tailnet-ip: "100.80.245.25"
+spec:
+  type: ExternalName
+  externalName: placeholder
+  ports:
+  - {name: signal, port: 9443, protocol: TCP}

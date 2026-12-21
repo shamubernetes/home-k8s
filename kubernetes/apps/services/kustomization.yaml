@@ -14,6 +14,7 @@ resources:
 - ./homarr/ks.yaml
 - ./documenso/ks.yaml
 - ./feedback-bridge/ks.yaml
+- ./feedback-updates/ks.yaml
 - ./kanvil/ks.yaml
 - ./n8n-operator/ks.yaml
 - ./pelican/ks.yaml

@@ -5,8 +5,6 @@ metadata:
   name: feedback-updates
   namespace: flux-system
 spec:
-  # Deliberately absent from services/kustomization.yaml.
-  suspend: true
   targetNamespace: feedback-updates
   dependsOn:
   - name: external-secrets-secret-store

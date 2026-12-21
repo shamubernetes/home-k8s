@@ -35,11 +35,19 @@ started=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 [ "$PGDATABASES" = 'radarr_main' ] || exit 1
 capture_mode=single-db-stable-filetree
 printf 'format=2\nstarted_at=%s\nconsistency=%s\n' "$started" "$capture_mode" >"$root/pending/metadata"
+printf 'filetree_stability_excludes=diagnostic-text-logs; all-log-bytes-archived\n' >>"$root/pending/metadata"
 filetree_inventory() {
-  # NUL field boundaries preserve paths with whitespace. Never follow links.
-  find /config -path "$root" -prune -o -printf '%P\0%y\0%D\0%i\0%n\0%m\0%U\0%G\0%s\0%T@\0%C@\0'
+  # Text diagnostics are archived below, but are not transactional application
+  # state. Keep config, keys, metadata and every other source inode strict.
+  find /config -path "$root" -prune -o -path /config/logs -prune -o -printf '%P\0%y\0%D\0%i\0%n\0%m\0%U\0%G\0%s\0%T@\0%C@\0'
 }
 filetree_qualify() {
+  if [ -e /config/logs ] || [ -L /config/logs ]; then
+    [ -d /config/logs ] && [ ! -L /config/logs ] || return 1
+    find /config/logs -type f ! -name '*.txt' -print -quit >"$root/pending/unknown-log-state"
+    [ ! -s "$root/pending/unknown-log-state" ] || return 1
+    rm "$root/pending/unknown-log-state"
+  fi
   # Submounts and special objects cannot be silently skipped by an archive.
   find /config -path "$root" -prune -o -printf '%D\n' >"$root/pending/devices"
   [ "$(sort -u "$root/pending/devices")" = "$(stat -c %d /config)" ]
@@ -67,10 +75,28 @@ for database in $PGDATABASES; do
   printf 'database=%s server_version=%s tables=%s\n' "$database" "$version" "$tables" >>"$root/pending/metadata"
 done
 cp "$config" "$root/pending/application-config"
-tar --create --one-file-system --numeric-owner --file="$root/pending/application-state.tar" \
-  --exclude='./.kopiur-postgres' --directory=/config . 2>"$root/pending/archive.stderr" || {
-  printf 'application file archive failed\n' >&2; exit 1;
-}
+# Diagnostic text logs can grow while tar reads them. They are archived, but
+# their live tail is not transactional state. Accept only GNU tar's exact
+# changed-file warning for those logs, never read errors or other file changes.
+archive_result=0
+LC_ALL=C tar --create --one-file-system --numeric-owner --file="$root/pending/application-state.tar" \
+  --exclude='./.kopiur-postgres' --directory=/config . 2>"$root/pending/archive.stderr" || archive_result=$?
+if [ "$archive_result" -ne 0 ]; then
+  log_changes=0
+  unexpected=0
+  while IFS= read -r warning || [ -n "$warning" ]; do
+    case "$warning" in
+      'tar: ./logs/'*'.txt: file changed as we read it') log_changes=$((log_changes + 1)) ;;
+      *) unexpected=1 ;;
+    esac
+  done <"$root/pending/archive.stderr"
+  if [ "$archive_result" -ne 1 ] || [ "$log_changes" -eq 0 ] || [ "$unexpected" -ne 0 ]; then
+    cat "$root/pending/archive.stderr" >&2
+    printf 'application file archive failed\n' >&2
+    exit 1
+  fi
+  printf 'diagnostic_log_growth_during_archive=%s\n' "$log_changes" >>"$root/pending/metadata"
+fi
 rm "$root/pending/archive.stderr"
 filetree_inventory >"$root/pending/filetree.after"
 cmp -s "$root/pending/filetree.before" "$root/pending/filetree.after" || {

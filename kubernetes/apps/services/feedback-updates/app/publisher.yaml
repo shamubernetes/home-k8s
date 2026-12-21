@@ -11,7 +11,8 @@ kind: Deployment
 metadata:
   name: &app feedback-publisher
   annotations:
-    reloader.stakater.com/auto: "true"
+    # Not auto: the GitHub token rotates in place and must not restart the pod.
+    secret.reloader.stakater.com/reload: feedback-publisher-secret,feedback-evidence-secret
 spec:
   # One reconciler per app: intake generations must stay strictly ordered.
   replicas: 1
@@ -74,6 +75,8 @@ spec:
         - name: KANVIL_TOKEN
           valueFrom:
             secretKeyRef: {name: feedback-evidence-secret, key: KANVIL_TOKEN}
+        # GitHub App installation token, reread for every build.
+        - {name: GITHUB_TOKEN_FILE, value: /github/token}
         # The server binds loopback only, so probe from inside the container.
         startupProbe:
           exec:
@@ -87,7 +90,10 @@ spec:
         resources:
           requests: {cpu: 50m, memory: 256Mi}
           limits: {cpu: "1", memory: 1Gi}
-        volumeMounts: *work
+        volumeMounts:
+        - {name: work, mountPath: /work}
+        - {name: tmp, mountPath: /tmp}
+        - {name: github, mountPath: /github, readOnly: true}
       containers:
       - name: publisher
         image: ghcr.io/maudecode/feedback-bridge:0.4.0@sha256:6c449d378d09d7ac290170754652f3c76002e10851e5c25807fc30ea75c5e088
@@ -113,6 +119,10 @@ spec:
       - name: config
         secret:
           secretName: feedback-publisher-secret
+          defaultMode: 0440
+      - name: github
+        secret:
+          secretName: feedback-evidence-github-token
           defaultMode: 0440
       - {name: work, emptyDir: {sizeLimit: 4Gi}}
       - {name: tmp, emptyDir: {sizeLimit: 512Mi}}

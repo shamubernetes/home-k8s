@@ -27,7 +27,7 @@ spec:
           app:
             image:
               repository: ghcr.io/maudecode/cowtail
-              tag: 0.27.0@sha256:420153e8f100aee6512e5a0f5343a429f40940fc9dfddb95813ec4f40cb895d0
+              tag: 0.27.1@sha256:2a40cb06f419a3a91a2e835ccc093097a47ed53600d7e482d2a956281b663350
             env:
               TZ: America/New_York
               CONVEX_API_UPSTREAM: http://convex-backend.services.svc.cluster.local:3210

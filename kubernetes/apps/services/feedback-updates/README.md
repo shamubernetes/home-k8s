@@ -40,6 +40,13 @@ The APNs relay itself runs on its own host (feedback-intake `relay/deploy`,
   * `github-webhook-secret` and `kanvil-webhook-secret`, also stored in `config`.
 * `feedback-kanvil`: the feedback-only outcome key (its ID is the credential in
   Kanvil's `KANVIL_FEEDBACK_ROUTES`) and the read-only XEN evidence key.
+* `feedback-evidence-github-app`: the private key of the "Xenon Feedback
+  Evidence" GitHub App, which has no permissions. External Secrets'
+  `GithubAccessToken` generator mints an installation token from it every 30
+  minutes into `feedback-evidence-github-token`. The evidence sidecar rereads that
+  file for every build, so its release reads get the app's 5,000-an-hour limit
+  instead of sharing the anonymous 60 with the rest of the egress IP. Reloader
+  watches only the two config secrets, so rotation never restarts the pod.
 
 ## Stop and roll back
 

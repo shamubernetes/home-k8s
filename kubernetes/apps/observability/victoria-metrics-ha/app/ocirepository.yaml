@@ -9,8 +9,8 @@ spec:
   interval: 30m
   url: oci://ghcr.io/victoriametrics/helm-charts/victoria-metrics-single
   ref:
-    tag: 0.53.0
-    digest: sha256:74fdea047ad5539901c445cab3a93759901a78951babc4b7cc7f575f621642ec
+    tag: 0.54.0
+    digest: sha256:3bfd757c24161f22ed1240e248699e60a3ef8efa410dc678f3b373d27ba7da60
   layerSelector:
     mediaType: application/vnd.cncf.helm.chart.content.v1.tar+gzip
     operation: copy

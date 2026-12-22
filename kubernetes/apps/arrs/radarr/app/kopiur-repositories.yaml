@@ -85,6 +85,14 @@ spec:
       onFailure: Degrade
   maintenance:
     enabled: true
+    mover:
+      resources:
+        requests:
+          cpu: 25m
+          memory: 128Mi
+        limits:
+          # Full maintenance on radarr-r2 OOMKilled at the 512Mi moverDefault limit.
+          memory: 2Gi
     schedule:
       quick:
         cron: "35 */6 * * *"

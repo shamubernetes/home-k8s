@@ -100,7 +100,7 @@ spec:
                     type: RuntimeDefault
                 containers:
                   - name: native
-                    image: ghcr.io/volcengine/openviking:v0.5.7.202612022101@sha256:78516dbbfe86af765c863e96ee4905cc606840eb9162b2e47cc4bd9d03604b5d
+                    image: ghcr.io/volcengine/openviking:v0.5.9.6@sha256:da05540cbaf3dd13b0950d235ec0b3fae9268513f1a0e5274b6ef80f7f78f871
                     command:
                       - python
                       - /scripts/capture.py

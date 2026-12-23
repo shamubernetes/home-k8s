@@ -254,9 +254,15 @@ version = "1.14.9"
 backend = "aqua:siderolabs/talos"
 
 [tools.talosctl."platforms.linux-x64"]
+checksum = "sha256:08a909d44f01b9e808734cef4d06c8968b98c4518af2a26f98bcbd21c7e112f8"
+url = "https://github.com/siderolabs/talos/releases/download/v1.14.9/talosctl-linux-amd64"
+url_api = "https://api.github.com/repos/siderolabs/talos/releases/assets/921321059"
 provenance = "cosign"
 
 [tools.talosctl."platforms.macos-arm64"]
+checksum = "sha256:2a2452656e27e021e347b5b71c36710c59ec660c0d9cd342125d0b89df9b83ea"
+url = "https://github.com/siderolabs/talos/releases/download/v1.14.9/talosctl-darwin-arm64"
+url_api = "https://api.github.com/repos/siderolabs/talos/releases/assets/921321145"
 provenance = "cosign"
 
 [[tools.task]]

@@ -103,6 +103,18 @@
       "matchPackageNames": ["ghcr.io/kyverno/charts/kyverno"],
       "allowedVersions": "<3.9.0",
     },
+    {
+      "description": "Talos 1.14 supports Kubernetes up to 1.37; lift after Talos 1.15 release",
+      "matchDatasources": ["github-releases"],
+      "matchPackageNames": ["siderolabs/kubelet"],
+      "allowedVersions": "<1.38.0",
+    },
+    {
+      "description": "OpenViking >=0.5.9 rejects multi-user /api/v1/pack/backup; lift after migrating native backup to v0.5.10 /api/v1/admin/full-backup",
+      "matchDatasources": ["docker"],
+      "matchPackageNames": ["ghcr.io/volcengine/openviking"],
+      "allowedVersions": "<0.5.9",
+    },
     // Versions
     {
       "description": ["Custom versioning for http-https-echo"],

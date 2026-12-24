@@ -27,7 +27,7 @@ spec:
           app:
             image:
               repository: ghcr.io/maudecode/kanvil
-              tag: experimental@sha256:54f08bbfd2f936ed63187edef31e76752ee0788cf03a83905b70ac1b5d3baf2c
+              tag: experimental@sha256:5c431ddd9cb96a1bf82f7fa583db2bffbd1a9d84a082fb20dff7372a8a7b8ac9
             envFrom:
             - secretRef:
                 name: kanvil-secret

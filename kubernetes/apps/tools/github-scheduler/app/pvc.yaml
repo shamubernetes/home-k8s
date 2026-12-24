@@ -1,4 +1,6 @@
 # yaml-language-server: $schema=https://kubernetes-schemas.pages.dev/v1/persistentvolumeclaim.json
+# Nothing mounts this. It holds the SQLite database Pipeline used until it moved to Postgres on 2026-12-24, kept
+# unchanged as the way back. Remove it from 2027-01-07 on.
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:

@@ -21,15 +21,15 @@ The cluster uses a multi-layer backup strategy:
 
 Two PgBouncer poolers are deployed for better connection handling during failovers:
 
-| Service                         | Pool Mode   | Use Case                                     |
-| ------------------------------- | ----------- | -------------------------------------------- |
-| **`postgres17-pooler`**         | transaction | Most applications (arr apps, simple queries) |
-| **`postgres17-pooler-session`** | session     | Apps requiring prepared statements (Grafana) |
+| Service                         | Pool Mode   | Use Case                                           |
+| ------------------------------- | ----------- | -------------------------------------------------- |
+| **`postgres17-pooler`**         | transaction | Most applications (arr apps, simple queries)       |
+| **`postgres17-pooler-session`** | session     | Prepared statements (Grafana), `LISTEN` (Pipeline) |
 
 ### Which pooler should I use?
 
 - **Transaction mode** (`postgres17-pooler`): More efficient, shares connections between clients. Use for apps that don't rely on prepared statements or session-specific features.
-- **Session mode** (`postgres17-pooler-session`): 1:1 client-server mapping. Required for apps using PostgreSQL prepared statements (Grafana, some ORMs).
+- **Session mode** (`postgres17-pooler-session`): 1:1 client-server mapping. Required for apps using PostgreSQL prepared statements (Grafana, some ORMs) or `LISTEN` (Pipeline).
 
 ### Direct services (avoid in production)
 

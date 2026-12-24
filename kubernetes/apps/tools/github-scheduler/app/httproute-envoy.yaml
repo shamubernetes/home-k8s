@@ -5,8 +5,8 @@ metadata:
   name: github-scheduler-envoy
   annotations:
     homepage.shamubernetes.com/enabled: "true"
-    homepage.shamubernetes.com/name: "GitHub Scheduler"
-    homepage.shamubernetes.com/description: "Scheduled GitHub Actions dispatch"
+    homepage.shamubernetes.com/name: "Pipeline"
+    homepage.shamubernetes.com/description: "Workflow schedules, runs and releases"
     homepage.shamubernetes.com/group: "Tools"
     homepage.shamubernetes.com/order: "60"
     homepage.shamubernetes.com/favorite: "false"

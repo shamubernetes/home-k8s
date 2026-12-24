@@ -27,12 +27,12 @@ spec:
         containers:
           app:
             image:
-              repository: ghcr.io/maudecode/github-scheduler
-              tag: 1.15.0@sha256:2a9f30300cdf8275e1f396ccbd8130eca65fed4bfdb83c6053a9130d21a32f5c
+              repository: ghcr.io/maudecode/pipeline
+              tag: 2.0.0@sha256:6e7da8e2692e5460fc5248b2ac22bf4a315a9499d61e19000287b426a3157625
             # The image defaults to PORT=8080 and DATA_DIR=/data.
             env:
               OIDC_ISSUER_URL: https://sso.${HOME_DOMAIN}
-              PUBLIC_URL: https://github-scheduler.${HOME_DOMAIN}
+              PUBLIC_URL: https://pipeline.${HOME_DOMAIN}
             envFrom:
             - secretRef:
                 name: github-scheduler-secret

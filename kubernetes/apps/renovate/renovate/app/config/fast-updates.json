@@ -25,10 +25,10 @@
       "enabled": false
     },
     {
-      "description": "The GitHub scheduler is managed by the opt-in fast-update lane",
+      "description": "Pipeline is managed by the opt-in fast-update lane",
       "matchDatasources": ["docker"],
       "matchFileNames": ["kubernetes/apps/tools/github-scheduler/app/helmrelease.yaml"],
-      "matchPackageNames": ["ghcr.io/maudecode/github-scheduler"],
+      "matchPackageNames": ["ghcr.io/maudecode/pipeline"],
       "enabled": false
     }
   ]

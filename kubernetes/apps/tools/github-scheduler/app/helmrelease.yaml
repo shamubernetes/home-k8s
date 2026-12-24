@@ -28,7 +28,7 @@ spec:
           app:
             image:
               repository: ghcr.io/maudecode/pipeline
-              tag: 2.1.0@sha256:bc281a594a5bc943852f3ea7010741e3178cb1caa81367f4cb3f9177c6d6e8fb
+              tag: 2.2.0@sha256:899330fad2084d97e4bdb6a784a902d88edf3a75cc807366b12c059b458a35f1
             # The image defaults to PORT=8080 and DATA_DIR=/data.
             env:
               OIDC_ISSUER_URL: https://sso.${HOME_DOMAIN}

@@ -7,6 +7,7 @@ resources:
 - ./rbac.yaml
 - ./helmrelease.yaml
 - ./httproute-envoy.yaml
+- ./gatus-xenon-status.yaml
 
 - ../../../../templates/gatus/external
 configMapGenerator:

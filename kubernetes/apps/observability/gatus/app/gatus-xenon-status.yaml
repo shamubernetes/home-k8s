@@ -1,0 +1,23 @@
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/kubernetes/master/configmap-v1.json
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: "xenon-status-gatus-ep"
+  labels:
+    gatus.io/enabled: "true"
+# The page reports outages of Xenon itself. This reports an outage of the page.
+data:
+  config.yaml: |
+    endpoints:
+      - name: "Xenon Status"
+        group: "External Apps"
+        url: "https://status.xenonbrowser.com/status.json"
+        interval: 1m
+        client:
+          dns-resolver: tcp://1.1.1.1:53
+        extra-labels:
+          alerting: "true"
+        conditions:
+          - "[STATUS] == 200"
+          # Every service turns unknown 5 minutes after the last check, so this fails when the checks stop.
+          - "[BODY].components[0].status != unknown"

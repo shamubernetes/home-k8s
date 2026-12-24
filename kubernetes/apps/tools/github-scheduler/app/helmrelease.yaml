@@ -19,18 +19,38 @@ spec:
   values:
     controllers:
       github-scheduler:
-        replicas: 1
-        # One scheduler per SQLite database: never run two instances, even during a rollout.
-        strategy: Recreate
+        # Both copies share one Postgres database. An update starts the new copy before it stops an old one.
+        replicas: 2
+        strategy: RollingUpdate
+        rollingUpdate:
+          maxSurge: 1
+          maxUnavailable: 0
+        podDisruptionBudget:
+          minAvailable: 1
         annotations:
           reloader.stakater.com/auto: "true"
+        initContainers:
+          init-db:
+            image:
+              repository: ghcr.io/home-operations/postgres-init
+              tag: 17.6.0@sha256:86a1992d46273c58fd4ad95b626081dfaabfe16bd56944675169e406d1a660dd
+            envFrom:
+            - secretRef:
+                name: &dbSecret github-scheduler-db-secret
+            securityContext:
+              allowPrivilegeEscalation: false
+              capabilities: {drop: ["ALL"]}
+            resources:
+              requests: {cpu: 10m, memory: 32Mi}
+              limits: {memory: 128Mi}
         containers:
           app:
             image:
               repository: ghcr.io/maudecode/pipeline
               tag: 2.2.0@sha256:899330fad2084d97e4bdb6a784a902d88edf3a75cc807366b12c059b458a35f1
-            # The image defaults to PORT=8080 and DATA_DIR=/data.
+            # The image defaults to PORT=8080.
             env:
+              DATABASE_URL_FILE: /run/secrets/database/url
               OIDC_ISSUER_URL: https://sso.${HOME_DOMAIN}
               PUBLIC_URL: https://pipeline.${HOME_DOMAIN}
             envFrom:
@@ -51,13 +71,14 @@ spec:
                 enabled: true
                 custom: true
                 spec:
-                  # Ready once the SQLite database answers; unauthenticated.
+                  # Ready while Postgres answers; unauthenticated. A stopping copy answers 503 here and serves
+                  # on for 5 seconds, so slower probes would still send it requests after it is gone.
                   httpGet:
                     path: /readyz
                     port: *port
-                  periodSeconds: 10
-                  timeoutSeconds: 5
-                  failureThreshold: 3
+                  periodSeconds: 2
+                  timeoutSeconds: 2
+                  failureThreshold: 1
             securityContext:
               allowPrivilegeEscalation: false
               readOnlyRootFilesystem: true
@@ -67,6 +88,16 @@ spec:
               limits: {memory: 768Mi}
     defaultPodOptions:
       automountServiceAccountToken: false
+      # The stop delay, then the requests and GitHub dispatches under way. One cut off waits for manual review.
+      terminationGracePeriodSeconds: 60
+      topologySpreadConstraints:
+      - maxSkew: 1
+        topologyKey: kubernetes.io/hostname
+        whenUnsatisfiable: DoNotSchedule
+        labelSelector:
+          matchLabels:
+            app.kubernetes.io/name: *app
+            app.kubernetes.io/instance: *app
       securityContext:
         runAsNonRoot: true
         runAsUser: 1000
@@ -81,10 +112,18 @@ spec:
           http:
             port: *port
     persistence:
-      data:
-        existingClaim: *app
-        globalMounts:
-        - path: /data
+      # Only the URL. The secret also holds the Postgres superuser's password, for init-db.
+      database:
+        type: secret
+        name: *dbSecret
+        items:
+        - key: DATABASE_URL
+          path: url
+        advancedMounts:
+          github-scheduler:
+            app:
+            - path: /run/secrets/database
+              readOnly: true
       tmp:
         type: emptyDir
         sizeLimit: 64Mi

@@ -14,7 +14,9 @@ spec:
     poolMode: session
     parameters:
       max_client_conn: "200"
-      default_pool_size: "10"
+      # Per user and database on each PgBouncer, where one client holds one connection. Pipeline has 12 clients while
+      # it updates, and all of them can land on one PgBouncer.
+      default_pool_size: "15"
       reserve_pool_size: "2"
       reserve_pool_timeout: "5"
       server_reset_query: DISCARD ALL

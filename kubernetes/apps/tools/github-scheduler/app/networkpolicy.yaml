@@ -22,9 +22,19 @@ spec:
     ports:
     - protocol: TCP
       port: 8080
-  # DNS, HTTPS to the GitHub API, and Pocket ID through Envoy internal: the public SSO hostname
+  # Postgres, DNS, HTTPS to the GitHub API, and Pocket ID through Envoy internal: the public SSO hostname
   # resolves to the internal gateway, and Cilium applies policy after load-balancer translation.
   egress:
+  - to:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: database
+      podSelector:
+        matchLabels:
+          cnpg.io/poolerName: postgres17-pooler-session
+    ports:
+    - protocol: TCP
+      port: 5432
   - to:
     - namespaceSelector:
         matchLabels:

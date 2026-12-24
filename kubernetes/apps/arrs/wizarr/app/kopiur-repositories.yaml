@@ -28,7 +28,7 @@ spec:
   maintenance:
     enabled: true
     failurePolicy:
-      activeDeadlineSeconds: 7200
+      activeDeadlineSeconds: 10800
     mover:
       resources:
         requests:

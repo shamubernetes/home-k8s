@@ -21,6 +21,18 @@ spec:
     accessModes:
     - ReadWriteOnce
   defaultDeletionPolicy: Delete
+  files:
+    # Explicit lists replace the installed defaults; preserve those first.
+    ignoreRules:
+    - /lost+found
+    - System Volume Information
+    - $RECYCLE.BIN
+    - '@eaDir'
+    - .snapshot
+    # Ephemeral Flask HTTP session files (~2,874 new files/day from health probes)
+    # are not recovery state; database.db, kopiur/wizarr-online.db and secrets.json
+    # remain fully covered. Excluding /sessions stops unbounded SMB maintenance growth.
+    - /sessions
   retention:
     keepDaily: 7
     keepWeekly: 4

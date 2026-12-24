@@ -17,9 +17,36 @@ spec:
     namespace: network
     sectionName: https
   hostnames:
-  - "github-scheduler.${HOME_DOMAIN}"
   - "pipeline.${HOME_DOMAIN}"
   rules:
+  - backendRefs:
+    - name: github-scheduler
+      port: 8080
+---
+# The old address, for clients that still use it. Its sign-in starts at the new one, because the login cookie
+# belongs to the host Pocket ID returns to.
+# yaml-language-server: $schema=https://kubernetes-schemas.pages.dev/gateway.networking.k8s.io/httproute_v1.json
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: github-scheduler-old-host
+spec:
+  parentRefs:
+  - name: envoy-internal
+    namespace: network
+    sectionName: https
+  hostnames:
+  - "github-scheduler.${HOME_DOMAIN}"
+  rules:
+  - matches:
+    - path:
+        type: Exact
+        value: /auth/oidc/login
+    filters:
+    - type: RequestRedirect
+      requestRedirect:
+        hostname: "pipeline.${HOME_DOMAIN}"
+        statusCode: 302
   - backendRefs:
     - name: github-scheduler
       port: 8080

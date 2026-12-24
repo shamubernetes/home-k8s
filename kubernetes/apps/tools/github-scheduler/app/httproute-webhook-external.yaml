@@ -12,6 +12,7 @@ spec:
     sectionName: https
   hostnames:
   - "github-scheduler.${HOME_DOMAIN}"
+  - "pipeline.${HOME_DOMAIN}"
   rules:
   - matches:
     - method: POST

@@ -23,7 +23,7 @@ spec:
           app:
             image:
               repository: favonia/cloudflare-ddns
-              tag: edge-alpine@sha256:a38c12127ae6e0f7a29da6584e234c4f14685d7c720a5ba632686761f4804f21
+              tag: edge-alpine@sha256:801898932342edb0ff47c2092f688eaf609fc4aaeda0822c06b8d211a4c0b44d
             env:
               # Domains to update (comma-separated)
               DOMAINS: "external.${GAME_DOMAIN}"

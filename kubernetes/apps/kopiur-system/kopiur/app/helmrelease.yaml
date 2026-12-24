@@ -137,7 +137,9 @@ spec:
     priorityClassName: system-cluster-critical
     podDisruptionBudget:
       enabled: true
-      minAvailable: 1
+      # Singleton controller cannot satisfy minAvailable: 1 during node drains (Tuppr/Talos).
+      # Restore minAvailable: 1 only when replicaCount >= 2 with fail-closed leader election.
+      minAvailable: 0
     topologySpreadConstraints:
     - maxSkew: 1
       topologyKey: kubernetes.io/hostname

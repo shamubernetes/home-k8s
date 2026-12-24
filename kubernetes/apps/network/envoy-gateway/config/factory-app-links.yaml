@@ -35,6 +35,7 @@ spec:
     sectionName: https
   hostnames:
   - "factory.${HOME_DOMAIN}"
+  - "forge.${HOME_DOMAIN}"
   rules:
   - matches:
     - method: GET

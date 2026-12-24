@@ -170,7 +170,7 @@ jobs:
     # Keep tooling outside the candidate checkout. Do not load its Mise hooks,
     # credential paths or unrelated tools. Export real bin paths, not Mise shims.
     - name: Setup recovery tools
-      uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
       with:
         version: v2026.9.14
         working_directory: ${{ runner.temp }}/recovery-tools

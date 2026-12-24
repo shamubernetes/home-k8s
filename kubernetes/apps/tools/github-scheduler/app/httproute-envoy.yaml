@@ -18,6 +18,7 @@ spec:
     sectionName: https
   hostnames:
   - "github-scheduler.${HOME_DOMAIN}"
+  - "pipeline.${HOME_DOMAIN}"
   rules:
   - backendRefs:
     - name: github-scheduler

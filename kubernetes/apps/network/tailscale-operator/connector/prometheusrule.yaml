@@ -1,0 +1,39 @@
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/monitoring.coreos.com/prometheusrule_v1.json
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: titans-subnet-router
+  namespace: tailscale
+spec:
+  groups:
+  - name: titans-subnet-router.rules
+    rules:
+    # tailscaled creates the tailscale0 interface only in kernel mode.
+    - alert: TailscaleSubnetRouterKernelMode
+      annotations:
+        summary: Subnet router {{ $labels.pod }} is running in kernel mode.
+        description: >-
+          Expect about half of tailnet connections to web apps behind Envoy to
+          fail. The TS_USERSPACE override in the titans-subnet-router ProxyClass
+          no longer takes effect, most likely after a Tailscale upgrade. Roll
+          the upgrade back.
+      expr: |
+        count by (namespace, pod) (
+          container_network_receive_bytes_total{namespace="tailscale", pod=~"ts-titans-subnet-router-.+", interface="tailscale0"}
+        ) > 0
+      for: 5m
+      labels:
+        severity: warning
+
+    - alert: TailscaleSubnetRouterAbsent
+      annotations:
+        summary: No titans-subnet-router pod is reporting network metrics.
+        description: >-
+          Either both router pods are down, or their names or metrics changed
+          and TailscaleSubnetRouterKernelMode can no longer fire. maude carries
+          only 10.0.10.0/24 and 10.100.47.0/24 as fallback.
+      expr: |
+        absent(container_network_receive_bytes_total{namespace="tailscale", pod=~"ts-titans-subnet-router-.+", interface="eth0"})
+      for: 10m
+      labels:
+        severity: warning

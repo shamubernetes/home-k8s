@@ -31,7 +31,7 @@ spec:
           books-canary:
             image:
               repository: ghcr.io/calibrain/calibre-web-automated-book-downloader
-              tag: latest@sha256:ff21733a627aba694581440605e5aee0431ea323eea42e2c6e85a3c4b9ee0c51
+              tag: latest@sha256:6dfa08d02fa72876f3420d39ab482dbe9613a09998d00048dd9ae26b5a297267
             command:
               - /bin/sh
               - -ec
@@ -44,7 +44,7 @@ spec:
           app:
             image:
               repository: ghcr.io/calibrain/calibre-web-automated-book-downloader
-              tag: latest@sha256:ff21733a627aba694581440605e5aee0431ea323eea42e2c6e85a3c4b9ee0c51
+              tag: latest@sha256:6dfa08d02fa72876f3420d39ab482dbe9613a09998d00048dd9ae26b5a297267
             # Stage the unchanged qualified holder with an expired deadline.
             # /init below execs the pinned image's native dumb-init command.
             # A future coordinated Books capture needs a separate fixed expiry.
@@ -106,7 +106,7 @@ spec:
           books-monitor:
             image:
               repository: ghcr.io/calibrain/calibre-web-automated-book-downloader
-              tag: latest@sha256:ff21733a627aba694581440605e5aee0431ea323eea42e2c6e85a3c4b9ee0c51
+              tag: latest@sha256:6dfa08d02fa72876f3420d39ab482dbe9613a09998d00048dd9ae26b5a297267
             command:
               - /bin/sh
               - -ec

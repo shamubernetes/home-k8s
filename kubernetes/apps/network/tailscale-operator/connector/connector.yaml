@@ -19,28 +19,13 @@ metadata:
 spec:
   hostnamePrefix: titans-subnet-router
   # Two devices advertising the same routes give Tailscale HA failover.
-  # maude also advertises the LAN and node network as a fallback when the
-  # cluster itself is down.
   replicas: 2
   proxyClass: titans-subnet-router
   subnetRouter:
     advertiseRoutes:
-    - 10.0.10.0/24
-    - 10.0.222.0/24
-    - 10.50.0.0/24
-    - 10.100.0.0/24
-    - 10.100.47.0/24
-    # Host routes for DNS, ingress and LB services. These help iOS prefer
-    # Tailscale over overlapping private routes on arbitrary WiFi networks.
-    - ${IPAM_IP_ADGUARD_0}/32
-    - ${IPAM_IP_ADGUARD_1}/32
-    - ${IPAM_IP_ADGUARD_2}/32
-    - ${IPAM_IP_PLEX}/32
-    - ${IPAM_IP_ENVOY_EXTERNAL}/32
-    - ${IPAM_IP_ENVOY_INTERNAL}/32
-    - 10.107.104.0/22
-    - 10.108.108.0/23
-    - 10.255.253.0/24
+    # 4via6 address of 10.100.47.0/24 (site 7). It exercises this router while
+    # maude stays primary for every IPv4 route.
+    - fd7a:115c:a1e0:b1a:0:7:a64:2f00/120
   tags:
   - tag:k8s
 

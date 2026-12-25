@@ -8,3 +8,48 @@ spec:
   exitNode: true
   tags:
   - tag:k8s
+
+# yamllint disable-line rule:document-start
+---
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/tailscale.com/connector_v1alpha1.json
+apiVersion: tailscale.com/v1alpha1
+kind: Connector
+metadata:
+  name: titans-subnet-router
+spec:
+  hostnamePrefix: titans-subnet-router
+  # Two devices advertising the same routes give Tailscale HA failover.
+  replicas: 2
+  proxyClass: titans-subnet-router
+  subnetRouter:
+    advertiseRoutes:
+    # 4via6 address of 10.100.47.0/24 (site 7). It exercises this router while
+    # maude stays primary for every IPv4 route.
+    - fd7a:115c:a1e0:b1a:0:7:a64:2f00/120
+  tags:
+  - tag:k8s
+
+# yamllint disable-line rule:document-start
+---
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/tailscale.com/proxyclass_v1alpha1.json
+apiVersion: tailscale.com/v1alpha1
+kind: ProxyClass
+metadata:
+  name: titans-subnet-router
+spec:
+  statefulSet:
+    pod:
+      tailscaleContainer:
+        env:
+        # Dial from the pod instead of forwarding packets. Cilium DSR lost about
+        # half of the forwarded connections to the Envoy LoadBalancer IPs.
+        - name: TS_USERSPACE
+          value: "true"
+      topologySpreadConstraints:
+      - maxSkew: 1
+        topologyKey: kubernetes.io/hostname
+        whenUnsatisfiable: DoNotSchedule
+        labelSelector:
+          matchLabels:
+            tailscale.com/parent-resource: titans-subnet-router
+            tailscale.com/parent-resource-type: connector

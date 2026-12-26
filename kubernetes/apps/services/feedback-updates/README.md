@@ -17,6 +17,10 @@ signed webhook arrives. Nothing here runs on a schedule.
 
 One replica only, because generations must stay ordered.
 
+The fast-update lane (`docs/renovate-fast-updates.md`) moves the publisher to each
+new bridge image. A feedback-intake release publishes that image only after its
+intake deploy succeeded.
+
 ## Traffic
 
 | From | To | Why |
@@ -24,12 +28,16 @@ One replica only, because generations must stay ordered.
 | GitHub via `envoy-external` | publisher 8080 | Only `POST /v1/triggers/github` on `feedback-hooks.${HOME_DOMAIN}`. Its payloads are public repository data. |
 | Kanvil (`services`) | publisher 8080 | XEN project-destination webhook. Kanvil runs with `KANVIL_DELIVERY_ALLOW_PRIVATE`. |
 | `observability` | publisher 8080 | `/metrics`: last success and failure times, failure count. |
+| `renovate` | publisher 8080 | `/healthz`: the fast-update lane's rollout check. |
+| `observability` | `feedback-relay:10443` | `/release`: the relay's installed version, through the same egress. |
 | publisher | `feedback-relay:9443` | Tailscale egress (operator proxy in `tailscale`) to the off-cluster relay's tailnet-only signal listener. TLS is verified against the relay host's Caddy root, `ca.crt`. |
 | publisher, evidence | `envoy-internal` 10443 | Kanvil's public hostname, which resolves to the internal gateway. |
 | publisher, evidence | public 443 | Convex intake, GitHub and, at checkout, the npm registry. |
 
 The APNs relay itself runs on its own host (feedback-intake `relay/deploy`,
-`https://push.xenonbrowser.com`).
+`https://push.xenonbrowser.com`). It installs each release by itself and can't reach
+the cluster, so `FeedbackRelayVersionMismatch` fires when it doesn't report the
+publisher's version for 30 minutes.
 
 ## Secrets (1Password, Kubernetes vault)
 
@@ -50,7 +58,7 @@ The APNs relay itself runs on its own host (feedback-intake `relay/deploy`,
 
 ## Stop and roll back
 
-* Stop publishing: scale the Deployment to zero, or remove
+* Stop publishing: scale the `feedback-publisher-feed` Deployment to zero, or remove
   `FEEDBACK_PUBLISHER_XENON` from intake.
 * Stop wakes without stopping feedback: set `WAKE_ENABLED=false` on the relay
   host. The feed keeps updating; clients just aren't woken.

@@ -175,6 +175,9 @@ test('fast configuration ignores repository presets and denies unselected depend
   assert.equal(config.automerge, false, 'Only the maintenance-guarded worker may merge');
   assert.equal(config.platformAutomerge, false);
   assert.equal(config.branchPrefix, 'fast-update/');
+  // Two applications on one image must not share a branch: only one-file pull requests merge.
+  const branches = config.packageRules.slice(1).map(rule => rule.additionalBranchPrefix);
+  assert.equal(new Set(branches).size, targets.length);
   assert.equal(config.minimumReleaseAge, null);
   assert.equal(config.branchPrefixOld, config.branchPrefix);
   assert.equal(config.cachePrivatePackages, false);

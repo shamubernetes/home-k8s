@@ -85,7 +85,8 @@ function buildConfig(targets) {
     'helm-values': { managerFilePatterns: targets.map(t => t.file) },
     packageRules: [
       { matchPackageNames: ['*'], enabled: false },
-      ...targets.map(t => ({ matchManagers: ['helm-values'], matchDatasources: ['docker'], matchFileNames: [t.file], matchPackageNames: [t.image], enabled: true, allowedVersions: t.channel === 'experimental' ? '/^experimental$/' : '/^\\d+\\.\\d+\\.\\d+$/', versioning: t.channel === 'experimental' ? 'docker' : 'semver' }))
+      // One branch per application: a pull request that changes two manifests is never merged.
+      ...targets.map(t => ({ matchManagers: ['helm-values'], matchDatasources: ['docker'], matchFileNames: [t.file], matchPackageNames: [t.image], enabled: true, additionalBranchPrefix: t.file.split('/')[3] + '-', allowedVersions: t.channel === 'experimental' ? '/^experimental$/' : '/^\\d+\\.\\d+\\.\\d+$/', versioning: t.channel === 'experimental' ? 'docker' : 'semver' }))
     ],
     minimumReleaseAge: null, ignoreUnstable: true, pinDigests: true,
     separateMajorMinor: false, separateMinorPatch: false,

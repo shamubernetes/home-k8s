@@ -18,6 +18,13 @@
       "enabled": false
     },
     {
+      "description": "The feedback publisher runs the bridge image from its own release",
+      "matchDatasources": ["docker"],
+      "matchFileNames": ["kubernetes/apps/services/feedback-updates/app/helmrelease.yaml"],
+      "matchPackageNames": ["ghcr.io/maudecode/feedback-bridge"],
+      "enabled": false
+    },
+    {
       "description": "Cowtail is managed by the opt-in fast-update lane",
       "matchDatasources": ["docker"],
       "matchFileNames": ["kubernetes/apps/services/cowtail/app/helmrelease.yaml"],

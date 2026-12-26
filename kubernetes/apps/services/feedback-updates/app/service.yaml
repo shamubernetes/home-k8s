@@ -1,0 +1,26 @@
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/kubernetes/master/service-v1.json
+apiVersion: v1
+kind: Service
+metadata:
+  name: feedback-publisher
+spec:
+  selector:
+    app.kubernetes.io/name: feedback-publisher
+  ports:
+  - {name: http, port: 8080, targetPort: 8080}
+---
+# The relay runs off-cluster (MaudeCode/feedback-intake relay/deploy). The Tailscale
+# operator proxies this name to its tailnet-only listeners.
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/kubernetes/master/service-v1.json
+apiVersion: v1
+kind: Service
+metadata:
+  name: feedback-relay
+  annotations:
+    tailscale.com/tailnet-ip: "100.80.245.25"
+spec:
+  type: ExternalName
+  externalName: placeholder
+  ports:
+  - {name: signal, port: 9443, protocol: TCP}
+  - {name: metrics, port: 10443, protocol: TCP}

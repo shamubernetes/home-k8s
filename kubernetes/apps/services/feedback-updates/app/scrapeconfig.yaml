@@ -1,0 +1,14 @@
+# The off-cluster relay's installed release, read through the Tailscale egress Service.
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/monitoring.coreos.com/scrapeconfig_v1alpha1.json
+apiVersion: monitoring.coreos.com/v1alpha1
+kind: ScrapeConfig
+metadata:
+  name: feedback-relay
+spec:
+  scheme: HTTPS
+  metricsPath: /release
+  staticConfigs:
+  - targets: ["feedback-relay.feedback-updates.svc.cluster.local:10443"]
+  tlsConfig:
+    ca:
+      secret: {name: feedback-publisher-secret, key: ca.crt}

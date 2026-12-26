@@ -23,6 +23,16 @@ spec:
       labels: {severity: warning}
       annotations:
         summary: Feedback reconciliation has been failing
+    # The relay host repairs itself within minutes, and one relay is enough to serve. This fires for a relay that
+    # stays down, for one that keeps restarting, and for both when the host is gone.
+    - alert: FeedbackRelayDown
+      expr: |-
+        avg_over_time(up{job="scrapeConfig/feedback-updates/feedback-relay",relay!=""}[15m]) < 0.8
+      for: 5m
+      labels: {severity: warning}
+      annotations:
+        summary: Feedback relay {{ $labels.relay }} answers {{ $value | humanizePercentage }} of checks
+        description: See `journalctl -u feedback-relay-heal` on the relay host.
     # The relay installs a release within a minute and the fast-update lane brings the images here. Neither can
     # report that it is stuck, so compare the two.
     - alert: FeedbackVersionMismatch

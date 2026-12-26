@@ -23,14 +23,15 @@ spec:
       labels: {severity: warning}
       annotations:
         summary: Feedback reconciliation has been failing
-    # The relay host installs releases by itself and has no way to report a failure, so compare it with the publisher.
-    - alert: FeedbackRelayVersionMismatch
+    # The relay installs a release within a minute and the fast-update lane brings the images here. Neither can
+    # report that it is stuck, so compare the two.
+    - alert: FeedbackVersionMismatch
       expr: |-
-        label_replace(kube_pod_container_info{namespace="feedback-updates",container="publisher"}, "version", "$1", "image_spec", ".*:([^@]+)@.*")
+        label_replace(kube_pod_container_info{image_spec=~"ghcr.io/maudecode/feedback-bridge:.*"}, "version", "$1", "image_spec", ".*:([^@]+)@.*")
           unless on (version)
         label_replace(feedback_relay_image_info, "version", "$1", "image", ".*:([^@]+)@.*")
       for: 30m
       labels: {severity: warning}
       annotations:
-        summary: Feedback relay does not report the publisher's version {{ $labels.version }}
-        description: On the relay host, `journalctl -u deployer` shows why the release was not installed.
+        summary: Feedback {{ $labels.container }} runs {{ $labels.version }}, which the relay does not report
+        description: If the relay is behind, see `journalctl -u deployer` on its host. Otherwise look for a blocked fast-update pull request.

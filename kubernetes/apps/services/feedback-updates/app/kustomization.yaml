@@ -7,7 +7,10 @@ resources:
 - ./default-deny.yaml
 - ./networkpolicy.yaml
 - ./externalsecret.yaml
-- ./publisher.yaml
+- ./ocirepository.yaml
+- ./helmrelease.yaml
+- ./service.yaml
 - ./httproute.yaml
 - ./podmonitor.yaml
+- ./scrapeconfig.yaml
 - ./prometheusrule.yaml

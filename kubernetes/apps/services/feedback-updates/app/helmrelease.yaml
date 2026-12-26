@@ -1,0 +1,167 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/bjw-s/helm-charts/main/charts/other/app-template/schemas/helmrelease-helm-v2.schema.json
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: feedback-publisher
+spec:
+  interval: 10m
+  timeout: 10m
+  chartRef:
+    kind: OCIRepository
+    name: feedback-publisher
+  install:
+    remediation:
+      retries: 3
+  upgrade:
+    cleanupOnFail: true
+    remediation:
+      strategy: rollback
+      retries: 3
+  values:
+    global:
+      createDefaultServiceAccount: false
+    controllers:
+      publisher:
+        suffix: feed
+        # One reconciler per app: intake generations must stay strictly ordered.
+        replicas: 1
+        strategy: Recreate
+        annotations:
+          # Not auto: the GitHub token rotates in place and must not restart the pod.
+          secret.reloader.stakater.com/reload: feedback-publisher-secret,feedback-evidence-secret
+        initContainers:
+          # Full history: release-note anchors and fix evidence read git log on main.
+          checkout:
+            image: &node
+              repository: docker.io/library/node
+              tag: 26-bookworm@sha256:46b1474ea201f33d5e7e48161021d9951de265d886ec0e638ebfb430ac3e84be
+            workingDir: /work
+            command: [sh, -ec]
+            args:
+            - |
+              rm -rf xenon
+              git clone --quiet https://github.com/xenonbrowser/browser.git xenon
+              cd xenon
+              npm exec --yes pnpm@12.16.1 -- install --frozen-lockfile --ignore-scripts --reporter=silent
+            env:
+              HOME: /work/home
+              npm_config_cache: /work/npm
+            securityContext: &restricted
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities: {drop: ["ALL"]}
+            resources:
+              requests: {cpu: 200m, memory: 512Mi}
+              limits: {cpu: "2", memory: 2Gi}
+          # Loopback evidence builder (xenonbrowser/browser scripts/feedback-evidence.mjs).
+          evidence:
+            dependsOn: checkout
+            image: *node
+            restartPolicy: Always
+            workingDir: /work/xenon
+            command: [node, scripts/feedback-evidence.mjs, serve]
+            env:
+              HOME: /work/home
+              PORT: "8787"
+              KANVIL_URL: https://kanvil.${HOME_DOMAIN}
+              KANVIL_TOKEN:
+                valueFrom:
+                  secretKeyRef:
+                    name: feedback-evidence-secret
+                    key: KANVIL_TOKEN
+              # GitHub App installation token, reread for every build.
+              GITHUB_TOKEN_FILE: /github/token
+            probes:
+              # The server binds loopback only, so probe from inside the container.
+              startup:
+                enabled: true
+                custom: true
+                spec:
+                  exec:
+                    command:
+                    - node
+                    - -e
+                    - require("net").connect(8787, "127.0.0.1").on("connect", () => process.exit(0)).on("error", () => process.exit(1))
+                  periodSeconds: 2
+                  failureThreshold: 30
+            securityContext: *restricted
+            resources:
+              requests: {cpu: 50m, memory: 256Mi}
+              limits: {cpu: "1", memory: 1Gi}
+        containers:
+          publisher:
+            image:
+              repository: ghcr.io/maudecode/feedback-bridge
+              tag: 3.0.0@sha256:c5c88bbe7fc78648910cc3c69f20536563cf60a712b334e8f9a93c6c36cc5528
+            command: [node, publisher/main.ts]
+            env:
+              PORT: "8080"
+              PUBLISHER_CONFIG: /config/publisher.json
+              NODE_EXTRA_CA_CERTS: /config/ca.crt
+            ports:
+            - {name: http, containerPort: 8080}
+            probes:
+              readiness:
+                enabled: true
+                custom: true
+                spec:
+                  httpGet:
+                    path: /healthz
+                    port: 8080
+              liveness:
+                enabled: true
+                custom: true
+                spec:
+                  httpGet:
+                    path: /healthz
+                    port: 8080
+                  periodSeconds: 30
+            securityContext: *restricted
+            resources:
+              requests: {cpu: 20m, memory: 96Mi}
+              limits: {cpu: "1", memory: 512Mi}
+    defaultPodOptions:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      dnsConfig:
+        options:
+        - {name: ndots, value: "1"}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile: {type: RuntimeDefault}
+    persistence:
+      config:
+        type: secret
+        name: feedback-publisher-secret
+        defaultMode: 0440
+        advancedMounts:
+          publisher:
+            publisher:
+            - {path: /config, readOnly: true}
+      github:
+        type: secret
+        name: feedback-evidence-github-token
+        defaultMode: 0440
+        advancedMounts:
+          publisher:
+            evidence:
+            - {path: /github, readOnly: true}
+      work:
+        type: emptyDir
+        sizeLimit: 4Gi
+        advancedMounts:
+          publisher:
+            checkout: &workMount
+            - {path: /work}
+            evidence: *workMount
+      tmp:
+        type: emptyDir
+        sizeLimit: 512Mi
+        advancedMounts:
+          publisher:
+            checkout: &tmpMount
+            - {path: /tmp}
+            evidence: *tmpMount

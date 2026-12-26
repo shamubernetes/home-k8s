@@ -19,7 +19,7 @@ spec:
           gateway.envoyproxy.io/owning-gateway-name: envoy-external
     ports:
     - {protocol: TCP, port: 8080}
-  # Kanvil destination webhooks, and metrics scraping.
+  # Kanvil destination webhooks, metrics scraping, and the fast-update worker's rollout check.
   - from:
     - namespaceSelector:
         matchLabels:
@@ -30,6 +30,9 @@ spec:
     - namespaceSelector:
         matchLabels:
           kubernetes.io/metadata.name: observability
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: renovate
     ports:
     - {protocol: TCP, port: 8080}
   egress:

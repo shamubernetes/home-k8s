@@ -92,7 +92,7 @@ spec:
           publisher:
             image:
               repository: ghcr.io/maudecode/feedback-bridge
-              tag: 3.3.0@sha256:3771b218f47d008371714f1de62427dfc3b719c08a06fe5cd27d2b6c6b96b162
+              tag: 3.4.0@sha256:0cf6d52de5427a6a9ce6df1b5373c923e3c76275d6f9322310481185d14934d7
             command: [node, publisher/main.ts]
             env:
               PORT: "8080"

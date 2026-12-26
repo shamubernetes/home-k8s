@@ -96,7 +96,7 @@ spec:
         - {name: github, mountPath: /github, readOnly: true}
       containers:
       - name: publisher
-        image: ghcr.io/maudecode/feedback-bridge:2.0.1@sha256:0b5daf4ca3c530efd1d31b97664b6fee0f88b8823321d55bf906f1eaab208a48
+        image: ghcr.io/maudecode/feedback-bridge:3.0.0@sha256:c5c88bbe7fc78648910cc3c69f20536563cf60a712b334e8f9a93c6c36cc5528
         command: [node, publisher/main.ts]
         env:
         - {name: PORT, value: "8080"}

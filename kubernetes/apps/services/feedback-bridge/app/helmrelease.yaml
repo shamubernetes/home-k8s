@@ -57,6 +57,17 @@ spec:
                   periodSeconds: 10
                   timeoutSeconds: 5
                   failureThreshold: 3
+              # Subscriptions reconnect by themselves, so restart only after ten minutes without one.
+              liveness:
+                enabled: true
+                custom: true
+                spec:
+                  httpGet:
+                    path: /healthz
+                    port: *port
+                  periodSeconds: 30
+                  timeoutSeconds: 5
+                  failureThreshold: 20
             securityContext:
               allowPrivilegeEscalation: false
               readOnlyRootFilesystem: true

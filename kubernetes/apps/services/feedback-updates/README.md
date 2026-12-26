@@ -29,7 +29,7 @@ intake deploy succeeded.
 | Kanvil (`services`) | publisher 8080 | XEN project-destination webhook. Kanvil runs with `KANVIL_DELIVERY_ALLOW_PRIVATE`. |
 | `observability` | publisher 8080 | `/metrics`: last success and failure times, failure count. |
 | `renovate` | publisher 8080 | `/healthz`: the fast-update lane's rollout check. |
-| `observability` | `feedback-relay:10443` | `/release`: the relay's installed version, through the same egress. |
+| `observability` | `feedback-relay:10443` | `/release`: the relay's installed version. `/metrics/a` and `/metrics/b`: whether each relay answers. Both through the same egress. |
 | publisher | `feedback-relay:9443` | Tailscale egress (operator proxy in `tailscale`) to the off-cluster relay's tailnet-only signal listener. TLS is verified against the relay host's Caddy root, `ca.crt`. |
 | publisher, evidence | `envoy-internal` 10443 | Kanvil's public hostname, which resolves to the internal gateway. |
 | publisher, evidence | public 443 | Convex intake, GitHub and, at checkout, the npm registry. |
@@ -39,6 +39,9 @@ The APNs relay itself runs on its own host (feedback-intake `relay/deploy`,
 the cluster, so `FeedbackVersionMismatch` fires when the bridge, sanitizer or
 publisher runs another version than the relay for 30 minutes. The cause is either a
 failed install on the relay host or a blocked fast-update pull request.
+
+The host repairs hung or missing parts by itself every minute. `FeedbackRelayDown` fires
+when one of the two relays stays down or keeps restarting anyway.
 
 ## Secrets (1Password, Kubernetes vault)
 

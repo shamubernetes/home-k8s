@@ -29,6 +29,8 @@ K8S_AUTH_KUBECONFIG = "{{config_root}}/kubernetes/kubeconfig"
 TALOSCONFIG = "{{config_root}}/talos/clusterconfig/talosconfig"
 
 [settings]
+# GitHub's raw file host answers 503 for seconds at a time; the default 3 retries fail the job.
+http_retries = 6
 # Exact release signers from verified Flux and Kyverno certificates.
 # Keep provenance required, with the upstream Aqua registry as fallback.
 aqua.registries = [

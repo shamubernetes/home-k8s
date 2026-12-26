@@ -36,8 +36,9 @@ intake deploy succeeded.
 
 The APNs relay itself runs on its own host (feedback-intake `relay/deploy`,
 `https://push.xenonbrowser.com`). It installs each release by itself and can't reach
-the cluster, so `FeedbackRelayVersionMismatch` fires when it doesn't report the
-publisher's version for 30 minutes.
+the cluster, so `FeedbackVersionMismatch` fires when the bridge, sanitizer or
+publisher runs another version than the relay for 30 minutes. The cause is either a
+failed install on the relay host or a blocked fast-update pull request.
 
 ## Secrets (1Password, Kubernetes vault)
 

@@ -104,6 +104,12 @@
       "allowedVersions": "<3.9.0",
     },
     {
+      "description": "talhelper v3.1.17 (archived) supports Talos up to 1.14; lift after replacing or updating talhelper validation",
+      "matchDatasources": ["github-releases"],
+      "matchPackageNames": ["siderolabs/talos"],
+      "allowedVersions": "<1.15.0",
+    },
+    {
       "description": "Talos 1.14 supports Kubernetes up to 1.37; lift after Talos 1.15 release",
       "matchDatasources": ["github-releases"],
       "matchPackageNames": ["siderolabs/kubelet"],

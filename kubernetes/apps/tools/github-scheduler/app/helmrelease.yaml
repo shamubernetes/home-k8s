@@ -53,6 +53,12 @@ spec:
               DATABASE_URL_FILE: /run/secrets/database/url
               OIDC_ISSUER_URL: https://sso.${HOME_DOMAIN}
               PUBLIC_URL: https://pipeline.${HOME_DOMAIN}
+              # The workflows whose GitHub identity may freeze and verify a build, and which builds each may make.
+              BUILD_WORKFLOWS: >-
+                {"audience": "https://pipeline.${HOME_DOMAIN}/builds", "apps": [{
+                "repository": "xenonbrowser/browser", "repositoryId": "1479718520", "branch": "main",
+                "appId": "6841615652", "bundleId": "dev.kil.xenon", "platform": "IOS",
+                "workflows": {"release.yml": "distribution", "testflight-internal.yml": "internalOnly"}}]}
             envFrom:
             - secretRef:
                 name: github-scheduler-secret

@@ -40,6 +40,23 @@ spec:
       path:
         type: Exact
         value: /api/builds/v1/receipt
+    - method: GET
+      path:
+        type: Exact
+        value: /api/builds/v1/notes
+    - method: POST
+      path:
+        type: Exact
+        value: /api/builds/v1/notes
+    - method: GET
+      path:
+        type: Exact
+        value: /api/builds/v1/notes/history
+    # Only the public Xenon feed. Keep the events stream and other apps private.
+    - method: GET
+      path:
+        type: Exact
+        value: /changelog/v1/xenon
     backendRefs:
     - name: github-scheduler
       port: 8080

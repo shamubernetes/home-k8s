@@ -11,7 +11,7 @@ spec:
       app.kubernetes.io/name: *app
   dependsOn:
   - name: external-secrets-secret-store
-  path: ./kubernetes/apps/network/tailscale-operator/app
+  path: ./kubernetes/apps/network/tailscale-operator/relay
   prune: true
   sourceRef:
     kind: GitRepository

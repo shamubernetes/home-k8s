@@ -31,7 +31,7 @@ spec:
           app:
             image:
               repository: ghcr.io/maudecode/feedback-bridge
-              tag: 3.4.0@sha256:0cf6d52de5427a6a9ce6df1b5373c923e3c76275d6f9322310481185d14934d7
+              tag: 3.5.0@sha256:4d7d7ead253793c49192e4ca3bfcf2ece50311c4c7e4b8356d1edced16d87804
             # Watch mode: outbound Convex subscriptions deliver each report as soon as it is pending.
             env:
               KANVIL_URL: http://kanvil.services.svc.cluster.local:5180

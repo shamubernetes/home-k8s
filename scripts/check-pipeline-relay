@@ -1,0 +1,143 @@
+#!/usr/bin/env python3
+"""Compare the opt-in Relay renders with the active roots, without cluster access."""
+import json
+from pathlib import Path
+from shutil import copytree
+import subprocess
+from tempfile import TemporaryDirectory
+
+
+def run(*cmd, data=None):
+    return subprocess.check_output(cmd, input=data, text=True)
+
+
+def documents(manifests):
+    items = run("yq", "ea", "-o=json", "[.]", "-", data=manifests)
+    return {(obj["kind"], obj["metadata"]["name"]): obj for obj in json.loads(items) if obj}
+
+
+def check(condition, message):
+    if not condition:
+        raise SystemExit(message)
+
+
+def render(app, root):
+    return documents(run("kubectl", "kustomize", f"kubernetes/apps/{app}/{root}"))
+
+
+scheduler = "github-scheduler"
+feedback = "services/feedback-updates"
+pipeline = "tools/" + scheduler
+operator = "network/tailscale-operator"
+for app in (feedback, pipeline, operator):
+    select = f'select(.metadata.name == "{app.split("/")[-1]}") | .spec.path'
+    owner = run("yq", "-N", select, f"kubernetes/apps/{app}/ks.yaml").strip()
+    check(owner == f"./kubernetes/apps/{app}/app", f"{app} no longer inactive")
+
+base = render(feedback, "app")
+proxy = base["Service", "feedback-relay"]
+host = "feedback-relay.feedback-updates.svc.cluster.local"
+ports = [11443, 12443]
+for name, port in zip(("gateway-a", "gateway-b"), ports):
+    proxy["spec"]["ports"].append({"name": name, "port": port, "protocol": "TCP"})
+check(render(feedback, "relay") == base, "expected only the two private gateway ports on feedback-relay")
+
+direct = render(pipeline, "app")
+stage = render(pipeline, "relay")
+route = direct["HTTPRoute", scheduler + "-webhook-external"]["spec"]
+matches = [m for rule in route["rules"] if rule.get("backendRefs") for m in rule["matches"]]
+fixtures = Path("scripts/pipeline-relay")
+paths = [line.split() for line in (fixtures / "routes").read_text().splitlines()]
+trust = direct["HelmRelease", scheduler]["spec"]["values"]["controllers"][scheduler]["containers"]["app"]["env"]
+xenon = next(app for app in json.loads(trust["BUILD_WORKFLOWS"])["apps"] if app["repository"] == "xenonbrowser/browser")
+paths.remove(["POST", "/webhooks/apple/" + xenon["appId"]])
+expected = [{"method": method, "path": {"type": "Exact", "value": path}} for method, path in paths]
+check(len(matches) == len(expected) and all(m in matches for m in expected), "home route inventory changed")
+# Rehearse the separate retirement PR in scratch space. Keep both private routes and every other object.
+with TemporaryDirectory() as tmp:
+    copytree("kubernetes/apps/" + pipeline, tmp, dirs_exist_ok=True)
+    patch = (fixtures / "retire.patch").resolve()
+    subprocess.run(["git", "apply", "--no-index", patch], cwd=tmp, check=True)
+    retired = documents(run("kubectl", "kustomize", tmp + "/relay"))
+    kept = stage.copy()
+    del kept["HTTPRoute", scheduler + "-webhook-external"], kept["HTTPRouteFilter", scheduler + "-not-public"]
+    check(retired == kept, "retirement should remove only the external route and its filter")
+
+secret = stage.pop(("ExternalSecret", "pipeline-relay"))["spec"]
+check(secret["secretStoreRef"] == {"kind": "ClusterSecretStore", "name": "op-secret-store"}
+      and secret["target"]["name"] == "pipeline-relay-secret", "wrong Relay secret source or target")
+references = {entry["secretKey"]: entry["remoteRef"] for entry in secret["data"]}
+check(references.pop("ca.crt") == {"key": "feedback-publisher", "property": "ca"}
+      and references == {key: {"key": "pipeline-relay", "property": key}
+                         for key in ("peer-a", "peer-b", "public-url", "cowtail-token")},
+      "unexpected trust or peer source")
+policy = direct["NetworkPolicy", scheduler]["spec"]
+policy["egress"].append({
+    "to": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "tailscale"}},
+            "podSelector": {"matchLabels": {"tailscale.com/parent-resource": "feedback-relay",
+                                            "tailscale.com/parent-resource-ns": "feedback-updates"}}}],
+    "ports": [{"protocol": "TCP", "port": p} for p in ports],
+})
+restricted = render(operator, "relay")
+guard = restricted.pop(("CiliumNetworkPolicy", "pipeline-relay-clients"))["spec"]
+check(restricted == render(operator, "app") and guard["enableDefaultDeny"]["ingress"] is False
+      and guard["endpointSelector"] == policy["egress"][-1]["to"][0]["podSelector"]
+      and len(guard["ingressDeny"]) == 1
+      and guard["ingressDeny"][0]["toPorts"] == [{"ports": [{"port": str(p), "protocol": "TCP"} for p in ports]}],
+      "client restriction must target only the new ports on the existing egress proxy")
+namespace = "k8s:io.kubernetes.pod.namespace"
+clients = {namespace: "tools", **policy["podSelector"]["matchLabels"]}
+denied = guard["ingressDeny"][0]["fromEndpoints"]
+for key, value in clients.items():
+    match = {"matchExpressions": [{"key": key, "operator": "NotIn", "values": [value]}]}
+    if key != namespace:
+        match["matchLabels"] = {namespace: "tools"}
+    check(match in denied and len(denied) == len(clients), f"unexpected proxy exclusion for {key}")
+release = stage.pop(("HelmRelease", scheduler))
+original = direct.pop(("HelmRelease", scheduler))
+check(stage == direct, "unexpected change outside Pipeline workload and peer egress")
+
+
+def chart(hr, directory):
+    source = stage["OCIRepository", scheduler]["spec"]
+    raw = run("helm", "template", scheduler, source["url"], "--version", source["ref"]["tag"],
+              "--namespace", "tools", "-f", "-", data=json.dumps(hr["spec"]["values"]))
+    hr_path, pre, post = [directory / name for name in ("release.json", "pre.yaml", "post.yaml")]
+    hr_path.write_text(json.dumps(hr))
+    pre.write_text(raw)
+    run("scripts/apply-helmrelease-postrenderers", hr_path, pre, post)
+    return documents(post.read_text())
+
+
+with TemporaryDirectory() as tmp:
+    before = chart(original, Path(tmp))
+    after = chart(release, Path(tmp))
+deployments = [obj for (kind, _), obj in after.items() if kind == "Deployment"]
+check({d["metadata"]["name"] for d in deployments} == {scheduler, scheduler + "-peer-b"}, "expected two independently credentialed Pipeline Deployments")
+service = after["Service", scheduler]["spec"]
+budget = after["PodDisruptionBudget", scheduler]["spec"]
+check(service["selector"] == policy["podSelector"]["matchLabels"]
+      and budget["minAvailable"] == 1 and budget["selector"]["matchLabels"] == service["selector"]
+      and service["ports"] == before["Service", scheduler]["spec"]["ports"], "Service or disruption budget drift")
+for deployment in deployments:
+    spec = deployment["spec"]
+    pod = spec["template"]
+    labels = pod["metadata"]["labels"]
+    check(spec["replicas"] == 1 and service["selector"].items() <= labels.items()
+          and policy["podSelector"]["matchLabels"].items() <= labels.items(), "unselected Pipeline replica")
+    check(spec["selector"]["matchLabels"]["app.kubernetes.io/controller"] == labels["app.kubernetes.io/controller"]
+          and spec["strategy"] == before["Deployment", scheduler]["spec"]["strategy"], "controller or rollout drift")
+    app = next(c for c in pod["spec"]["containers"] if c["name"] == "app")
+    env = {v["name"]: v for v in app["env"]}
+    check(env["RELAY_HOST"]["value"] == host, "Relay TLS name mismatch")
+    check(env["COWTAIL_URL"]["value"] == "https://cowtail.${HOME_DOMAIN}", "Cowtail destination drift")
+    name = "peer-a" if deployment["metadata"]["name"] == scheduler else "peer-b"
+    for var, key in (("RELAY_TOKEN", name), ("RELAY_CA", "ca.crt"), ("RELAY_PUBLIC_URL", "public-url"),
+                     ("COWTAIL_TOKEN", "cowtail-token")):
+        check(env[var]["valueFrom"]["secretKeyRef"] == {"name": "pipeline-relay-secret", "key": key},
+              f"wrong {name} {var} reference")
+    added = {"RELAY_HOST", "RELAY_CA", "RELAY_TOKEN", "RELAY_PUBLIC_URL", "COWTAIL_URL", "COWTAIL_TOKEN"}
+    app["env"] = [v for v in app["env"] if v["name"] not in added]
+    check(pod["spec"] == before["Deployment", scheduler]["spec"]["template"]["spec"],
+          f"{name} changed existing Pod spec")
+print("OK: inactive, two isolated peers, both gateway ports, unchanged probes, nine home routes and isolated retirement")

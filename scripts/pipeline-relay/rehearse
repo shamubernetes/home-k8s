@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Run archived source only. Never load provider credentials or an existing database.
+set -euo pipefail
+umask 077
+here=$(cd "$(dirname "$0")" && pwd)
+scratch=$(mktemp -d)
+trap 'rm -rf "$scratch"' EXIT
+mkdir "$scratch"/{pipeline,relay}
+git -C "${1:?Pipeline checkout}" archive 948a2edae3f281c4180bb337f54f39494d8f1758 | tar -xf - -C "$scratch/pipeline"
+git -C "${2:?feedback-intake checkout}" archive 0af745c4db5c2bf96da82700e14593dc07370ef6 relay/gateway relay/deploy | tar -xf - -C "$scratch"
+"$here/check-edge" "$scratch/relay/deploy"
+cp "$here/gateway.mjs" "$scratch/relay/"
+cp "$here/rehearse.ts" "$scratch/pipeline/"
+cd "$scratch/pipeline"
+bun install --frozen-lockfile --ignore-scripts
+unset TEST_DATABASE_URL POSTGRES_IMAGE
+scripts/with-postgres.sh bun rehearse.ts

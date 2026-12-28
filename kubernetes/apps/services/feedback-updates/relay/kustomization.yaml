@@ -1,0 +1,17 @@
+# yaml-language-server: $schema=https://json.schemastore.org/kustomization
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+- ../app
+# Reuse SIGNAL_HOST and the same tailnet IP without changing the signal or metrics ports.
+patches:
+- target:
+    kind: Service
+    name: feedback-relay
+  patch: |-
+    - op: add
+      path: /spec/ports/-
+      value: {name: gateway-a, port: 11443, protocol: TCP}
+    - op: add
+      path: /spec/ports/-
+      value: {name: gateway-b, port: 12443, protocol: TCP}

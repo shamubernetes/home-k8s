@@ -1,0 +1,10 @@
+diff --git a/app/kustomization.yaml b/app/kustomization.yaml
+--- a/app/kustomization.yaml
++++ b/app/kustomization.yaml
+@@ -7,6 +7,4 @@ resources:
+ - ./ocirepository.yaml
+ - ./helmrelease.yaml
+ - ./httproute-envoy.yaml
+-- ./httproute-webhook-external.yaml
+-- ./httproutefilter-not-public.yaml
+ - ./networkpolicy.yaml

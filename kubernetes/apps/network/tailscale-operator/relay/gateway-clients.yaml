@@ -1,0 +1,28 @@
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/cilium.io/ciliumnetworkpolicy_v2.json
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: pipeline-relay-clients
+spec:
+  endpointSelector:
+    matchLabels:
+      tailscale.com/parent-resource: feedback-relay
+      tailscale.com/parent-resource-ns: feedback-updates
+  # The operator proxy is shared. Deny other clients on the two new ports only.
+  enableDefaultDeny:
+    ingress: false
+  ingressDeny:
+  - fromEndpoints:
+    - matchExpressions:
+      - {key: "k8s:io.kubernetes.pod.namespace", operator: NotIn, values: [tools]}
+    - matchLabels: &tools
+        k8s:io.kubernetes.pod.namespace: tools
+      matchExpressions:
+      - {key: app.kubernetes.io/name, operator: NotIn, values: [github-scheduler]}
+    - matchLabels: *tools
+      matchExpressions:
+      - {key: app.kubernetes.io/instance, operator: NotIn, values: [github-scheduler]}
+    toPorts:
+    - ports:
+      - {port: "11443", protocol: TCP}
+      - {port: "12443", protocol: TCP}

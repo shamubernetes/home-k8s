@@ -1,0 +1,29 @@
+# yaml-language-server: $schema=https://json.schemastore.org/kustomization
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+- ../app
+- ./externalsecret.yaml
+patches:
+- target:
+    kind: NetworkPolicy
+    name: github-scheduler
+  patch: |-
+    - op: add
+      path: /spec/egress/-
+      value:
+        to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: tailscale
+          podSelector:
+            matchLabels:
+              tailscale.com/parent-resource: feedback-relay
+              tailscale.com/parent-resource-ns: feedback-updates
+        ports:
+        - {protocol: TCP, port: 11443}
+        - {protocol: TCP, port: 12443}
+- target:
+    kind: HelmRelease
+    name: github-scheduler
+  path: ./peers.yaml

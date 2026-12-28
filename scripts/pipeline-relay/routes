@@ -1,0 +1,10 @@
+POST /webhooks/github
+GET /api/builds/v1/preview
+GET /api/builds/v1/snapshot
+POST /api/builds/v1/reserve
+POST /api/builds/v1/receipt
+GET /api/builds/v1/notes
+POST /api/builds/v1/notes
+GET /api/builds/v1/notes/history
+GET /changelog/v1/xenon
+POST /webhooks/apple/6841615652

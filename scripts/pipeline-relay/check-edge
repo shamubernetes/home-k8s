@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# Pass an archived feedback-intake relay/deploy directory. No host listeners, DNS or upstream network.
+set -euo pipefail
+src=$(cd "${1:?relay/deploy directory}" && pwd)
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+mkdir "$tmp/config"
+cp "$(dirname "$0")/routes" "$tmp/"
+apple=$(awk -F/ '/^POST \/webhooks\/apple\// {print $NF}' "$tmp/routes")
+touch "$tmp/config"/{github,peer-a,peer-b} "$tmp/config/apple-$apple"
+cp "$src/Caddyfile" "$tmp/"
+sh "$src/gateway.sh" "$tmp/config" "$tmp" gateway.invalid
+image=$(yq -r '.services.caddy.image' "$src/compose.yaml")
+docker run --rm -i --network none -v "$tmp:/fixture:ro" -e TS_IP=127.0.0.1 \
+  -e SIGNAL_HOST=signal.invalid -e RELAY_HOST=notifications.invalid --entrypoint sh "$image" -eu <<'SH'
+caddy validate --config /fixture/Caddyfile
+# Keep the installed matchers. Use disposable certificates and a loopback responder for accepted requests.
+sed -e '1,/^{/s/^{$/{\n local_certs/' -e 's/172\.30\.0\.[45]:8080/127.0.0.1:9090/g' /fixture/Caddyfile > /tmp/Caddyfile
+printf '\nhttp://127.0.0.1:9090 {\n respond 200\n}\n' >> /tmp/Caddyfile
+caddy start --config /tmp/Caddyfile
+probe() {
+  code=$(curl -ksS --max-time 5 --resolve gateway.invalid:443:127.0.0.1 --path-as-is \
+    -o /dev/null -w '%{http_code}' -X "$2" "https://gateway.invalid$3")
+  [ "$code" = "$1" ] || { echo "$2 $3 expected $1 got $code" >&2; exit 1; }
+}
+while read -r method path; do probe 200 "$method" "$path"; done < /fixture/routes
+probe 200 GET '/api/builds/v1/preview?sha=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+for path in / /healthz /livez /v1/pipeline /v1/register /v1/signal /metrics/a /api/events /api/relay /api/connections \
+    /webhooks/github /api/builds/v1/reserve '/api/builds/v1/preview?sha=abc' /api/builds/v1/snapshot/ \
+    /changelog/v1/xenon/events '/changelog/v1/xenon?preview=1'; do probe 404 GET "$path"; done
+for path in /webhooks/apple/1 /webhooks/github/ /api/builds/v1/snapshot /changelog/v1/xenon /api/relay/replay; do
+  probe 404 POST "$path"
+done
+echo "Caddy allowed the nine home operations and the signed Apple endpoint only in the tested matrix"
+SH

@@ -1,0 +1,56 @@
+# yaml-language-server: $schema=https://json.schemastore.org/json-patch.json
+# Keep the original controller identity and copy its effective settings, including future image updates.
+- op: replace
+  path: /spec/values/controllers/github-scheduler/replicas
+  value: 1
+- op: add
+  path: /spec/values/controllers/github-scheduler/containers/app/env/RELAY_HOST
+  value: feedback-relay.feedback-updates.svc.cluster.local
+- op: add
+  path: /spec/values/controllers/github-scheduler/containers/app/env/RELAY_CA
+  value:
+    valueFrom:
+      secretKeyRef: {name: pipeline-relay-secret, key: ca.crt}
+- op: add
+  path: /spec/values/controllers/github-scheduler/containers/app/env/RELAY_PUBLIC_URL
+  value:
+    valueFrom:
+      secretKeyRef: {name: pipeline-relay-secret, key: public-url}
+- op: add
+  path: /spec/values/controllers/github-scheduler/containers/app/env/RELAY_TOKEN
+  value:
+    valueFrom:
+      secretKeyRef: {name: pipeline-relay-secret, key: peer-a}
+- op: add
+  path: /spec/values/controllers/github-scheduler/containers/app/env/COWTAIL_URL
+  value: https://cowtail.${HOME_DOMAIN}
+- op: add
+  path: /spec/values/controllers/github-scheduler/containers/app/env/COWTAIL_TOKEN
+  value:
+    valueFrom:
+      secretKeyRef: {name: pipeline-relay-secret, key: cowtail-token}
+- op: copy
+  from: /spec/values/controllers/github-scheduler
+  path: /spec/values/controllers/peer-b
+- op: replace
+  path: /spec/values/controllers/peer-b/containers/app/env/RELAY_TOKEN/valueFrom/secretKeyRef/key
+  value: peer-b
+- op: copy
+  from: /spec/values/persistence/database/advancedMounts/github-scheduler
+  path: /spec/values/persistence/database/advancedMounts/peer-b
+# One Service and one budget across the two Deployments. Keep their own selectors disjoint.
+- op: remove
+  path: /spec/values/controllers/peer-b/podDisruptionBudget
+- op: add
+  path: /spec/postRenderers
+  value:
+  - kustomize:
+      patches:
+      - target: {kind: Service, name: github-scheduler}
+        patch: |-
+          - op: remove
+            path: /spec/selector/app.kubernetes.io~1controller
+      - target: {kind: PodDisruptionBudget, name: github-scheduler}
+        patch: |-
+          - op: remove
+            path: /spec/selector/matchLabels/app.kubernetes.io~1controller

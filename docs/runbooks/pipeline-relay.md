@@ -1,9 +1,11 @@
 # Pipeline gateway switch
 
-K8S-239 stages three sibling Kustomize roots. All Flux owners still select
-`app`. Nothing here changes DNS, a subscription, the tailnet, credentials or
-the running images. PIPE-196 owns the release, activation, switch, retirement
-and live evidence. Get explicit approval in that job before each uncovered
+The Tailscale operator selects `relay` to restrict the two gateway ports on
+the feedback proxy. Feedback and Pipeline still select `app`. This first step
+opens no listener and changes no subscription, credential or running image.
+
+PIPE-196 owns the release, activation, switch, retirement and live evidence.
+Get explicit approval in that job before each uncovered
 production action, including a deploying merge. Use protected PRs and the
 repository maintenance lifecycle for live changes.
 
@@ -22,9 +24,9 @@ scripts/check-pipeline-relay
 scripts/pipeline-relay/rehearse "$PIPELINE_CHECKOUT" "$FEEDBACK_INTAKE_CHECKOUT"
 ```
 
-The render check compares against each active root, renders the chart and
+The render check compares each overlay with its base, renders the chart and
 post-renderers and applies [the retirement diff](../../scripts/pipeline-relay/retire.patch)
-only to a temporary copy. Revisit its inactivity and inventory assertions in
+only to a temporary copy. Update its owner path and inventory assertions in
 the activation and retirement PRs.
 
 The rehearsal pins Pipeline `948a2edae3f281c4180bb337f54f39494d8f1758` and

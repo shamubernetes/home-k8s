@@ -1,9 +1,9 @@
 # Pipeline gateway switch
 
-All three owners select `relay`. Keep the original public routes and
-provider settings until both Pipeline peers have verified the cache and
-the failover checks have passed. Keep Cowtail disconnected during these
-checks so an induced outage cannot notify the operator.
+All three owners select `relay`. The two Pipeline peers share the same
+database and Cowtail source. Both connect outbound to both gateway copies.
+Keep the direct public routes until every provider and consumer has passed
+its checks.
 
 PIPE-196 owns the release, activation, switch, retirement and live evidence.
 Get explicit approval in that job before each uncovered
@@ -111,13 +111,12 @@ Store **feedback** subscription and APNs credentials intact.
 4. Use the Kubernetes vault and `op-secret-store`. Reuse `feedback-publisher/ca`
    for the Caddy root. Supply `pipeline-relay` fields `peer-a` and `peer-b`
    (distinct 32-byte random values encoded as hex, matching Relay),
-   and `public-url` (the HTTPS gateway origin). Keep `cowtail-token` in the
-   vault only until failover checks finish. Then enable the Pipeline source
-   in a separate change and verify the delivery scope. Its base URL needs
-   the `/actions` prefix and network access to the external Envoy listener.
-   It also handles ordinary scheduler failures. Verify that the approved
-   Pipeline image includes all gateway changes before enabling it. The
-   overlays inherit the current image pin.
+   `public-url` (the HTTPS gateway origin) and `cowtail-token` (the Pipeline
+   source). Cowtail uses the `/actions` prefix through external Envoy.
+   The source handles both Relay incidents and ordinary scheduler failures.
+   For a planned failover exercise, isolate notifications first. Verify
+   recovery on both peers before reconnecting the source. Never send
+   test notifications to production recipients.
 5. In order, change only the corresponding owner's `spec.path` suffix from
    `/app` to `/relay` in each `ks.yaml` below. Wait for each protected revision
    to converge before the next. Keep other documents in the same file intact.

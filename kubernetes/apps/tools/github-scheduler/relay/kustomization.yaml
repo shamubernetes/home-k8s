@@ -23,6 +23,19 @@ patches:
         ports:
         - {protocol: TCP, port: 11443}
         - {protocol: TCP, port: 12443}
+    # Cowtail resolves to the external gateway. Cilium sees the translated HTTPS port.
+    - op: add
+      path: /spec/egress/-
+      value:
+        to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: network
+          podSelector:
+            matchLabels:
+              gateway.envoyproxy.io/owning-gateway-name: envoy-external
+        ports:
+        - {protocol: TCP, port: 10443}
 - target:
     kind: HelmRelease
     name: github-scheduler

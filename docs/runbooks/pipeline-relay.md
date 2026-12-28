@@ -1,8 +1,8 @@
 # Pipeline gateway switch
 
-The Tailscale operator selects `relay` to restrict the two gateway ports on
-the feedback proxy. Feedback and Pipeline still select `app`. This first step
-opens no listener and changes no subscription, credential or running image.
+The Tailscale operator and feedback updates select `relay`. The feedback
+proxy exposes the two gateway ports under the Pipeline client restriction.
+Pipeline still selects `app` and uses the original public routes.
 
 PIPE-196 owns the release, activation, switch, retirement and live evidence.
 Get explicit approval in that job before each uncovered
@@ -102,7 +102,11 @@ Store **feedback** subscription and APNs credentials intact.
    grant. Check effective policy, including broader grants. Allow the exact
    egress proxy identity to that destination on TCP 11443 and 12443 only in
    addition to the existing 9443 signal and 10443 metrics access. Never grant
-   the entire cluster tag or add a reverse path. Recheck after proxy replacement.
+   the entire cluster tag or add a reverse path. If broader inbound grants
+   already exist, enforce the source address on the host before opening the
+   listeners. The `pipeline-relay-ports` service loads its own nftables table.
+   After proxy replacement, verify the identity and update that address before
+   reloading the service. Check the allow and drop counters on the host.
 4. Use the Kubernetes vault and `op-secret-store`. Reuse `feedback-publisher/ca`
    for the Caddy root. Supply `pipeline-relay` fields `peer-a` and `peer-b`
    (distinct 32-byte random values encoded as hex, matching Relay),

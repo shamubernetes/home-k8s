@@ -11,7 +11,7 @@ spec:
   interval: 30m
   retryInterval: 1m
   timeout: 10m
-  path: ./kubernetes/apps/services/feedback-updates/app
+  path: ./kubernetes/apps/services/feedback-updates/relay
   prune: true
   sourceRef:
     kind: GitRepository

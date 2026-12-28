@@ -21,6 +21,14 @@
   value:
     valueFrom:
       secretKeyRef: {name: pipeline-relay-secret, key: peer-a}
+- op: add
+  path: /spec/values/controllers/github-scheduler/containers/app/env/COWTAIL_URL
+  value: https://cowtail.${HOME_DOMAIN}/actions
+- op: add
+  path: /spec/values/controllers/github-scheduler/containers/app/env/COWTAIL_TOKEN
+  value:
+    valueFrom:
+      secretKeyRef: {name: pipeline-relay-secret, key: cowtail-token}
 - op: copy
   from: /spec/values/controllers/github-scheduler
   path: /spec/values/controllers/peer-b

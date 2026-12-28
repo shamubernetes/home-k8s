@@ -29,10 +29,10 @@ scheduler = "github-scheduler"
 feedback = "services/feedback-updates"
 pipeline = "tools/" + scheduler
 operator = "network/tailscale-operator"
-for app, root in ((operator, "relay"), (feedback, "relay"), (pipeline, "app")):
+for app in (operator, feedback, pipeline):
     select = f'select(.metadata.name == "{app.split("/")[-1]}") | .spec.path'
     owner = run("yq", "-N", select, f"kubernetes/apps/{app}/ks.yaml").strip()
-    check(owner == f"./kubernetes/apps/{app}/{root}", f"{app} must select {root}")
+    check(owner == f"./kubernetes/apps/{app}/relay", f"{app} must select relay")
 
 base = render(feedback, "app")
 proxy = base["Service", "feedback-relay"]
@@ -69,7 +69,7 @@ check(secret["secretStoreRef"] == {"kind": "ClusterSecretStore", "name": "op-sec
 references = {entry["secretKey"]: entry["remoteRef"] for entry in secret["data"]}
 check(references.pop("ca.crt") == {"key": "feedback-publisher", "property": "ca"}
       and references == {key: {"key": "pipeline-relay", "property": key}
-                         for key in ("peer-a", "peer-b", "public-url", "cowtail-token")},
+                         for key in ("peer-a", "peer-b", "public-url")},
       "unexpected trust or peer source")
 policy = direct["NetworkPolicy", scheduler]["spec"]
 policy["egress"].append({
@@ -130,14 +130,13 @@ for deployment in deployments:
     app = next(c for c in pod["spec"]["containers"] if c["name"] == "app")
     env = {v["name"]: v for v in app["env"]}
     check(env["RELAY_HOST"]["value"] == host, "Relay TLS name mismatch")
-    check(env["COWTAIL_URL"]["value"] == "https://cowtail.${HOME_DOMAIN}", "Cowtail destination drift")
+    check(not {"COWTAIL_URL", "COWTAIL_TOKEN"}.intersection(env), "unexpected notifications during failover checks")
     name = "peer-a" if deployment["metadata"]["name"] == scheduler else "peer-b"
-    for var, key in (("RELAY_TOKEN", name), ("RELAY_CA", "ca.crt"), ("RELAY_PUBLIC_URL", "public-url"),
-                     ("COWTAIL_TOKEN", "cowtail-token")):
+    for var, key in (("RELAY_TOKEN", name), ("RELAY_CA", "ca.crt"), ("RELAY_PUBLIC_URL", "public-url")):
         check(env[var]["valueFrom"]["secretKeyRef"] == {"name": "pipeline-relay-secret", "key": key},
               f"wrong {name} {var} reference")
-    added = {"RELAY_HOST", "RELAY_CA", "RELAY_TOKEN", "RELAY_PUBLIC_URL", "COWTAIL_URL", "COWTAIL_TOKEN"}
+    added = {"RELAY_HOST", "RELAY_CA", "RELAY_TOKEN", "RELAY_PUBLIC_URL"}
     app["env"] = [v for v in app["env"] if v["name"] not in added]
     check(pod["spec"] == before["Deployment", scheduler]["spec"]["template"]["spec"],
           f"{name} changed existing Pod spec")
-print("OK: client policy and proxy ports active, two isolated peers, both gateway ports, unchanged probes, nine home routes and isolated retirement")
+print("OK: two active peers without notifications, both gateway ports, unchanged probes, nine home routes and isolated retirement")

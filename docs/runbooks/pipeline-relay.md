@@ -1,8 +1,9 @@
 # Pipeline gateway switch
 
-The Tailscale operator and feedback updates select `relay`. The feedback
-proxy exposes the two gateway ports under the Pipeline client restriction.
-Pipeline still selects `app` and uses the original public routes.
+All three owners select `relay`. Keep the original public routes and
+provider settings until both Pipeline peers have verified the cache and
+the failover checks have passed. Keep Cowtail disconnected during these
+checks so an induced outage cannot notify the operator.
 
 PIPE-196 owns the release, activation, switch, retirement and live evidence.
 Get explicit approval in that job before each uncovered
@@ -110,11 +111,13 @@ Store **feedback** subscription and APNs credentials intact.
 4. Use the Kubernetes vault and `op-secret-store`. Reuse `feedback-publisher/ca`
    for the Caddy root. Supply `pipeline-relay` fields `peer-a` and `peer-b`
    (distinct 32-byte random values encoded as hex, matching Relay),
-   `public-url` (the HTTPS gateway origin), and `cowtail-token` (Pipeline
-   source). Verify the Cowtail source and delivery scope before activation.
-   Pipeline can also send ordinary scheduler failure notifications with this
-   configuration. Verify the approved Pipeline image includes all gateway
-   changes before enabling it. The overlays inherit the current image pin.
+   and `public-url` (the HTTPS gateway origin). Keep `cowtail-token` in the
+   vault only until failover checks finish. Then enable the Pipeline source
+   in a separate change and verify the delivery scope. Its base URL needs
+   the `/actions` prefix and network access to the external Envoy listener.
+   It also handles ordinary scheduler failures. Verify that the approved
+   Pipeline image includes all gateway changes before enabling it. The
+   overlays inherit the current image pin.
 5. In order, change only the corresponding owner's `spec.path` suffix from
    `/app` to `/relay` in each `ks.yaml` below. Wait for each protected revision
    to converge before the next. Keep other documents in the same file intact.

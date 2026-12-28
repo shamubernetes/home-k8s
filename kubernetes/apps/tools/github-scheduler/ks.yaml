@@ -13,7 +13,7 @@ spec:
   - name: cloudnative-pg-cluster
   - name: external-secrets-secret-store
   - name: rook-ceph-cluster
-  path: ./kubernetes/apps/tools/github-scheduler/app
+  path: ./kubernetes/apps/tools/github-scheduler/relay
   prune: true
   sourceRef:
     kind: GitRepository

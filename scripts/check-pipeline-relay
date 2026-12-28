@@ -29,7 +29,7 @@ scheduler = "github-scheduler"
 feedback = "services/feedback-updates"
 pipeline = "tools/" + scheduler
 operator = "network/tailscale-operator"
-for app, root in ((operator, "relay"), (feedback, "app"), (pipeline, "app")):
+for app, root in ((operator, "relay"), (feedback, "relay"), (pipeline, "app")):
     select = f'select(.metadata.name == "{app.split("/")[-1]}") | .spec.path'
     owner = run("yq", "-N", select, f"kubernetes/apps/{app}/ks.yaml").strip()
     check(owner == f"./kubernetes/apps/{app}/{root}", f"{app} must select {root}")
@@ -140,4 +140,4 @@ for deployment in deployments:
     app["env"] = [v for v in app["env"] if v["name"] not in added]
     check(pod["spec"] == before["Deployment", scheduler]["spec"]["template"]["spec"],
           f"{name} changed existing Pod spec")
-print("OK: client policy active, two isolated peers, both gateway ports, unchanged probes, nine home routes and isolated retirement")
+print("OK: client policy and proxy ports active, two isolated peers, both gateway ports, unchanged probes, nine home routes and isolated retirement")

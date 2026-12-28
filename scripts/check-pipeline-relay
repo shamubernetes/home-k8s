@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
-"""Compare the opt-in Relay renders with the active roots, without cluster access."""
+"""Verify the deployed Relay overlays against their bases without cluster access."""
 import json
 from pathlib import Path
-from shutil import copytree
 import subprocess
 from tempfile import TemporaryDirectory
 
@@ -44,24 +43,16 @@ check(render(feedback, "relay") == base, "expected only the two private gateway 
 
 direct = render(pipeline, "app")
 stage = render(pipeline, "relay")
-route = direct["HTTPRoute", scheduler + "-webhook-external"]["spec"]
-matches = [m for rule in route["rules"] if rule.get("backendRefs") for m in rule["matches"]]
+routes = {name: obj["spec"] for (kind, name), obj in stage.items() if kind == "HTTPRoute"}
+check(set(routes) == {scheduler + "-envoy", scheduler + "-old-host"}
+      and all(route["parentRefs"] == [{"name": "envoy-internal", "namespace": "network", "sectionName": "https"}]
+              for route in routes.values()), "Pipeline must have only the two private HTTPS routes")
+check(("HTTPRouteFilter", scheduler + "-not-public") not in stage, "obsolete public route filter remains")
 fixtures = Path("scripts/pipeline-relay")
 paths = [line.split() for line in (fixtures / "routes").read_text().splitlines()]
 trust = direct["HelmRelease", scheduler]["spec"]["values"]["controllers"][scheduler]["containers"]["app"]["env"]
 xenon = next(app for app in json.loads(trust["BUILD_WORKFLOWS"])["apps"] if app["repository"] == "xenonbrowser/browser")
-paths.remove(["POST", "/webhooks/apple/" + xenon["appId"]])
-expected = [{"method": method, "path": {"type": "Exact", "value": path}} for method, path in paths]
-check(len(matches) == len(expected) and all(m in matches for m in expected), "home route inventory changed")
-# Rehearse the separate retirement PR in scratch space. Keep both private routes and every other object.
-with TemporaryDirectory() as tmp:
-    copytree("kubernetes/apps/" + pipeline, tmp, dirs_exist_ok=True)
-    patch = (fixtures / "retire.patch").resolve()
-    subprocess.run(["git", "apply", "--no-index", patch], cwd=tmp, check=True)
-    retired = documents(run("kubectl", "kustomize", tmp + "/relay"))
-    kept = stage.copy()
-    del kept["HTTPRoute", scheduler + "-webhook-external"], kept["HTTPRouteFilter", scheduler + "-not-public"]
-    check(retired == kept, "retirement should remove only the external route and its filter")
+check(["POST", "/webhooks/apple/" + xenon["appId"]] in paths, "Relay Apple route must match Xenon")
 
 secret = stage.pop(("ExternalSecret", "pipeline-relay"))["spec"]
 check(secret["secretStoreRef"] == {"kind": "ClusterSecretStore", "name": "op-secret-store"}
@@ -145,4 +136,4 @@ for deployment in deployments:
     app["env"] = [v for v in app["env"] if v["name"] not in added]
     check(pod["spec"] == before["Deployment", scheduler]["spec"]["template"]["spec"],
           f"{name} changed existing Pod spec")
-print("OK: two peers with Cowtail through Envoy, both gateway ports, unchanged probes, nine home routes and isolated retirement")
+print("OK: two peers with Cowtail through Envoy, both gateway ports, unchanged probes, two private routes and no public ingress")

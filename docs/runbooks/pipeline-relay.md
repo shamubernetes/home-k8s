@@ -2,8 +2,8 @@
 
 All three owners select `relay`. The two Pipeline peers share the same
 database and Cowtail source. Both connect outbound to both gateway copies.
-Keep the direct public routes until every provider and consumer has passed
-its checks.
+Only the private UI routes remain at home. The two webhooks, trusted runner
+operations and public changelog use Relay.
 
 PIPE-196 owns the release, activation, switch, retirement and live evidence.
 Get explicit approval in that job before each uncovered
@@ -26,9 +26,8 @@ scripts/pipeline-relay/rehearse "$PIPELINE_CHECKOUT" "$FEEDBACK_INTAKE_CHECKOUT"
 ```
 
 The render check compares each overlay with its base, renders the chart and
-post-renderers and applies [the retirement diff](../../scripts/pipeline-relay/retire.patch)
-only to a temporary copy. Update its owner path and inventory assertions in
-the activation and retirement PRs.
+post-renderers, and checks that only the two private HTTPS routes remain.
+The isolated Caddy check still exercises the full public route inventory.
 
 The rehearsal pins Pipeline `948a2edae3f281c4180bb337f54f39494d8f1758` and
 feedback-intake `0af745c4db5c2bf96da82700e14593dc07370ef6`. Recheck the
@@ -132,7 +131,7 @@ Store **feedback** subscription and APNs credentials intact.
    stay aligned. Check rolling updates retain a ready endpoint. Check both
    `/healthz` and `/readyz`, private login, four connected peers in operator
    `GET /api/relay`, live capacity on each copy, no growing backlog or failures,
-   and verified public cache parity. Keep direct home ingress usable throughout.
+   and verified public cache parity.
 
 ## Switch, prove and retire
 
@@ -150,15 +149,10 @@ including historical links, then individual replica loss and recovery. Preserve
 flags, releases, APNs, feedback, Flux, Git Mirror, Konflate and private access.
 Stop on any discrepancy or missing delivery evidence.
 
-Only after those checks, in a separate protected home-k8s PR, apply the
-reviewable diff and remove the two unreferenced files from the base.
-
-```sh
-git apply --directory=kubernetes/apps/tools/github-scheduler scripts/pipeline-relay/retire.patch
-git rm kubernetes/apps/tools/github-scheduler/app/httproute-webhook-external.yaml \
-       kubernetes/apps/tools/github-scheduler/app/httproutefilter-not-public.yaml
-scripts/validate-app --offline tools/github-scheduler/relay tools
-```
+Retirement removes the external HTTPRoute and its filter in a separate
+protected change. Keep both private routes. For the original list of nine
+method and path pairs, use [the public inventory](#public-inventory) above,
+excluding Apple distribution, which was never served at home.
 
 Verify the merged Flux revision and removal of both objects. Probe each old
 method/path against the home external gateway directly with the original Host
@@ -170,9 +164,10 @@ UI still works, and unrelated routes and notifications match the baseline.
 
 Restore the old home route and filter first if already retired via a protected
 revert. Verify direct service before returning consumers, DNS and the GitHub
-App to saved values. Restore the prior Apple distribution configuration or
-disable the new subscription if absent before. Never send Apple distribution
-events to a nonexistent public home route. Keep Relay connected until all
+App to saved values. Keep Apple distribution on Relay while available. If it must be
+disabled, pause only the distribution subscription and verify the observer
+and daily reconciliation. Neither the retired site receiver nor the old
+home route accepts these events. Keep Relay connected until all
 accepted work is acknowledged or recovered. Retain the SQLite database, WAL,
 cache and PostgreSQL receipts. Restore the three Flux paths in reverse order,
 check both original replicas, probes, private access and notifications,

@@ -4,6 +4,7 @@
 import argparse
 import contextlib
 import datetime as dt
+import errno
 import fcntl
 import functools
 import json
@@ -101,13 +102,18 @@ class StatusApi:
 
     def page_id(self):
         pages = self.request("/api/pages")
+        if not isinstance(pages, list) or any(not isinstance(page, dict) for page in pages):
+            raise MaintenanceError("status API /api/pages returned unexpected payload")
         page = next((page for page in pages if page.get("slug") == STATUS_PAGE_SLUG), None)
         if not page:
             raise MaintenanceError(f"status page {STATUS_PAGE_SLUG!r} does not exist")
-        return page["id"]
+        page_id = page.get("id")
+        if not isinstance(page_id, str) or not page_id:
+            raise MaintenanceError(f"status page {STATUS_PAGE_SLUG!r} did not include a valid ID")
+        return page_id
 
     def begin_notice(self, reason):
-        page_id = self.page_id()
+        page_id = urllib.parse.quote(self.page_id(), safe="")
         notice = self.request(
             f"/api/pages/{page_id}/notices",
             method="POST",
@@ -119,12 +125,12 @@ class StatusApi:
             },
         )
         notice_id = notice.get("id") if isinstance(notice, dict) else None
-        if not notice_id:
+        if not isinstance(notice_id, str) or not notice_id:
             raise MaintenanceError("status API did not return a maintenance notice ID")
         return notice_id
 
     def resolve_notice(self, notice_id):
-        page_id = self.page_id()
+        page_id = urllib.parse.quote(self.page_id(), safe="")
         self.request(
             f"/api/pages/{page_id}/notices/{urllib.parse.quote(notice_id, safe='')}/resolve",
             method="PUT",
@@ -151,8 +157,11 @@ def load_state(required=True):
         raise MaintenanceError(f"could not read maintenance state {path}: {exc}") from exc
 
 
-def write_state(state):
+def write_state(state, exclusive=False):
     path = state_path()
+    serialized = json.dumps(state, separators=(",", ":"), sort_keys=True) + "\n"
+    temporary = None
+    created_exclusive = False
     try:
         path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         with tempfile.NamedTemporaryFile(
@@ -160,15 +169,57 @@ def write_state(state):
         ) as handle:
             temporary = Path(handle.name)
             os.chmod(temporary, 0o600)
-            json.dump(state, handle, separators=(",", ":"), sort_keys=True)
-            handle.write("\n")
+            handle.write(serialized)
             handle.flush()
             os.fsync(handle.fileno())
-        os.replace(temporary, path)
+        if exclusive:
+            try:
+                os.link(temporary, path)
+            except FileExistsError as exc:
+                raise MaintenanceError(
+                    f"maintenance state already exists at {path}; end or repair it explicitly"
+                ) from exc
+            except OSError as exc:
+                if exc.errno not in {errno.EPERM, errno.ENOTSUP, errno.EOPNOTSUPP, errno.EXDEV}:
+                    raise
+                try:
+                    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                except FileExistsError as exists_exc:
+                    raise MaintenanceError(
+                        f"maintenance state already exists at {path}; end or repair it explicitly"
+                    ) from exists_exc
+                created_exclusive = True
+                with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                    os.fchmod(fd, 0o600)
+                    handle.write(serialized)
+                    handle.flush()
+                    os.fsync(handle.fileno())
+            finally:
+                with contextlib.suppress(OSError):
+                    temporary.unlink()
+                temporary = None
+        else:
+            os.replace(temporary, path)
+            temporary = None
+    except MaintenanceError:
+        raise
     except OSError as exc:
-        with contextlib.suppress(OSError, UnboundLocalError):
-            temporary.unlink()
+        if temporary is not None:
+            with contextlib.suppress(OSError):
+                temporary.unlink()
+        if created_exclusive:
+            with contextlib.suppress(OSError):
+                path.unlink()
         raise MaintenanceError(f"could not persist maintenance state {path}: {exc}") from exc
+
+
+def load_scope_file(path):
+    if path is None:
+        return None
+    try:
+        return json.loads(path.read_text())
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise MaintenanceError(f"could not read maintenance scope {path}: {exc}") from exc
 
 
 def clear_state(silence_id):
@@ -477,7 +528,7 @@ class AlertmanagerApi:
         return self.request("/api/v2/silences")
 
     def get_silence(self, silence_id):
-        return self.request(f"/api/v2/silence/{silence_id}")
+        return self.request(f"/api/v2/silence/{urllib.parse.quote(silence_id, safe='')}")
 
     def get_optional_silence(self, silence_id):
         try:
@@ -487,13 +538,15 @@ class AlertmanagerApi:
 
     def put_silence(self, silence):
         result = self.request("/api/v2/silences", method="POST", payload=silence)
-        silence_id = (result or {}).get("silenceID")
-        if not silence_id:
+        silence_id = result.get("silenceID") if isinstance(result, dict) else None
+        if not isinstance(silence_id, str) or not silence_id:
             raise MaintenanceError("Alertmanager did not return a silence ID")
         return silence_id
 
     def delete_silence(self, silence_id):
-        self.request(f"/api/v2/silence/{silence_id}", method="DELETE")
+        self.request(
+            f"/api/v2/silence/{urllib.parse.quote(silence_id, safe='')}", method="DELETE"
+        )
 
 
 class AlertmanagerCluster:
@@ -508,12 +561,27 @@ class AlertmanagerCluster:
 
     def require_healthy(self):
         for member in self.members:
-            status = member.get_status().get("cluster", {})
-            peers = status.get("peers") or []
-            if status.get("status") != "ready" or len(peers) < 2:
+            raw_status = member.get_status()
+            if not isinstance(raw_status, dict):
+                raise MaintenanceError(
+                    f"Alertmanager member {member.name} returned malformed status payload"
+                )
+            cluster_status = raw_status.get("cluster")
+            if not isinstance(cluster_status, dict):
+                raise MaintenanceError(
+                    f"Alertmanager member {member.name} returned malformed cluster status"
+                )
+            peers = cluster_status.get("peers")
+            if peers is None:
+                peers = []
+            elif not isinstance(peers, list):
+                raise MaintenanceError(
+                    f"Alertmanager member {member.name} returned malformed cluster peers"
+                )
+            if cluster_status.get("status") != "ready" or len(peers) < 2:
                 raise MaintenanceError(
                     "Alertmanager must report a ready HA cluster with at least two ready peers "
-                    f"on every member ({member.name}: status={status.get('status')!r}, peers={len(peers)})"
+                    f"on every member ({member.name}: status={cluster_status.get('status')!r}, peers={len(peers)})"
                 )
         if len(self.members) < 2:
             raise MaintenanceError(
@@ -805,7 +873,15 @@ class KubernetesBeginLock:
         self.stop_renewal.set()
         if self.renewal_thread is not None:
             self.renewal_thread.join(timeout=5)
-        current = self.get()
+        try:
+            current = self.get()
+        except MaintenanceError as release_error:
+            print(
+                "warning: could not read maintenance Lease during release; "
+                f"it will expire safely: {release_error}",
+                file=sys.stderr,
+            )
+            return
         if current.returncode != 0:
             print(
                 "warning: could not read maintenance Lease during release; "
@@ -822,6 +898,13 @@ class KubernetesBeginLock:
                 file=sys.stderr,
             )
             return
+        if not isinstance(lease, dict) or not isinstance(lease.get("spec"), dict):
+            print(
+                "warning: kubectl returned malformed Lease data during release; "
+                "it will expire safely",
+                file=sys.stderr,
+            )
+            return
         if lease.get("spec", {}).get("holderIdentity") != self.identity:
             return
         lease["spec"]["holderIdentity"] = f"{self.identity}-released"
@@ -829,7 +912,15 @@ class KubernetesBeginLock:
         lease["spec"]["renewTime"] = lease_timestamp(
             utc_now() - dt.timedelta(seconds=2)
         )
-        released = run_kubectl(["replace", "-f", "-"], json.dumps(lease))
+        try:
+            released = run_kubectl(["replace", "-f", "-"], json.dumps(lease))
+        except MaintenanceError as release_error:
+            print(
+                "warning: could not expire maintenance Lease; "
+                f"it will age out safely: {release_error}",
+                file=sys.stderr,
+            )
+            return
         if released.returncode != 0:
             print(
                 "warning: could not expire maintenance Lease; "
@@ -856,11 +947,20 @@ def active_owned_silences(cluster):
     return list(found.values())
 
 
-def unsilenced_blockers(cluster, allowed_alerts=None, include_suppressed=False, scope=None):
+def unsilenced_blockers(
+    cluster,
+    allowed_alerts=None,
+    include_suppressed=False,
+    scope=None,
+    recovery_alerts=None,
+    alerts_snapshot=None,
+):
     allowed_alerts = allowed_alerts or []
+    recovery_alerts = recovery_alerts or []
     blockers = {}
     allowed = {}
-    for _, alerts in cluster.all_alerts():
+    snapshot = cluster.all_alerts() if alerts_snapshot is None else alerts_snapshot
+    for _, alerts in snapshot:
         for alert in alerts:
             status = alert.get("status", {})
             labels = alert.get("labels", {})
@@ -874,6 +974,8 @@ def unsilenced_blockers(cluster, allowed_alerts=None, include_suppressed=False, 
                     continue
                 if any(alert_matches_selector(alert, selector) for selector in allowed_alerts):
                     allowed[json.dumps(item, sort_keys=True)] = item
+                elif any(alert_matches_selector(alert, selector) for selector in recovery_alerts):
+                    continue
                 else:
                     blockers[json.dumps(item, sort_keys=True)] = item
     return list(blockers.values()), list(allowed.values())
@@ -914,7 +1016,7 @@ def member_coverage(member, silence_id):
     return silence, set(covered), set(excluded)
 
 
-def verify_coverage(cluster, silence_id):
+def verify_coverage(cluster, silence_id, expected_ends_at=None):
     deadline = time.monotonic() + VERIFY_TIMEOUT_SECONDS
     last_error = None
     while time.monotonic() < deadline:
@@ -923,6 +1025,20 @@ def verify_coverage(cluster, silence_id):
             signatures = {silence_definition_signature(result[0]) for result in results}
             if len(signatures) != 1:
                 raise MaintenanceError("Alertmanager members report divergent silence definitions")
+            if expected_ends_at is not None:
+                actual_ends_at = results[0][0].get("endsAt")
+                try:
+                    matches_end = (
+                        isinstance(actual_ends_at, str)
+                        and parse_timestamp(actual_ends_at) == parse_timestamp(expected_ends_at)
+                    )
+                except ValueError:
+                    matches_end = False
+                if not matches_end:
+                    raise MaintenanceError(
+                        f"silence {silence_id} endsAt {actual_ends_at!r} "
+                        f"did not match requested {expected_ends_at!r}"
+                    )
             covered = set().union(*(result[1] for result in results))
             excluded = set().union(*(result[2] for result in results))
             return results[0][0], sorted(covered), sorted(excluded)
@@ -1012,8 +1128,8 @@ def validate_recovery(recovery_alerts, recovery_plan, duration, allowed_alerts=N
             raise MaintenanceError("recovery alerts cannot also be admitted as baselines")
 
 
-def begin(cluster, reason, duration, allowed_alerts=None, independent_silences=None,
-          recovery_alerts=None, recovery_plan=None, scope=None, force=False):
+def validate_begin_inputs(reason, duration, allowed_alerts, independent_silences,
+                          recovery_alerts, recovery_plan, scope, force):
     scope = validate_scope(scope)
     if force and (recovery_alerts or independent_silences or allowed_alerts):
         raise MaintenanceError("--force cannot be combined with recovery, baseline or independent options")
@@ -1021,71 +1137,93 @@ def begin(cluster, reason, duration, allowed_alerts=None, independent_silences=N
         raise MaintenanceError("reason must not contain structured maintenance scope")
     recovery_alerts = recovery_alerts or []
     validate_recovery(recovery_alerts, recovery_plan, duration, allowed_alerts)
-    with begin_lock() as lock:
-        lock.assert_healthy()
-        peers = cluster.require_healthy()
-        existing = active_owned_silences(cluster)
-        if force:
-            # A forced window opens alongside any other window and records the overlap.
-            concurrent = [{"silenceId": other.get("id", "unknown"), "forced": True} for other in existing]
-        else:
-            approved = set(independent_silences or [])
-            if scope:
-                for other in existing:
-                    other_scope = silence_scope(other)
-                    if other_scope and set(other_scope["namespaces"]).issubset(scope["unrelatedNamespaces"]):
-                        approved.add(other["id"])
-                if any(s["id"] in approved and (not silence_scope(s)
-                       or not set(silence_scope(s)["namespaces"]).issubset(scope["unrelatedNamespaces"]))
-                       for s in existing):
-                    raise MaintenanceError("concurrent maintenance has overlapping or unknown scope")
-            existing_ids = {silence.get("id", "unknown") for silence in existing}
-            if approved - existing_ids:
-                raise MaintenanceError("independent silence IDs must identify active maintenance windows")
-            concurrent = []
-            for silence_id in sorted(approved):
-                silences = owned_silences(cluster, silence_id, canonical=True)
-                if not silences or any(s.get("status", {}).get("state") != "active" for _, s in silences):
-                    raise MaintenanceError(f"independent silence {silence_id} is not active on every member")
-                definitions = {json.dumps(mutable_silence(s), sort_keys=True) for _, s in silences}
-                if len(definitions) != 1:
-                    raise MaintenanceError(f"independent silence {silence_id} differs between members")
-                verified = silences[0][1]
-                if scope and (not silence_scope(verified) or not set(silence_scope(verified)["namespaces"]).issubset(scope["unrelatedNamespaces"])):
-                    raise MaintenanceError("concurrent maintenance scope changed during admission")
-                concurrent.append({"silenceId": silence_id,
-                                   "reason": verified["comment"][len(COMMENT_PREFIX):],
-                                   "endsAt": verified["endsAt"]})
-            if existing_ids - approved:
-                ids = ", ".join(sorted(existing_ids - approved))
-                raise MaintenanceError(
-                    f"an owned maintenance silence is already active ({ids}); renew or end it explicitly"
-                )
-        # Recovery is admission-only. End/repair still require incident clearance.
-        if recovery_alerts:
-            for member, alerts in cluster.all_alerts():
-                for selector in recovery_alerts:
-                    matching = [alert for alert in alerts
-                                if alert_matches_selector(alert, selector)]
-                    if not matching or any(alert.get("labels", {}).get("severity")
-                                           not in {"warning", "critical"} for alert in matching):
-                        raise MaintenanceError(
-                            f"recovery selector must match an active warning/critical alert "
-                            f"on {member.name}: {selector}"
-                        )
-                    if any(alert_matches_selector(alert, baseline) for alert in matching
-                           for baseline in (allowed_alerts or [])):
-                        raise MaintenanceError("recovery alerts cannot also be admitted as baselines")
-        blockers, _ = unsilenced_blockers(
-            cluster, [*(allowed_alerts or []), *recovery_alerts], include_suppressed=True, scope=scope
+    return scope, recovery_alerts
+
+
+def _begin_locked(cluster, lock, reason, duration, allowed_alerts=None, status_api=None,
+                  independent_silences=None, recovery_alerts=None, recovery_plan=None,
+                  scope=None, force=False, persist_state=False):
+    lock.assert_healthy()
+    if persist_state and (
+        load_state(required=False) is not None or os.path.lexists(state_path())
+    ):
+        raise MaintenanceError(
+            f"maintenance state already exists at {state_path()}; end or repair it explicitly"
         )
-        _, allowed = unsilenced_blockers(cluster, allowed_alerts, include_suppressed=True, scope=scope)
-        if blockers and not force:
-            names = ", ".join(item["alertname"] for item in blockers)
+    peers = cluster.require_healthy()
+    existing = active_owned_silences(cluster)
+    if force:
+        # A forced window opens alongside any other window and records the overlap.
+        concurrent = [{"silenceId": other.get("id", "unknown"), "forced": True} for other in existing]
+    else:
+        approved = set(independent_silences or [])
+        if scope:
+            for other in existing:
+                other_scope = silence_scope(other)
+                if other_scope and set(other_scope["namespaces"]).issubset(scope["unrelatedNamespaces"]):
+                    approved.add(other["id"])
+            if any(s["id"] in approved and (not silence_scope(s)
+                   or not set(silence_scope(s)["namespaces"]).issubset(scope["unrelatedNamespaces"]))
+                   for s in existing):
+                raise MaintenanceError("concurrent maintenance has overlapping or unknown scope")
+        existing_ids = {silence.get("id", "unknown") for silence in existing}
+        if approved - existing_ids:
+            raise MaintenanceError("independent silence IDs must identify active maintenance windows")
+        concurrent = []
+        for silence_id in sorted(approved):
+            silences = owned_silences(cluster, silence_id, canonical=True)
+            if not silences or any(s.get("status", {}).get("state") != "active" for _, s in silences):
+                raise MaintenanceError(f"independent silence {silence_id} is not active on every member")
+            definitions = {json.dumps(mutable_silence(s), sort_keys=True) for _, s in silences}
+            if len(definitions) != 1:
+                raise MaintenanceError(f"independent silence {silence_id} differs between members")
+            verified = silences[0][1]
+            if scope and (not silence_scope(verified) or not set(silence_scope(verified)["namespaces"]).issubset(scope["unrelatedNamespaces"])):
+                raise MaintenanceError("concurrent maintenance scope changed during admission")
+            concurrent.append({"silenceId": silence_id,
+                               "reason": verified["comment"][len(COMMENT_PREFIX):],
+                               "endsAt": verified["endsAt"]})
+        if existing_ids - approved:
+            ids = ", ".join(sorted(existing_ids - approved))
             raise MaintenanceError(
-                "refusing routine maintenance while unrelated unsilenced warning/critical "
-                f"alerts are active: {names}"
+                f"an owned maintenance silence is already active ({ids}); renew or end it explicitly"
             )
+    alerts_snapshot = cluster.all_alerts()
+    # Recovery is admission-only. End/repair still require incident clearance.
+    if recovery_alerts:
+        for member, alerts in alerts_snapshot:
+            for selector in recovery_alerts:
+                matching = [alert for alert in alerts
+                            if alert_matches_selector(alert, selector)]
+                if not matching or any(alert.get("labels", {}).get("severity")
+                                       not in {"warning", "critical"} for alert in matching):
+                    raise MaintenanceError(
+                        f"recovery selector must match an active warning/critical alert "
+                        f"on {member.name}: {selector}"
+                    )
+                if any(alert_matches_selector(alert, baseline) for alert in matching
+                       for baseline in (allowed_alerts or [])):
+                    raise MaintenanceError("recovery alerts cannot also be admitted as baselines")
+    blockers, allowed = unsilenced_blockers(
+        cluster,
+        allowed_alerts,
+        include_suppressed=True,
+        scope=scope,
+        recovery_alerts=recovery_alerts,
+        alerts_snapshot=alerts_snapshot,
+    )
+    if blockers and not force:
+        names = ", ".join(item["alertname"] for item in blockers)
+        raise MaintenanceError(
+            "refusing routine maintenance while unrelated unsilenced warning/critical "
+            f"alerts are active: {names}"
+        )
+    notice_id = None
+    silence_id = None
+    try:
+        if status_api:
+            lock.assert_healthy()
+            notice_id = status_api.begin_notice(reason)
         now = utc_now()
         payload = {
             "matchers": scope_matchers(scope),
@@ -1094,20 +1232,11 @@ def begin(cluster, reason, duration, allowed_alerts=None, independent_silences=N
             "createdBy": MANAGED_BY,
             "comment": COMMENT_PREFIX + reason + (SCOPE_MARKER + json.dumps(scope, sort_keys=True) if scope else ""),
         }
+        lock.assert_healthy()
         silence_id = cluster.put_silence(payload)
-        try:
-            silence, covered, excluded = verify_coverage(cluster, silence_id)
-            lock.assert_healthy()
-        except Exception:
-            try:
-                expire_silence(cluster, silence_id)
-            except Exception as cleanup_error:
-                print(
-                    f"warning: failed to expire unverified silence {silence_id}: {cleanup_error}",
-                    file=sys.stderr,
-                )
-            raise
-        return {
+        silence, covered, excluded = verify_coverage(cluster, silence_id)
+        lock.assert_healthy()
+        result = {
             "silenceId": silence_id,
             "state": silence["status"]["state"],
             "startsAt": silence["startsAt"],
@@ -1125,38 +1254,27 @@ def begin(cluster, reason, duration, allowed_alerts=None, independent_silences=N
             "forced": force,
             "forcedOverAlerts": blockers if force else [],
         }
-
-
-def coordinated_begin(cluster, reason, duration, allowed_alerts=None, status_api=None,
-                      independent_silences=None, recovery_alerts=None, recovery_plan=None, scope=None,
-                      force=False):
-    scope = validate_scope(scope)
-    validate_recovery(recovery_alerts, recovery_plan, duration, allowed_alerts)
-    if load_state(required=False):
-        raise MaintenanceError(
-            f"maintenance state already exists at {state_path()}; end or repair it explicitly"
-        )
-    notice_id = status_api.begin_notice(reason) if status_api else None
-    silence_id = None
-    try:
-        result = begin(cluster, reason, duration, allowed_alerts, independent_silences,
-                       recovery_alerts, recovery_plan, scope, force)
-        silence_id = result["silenceId"]
-        write_state(
-            {
-                "silenceId": silence_id,
-                "noticeId": notice_id,
-                "reason": reason,
-                "startedAt": result["startsAt"],
-                "endsAt": result["endsAt"],
-                "allowedActiveAlerts": allowed_alerts or [],
-                "recoveryActiveAlerts": recovery_alerts or [],
-                "recoveryPlan": recovery_plan,
-                "independentMaintenance": result["independentMaintenance"],
-                "maintenanceScope": result["maintenanceScope"],
-                "forced": result["forced"],
-            }
-        )
+        if persist_state:
+            write_state(
+                {
+                    "silenceId": silence_id,
+                    "noticeId": notice_id,
+                    "reason": reason,
+                    "startedAt": result["startsAt"],
+                    "endsAt": result["endsAt"],
+                    "allowedActiveAlerts": allowed_alerts or [],
+                    "recoveryActiveAlerts": recovery_alerts,
+                    "recoveryPlan": recovery_plan,
+                    "independentMaintenance": result["independentMaintenance"],
+                    "maintenanceScope": result["maintenanceScope"],
+                    "forced": result["forced"],
+                },
+                exclusive=True,
+            )
+            result["noticeId"] = notice_id
+            result["publicStatus"] = "posted" if notice_id else "not-posted"
+            result["stateFile"] = str(state_path())
+        return result
     except Exception as action_error:
         cleanup_errors = []
         if silence_id:
@@ -1170,14 +1288,62 @@ def coordinated_begin(cluster, reason, duration, allowed_alerts=None, status_api
             except Exception as exc:
                 cleanup_errors.append(f"notice cleanup failed: {exc}")
         if cleanup_errors:
-            raise MaintenanceError(
-                f"maintenance begin failed ({action_error}); " + "; ".join(cleanup_errors)
-            ) from action_error
+            if persist_state:
+                raise MaintenanceError(
+                    f"maintenance begin failed ({action_error}); " + "; ".join(cleanup_errors)
+                ) from action_error
+            for error in cleanup_errors:
+                print(
+                    f"warning: failed to expire unverified silence {silence_id}: {error}",
+                    file=sys.stderr,
+                )
         raise
-    result["noticeId"] = notice_id
-    result["publicStatus"] = "posted" if notice_id else "not-posted"
-    result["stateFile"] = str(state_path())
-    return result
+
+
+def begin(cluster, reason, duration, allowed_alerts=None, independent_silences=None,
+          recovery_alerts=None, recovery_plan=None, scope=None, force=False):
+    scope, recovery_alerts = validate_begin_inputs(
+        reason, duration, allowed_alerts, independent_silences,
+        recovery_alerts, recovery_plan, scope, force,
+    )
+    with begin_lock() as lock:
+        return _begin_locked(
+            cluster,
+            lock,
+            reason,
+            duration,
+            allowed_alerts=allowed_alerts,
+            independent_silences=independent_silences,
+            recovery_alerts=recovery_alerts,
+            recovery_plan=recovery_plan,
+            scope=scope,
+            force=force,
+            persist_state=False,
+        )
+
+
+def coordinated_begin(cluster, reason, duration, allowed_alerts=None, status_api=None,
+                      independent_silences=None, recovery_alerts=None, recovery_plan=None, scope=None,
+                      force=False):
+    scope, recovery_alerts = validate_begin_inputs(
+        reason, duration, allowed_alerts, independent_silences,
+        recovery_alerts, recovery_plan, scope, force,
+    )
+    with begin_lock() as lock:
+        return _begin_locked(
+            cluster,
+            lock,
+            reason,
+            duration,
+            allowed_alerts=allowed_alerts,
+            status_api=status_api,
+            independent_silences=independent_silences,
+            recovery_alerts=recovery_alerts,
+            recovery_plan=recovery_plan,
+            scope=scope,
+            force=force,
+            persist_state=True,
+        )
 
 
 def renew(cluster, silence_id, duration):
@@ -1188,9 +1354,22 @@ def renew(cluster, silence_id, duration):
         raise MaintenanceError(f"silence {silence_id} is not active on every member: {states}")
     payload = mutable_silence(silences[0][1])
     payload["endsAt"] = timestamp(utc_now() + duration)
-    cluster.put_silence(payload)
+    returned_id = cluster.put_silence(payload)
+    if returned_id != silence_id:
+        try:
+            expire_silence(cluster, returned_id)
+        except Exception as cleanup_error:
+            print(
+                f"warning: failed to expire unexpected replacement silence {returned_id}: {cleanup_error}",
+                file=sys.stderr,
+            )
+        raise MaintenanceError(
+            f"renewing silence {silence_id} created unexpected silence {returned_id}"
+        )
     try:
-        verified, covered, excluded = verify_coverage(cluster, silence_id)
+        verified, covered, excluded = verify_coverage(
+            cluster, silence_id, expected_ends_at=payload["endsAt"]
+        )
     except Exception:
         try:
             expire_silence(cluster, silence_id)
@@ -1375,12 +1554,13 @@ def coordinated_repair(cluster, silence_id, allowed_alerts=None, status_api=None
     recovery_alerts = validate_persisted_alert_selectors(
         state.get("recoveryActiveAlerts", []), "recoveryActiveAlerts"
     )
-    post_maintenance_blockers(
-        cluster,
-        [*persisted_active_alerts, *repair_alerts],
-        recovery_alerts,
-        state.get("maintenanceScope"),
-    )
+    if state.get("forced") is not True:
+        post_maintenance_blockers(
+            cluster,
+            [*persisted_active_alerts, *repair_alerts],
+            recovery_alerts,
+            state.get("maintenanceScope"),
+        )
     state_changed = False
     if repair_alerts != persisted_repair_alerts:
         state["allowedRepairAlerts"] = repair_alerts
@@ -1630,6 +1810,7 @@ def build_parser():
 def main():
     args = build_parser().parse_args()
     try:
+        scope = load_scope_file(args.scope_file) if args.command == "begin" else None
         with alertmanager_cluster() as cluster:
             if args.command == "begin":
                 result = coordinated_begin(
@@ -1641,7 +1822,7 @@ def main():
                     args.independent_silence,
                     args.recover_active_alert,
                     args.recovery_plan,
-                    json.loads(args.scope_file.read_text()) if args.scope_file else None,
+                    scope,
                     args.force,
                 )
             elif args.command == "renew":

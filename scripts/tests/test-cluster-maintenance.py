@@ -11,6 +11,7 @@ import tempfile
 import threading
 import types
 import unittest
+import urllib.parse
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import redirect_stderr
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -36,8 +37,12 @@ class FakeAlertmanager:
         self.silences = {}
         self.posts = []
         self.deletes = []
+        self.request_paths = []
         self.ignore_silence_application = False
+        self.fail_posts = False
         self.fail_alert_reads_after_post = False
+        self.post_silence_id_override: str | None = None
+        self.preserve_existing_ends_at_on_post = False
         self.proxy_style_not_found: str | None = None
         self.mirror_source: FakeAlertmanager | None = None
         self.mirror_matchers: list[dict[str, object]] | None = None
@@ -143,6 +148,7 @@ class FakeAlertmanager:
                 self.wfile.write(body)
 
             def do_GET(self):
+                owner.request_paths.append(("GET", self.path))
                 if self.path == "/api/v2/status":
                     self.send_json(
                         200,
@@ -163,9 +169,10 @@ class FakeAlertmanager:
                     return
                 prefix = "/api/v2/silence/"
                 if self.path.startswith(prefix):
-                    silence = owner.silences.get(self.path[len(prefix) :])
+                    silence_id = urllib.parse.unquote(self.path[len(prefix) :])
+                    silence = owner.silences.get(silence_id)
                     if silence is None and owner.mirror_source is not None:
-                        source = owner.mirror_source.silences.get(self.path[len(prefix) :])
+                        source = owner.mirror_source.silences.get(silence_id)
                         if source is not None:
                             silence = json.loads(json.dumps(source))
                             if owner.mirror_matchers is not None:
@@ -195,13 +202,22 @@ class FakeAlertmanager:
                 self.send_json(404, {"message": "not found"})
 
             def do_POST(self):
+                owner.request_paths.append(("POST", self.path))
                 if self.path != "/api/v2/silences":
                     self.send_json(404, {"message": "not found"})
+                    return
+                if owner.fail_posts:
+                    self.send_json(500, {"message": "injected silence create failure"})
                     return
                 length = int(self.headers.get("Content-Length", "0"))
                 payload = json.loads(self.rfile.read(length))
                 owner.posts.append(payload)
-                silence_id = payload.get("id", "maintenance-1")
+                silence_id = owner.post_silence_id_override or payload.get("id", "maintenance-1")
+                if (
+                    owner.preserve_existing_ends_at_on_post
+                    and silence_id in owner.silences
+                ):
+                    payload["endsAt"] = owner.silences[silence_id]["endsAt"]
                 payload["id"] = silence_id
                 owner.silences[silence_id] = payload
                 if not owner.ignore_silence_application:
@@ -211,11 +227,12 @@ class FakeAlertmanager:
                 self.send_json(200, {"silenceID": silence_id})
 
             def do_DELETE(self):
+                owner.request_paths.append(("DELETE", self.path))
                 prefix = "/api/v2/silence/"
                 if not self.path.startswith(prefix):
                     self.send_json(404, {"message": "not found"})
                     return
-                silence_id = self.path[len(prefix) :]
+                silence_id = urllib.parse.unquote(self.path[len(prefix) :])
                 silence = owner.silences.get(silence_id)
                 if not silence:
                     self.send_json(404, {"message": "not found"})
@@ -698,7 +715,7 @@ class ClusterMaintenanceTest(unittest.TestCase):
         self.assertEqual(notice["status"], "identified")
         self.assertEqual(notice["severity"], "warning")
 
-    def test_public_begin_cleans_up_notice_when_admission_fails(self):
+    def test_public_begin_does_not_post_notice_when_admission_fails(self):
         self.alertmanager.add_alert("CephHealthError", severity="critical")
         result = self.run_command(
             "begin",
@@ -709,7 +726,69 @@ class ClusterMaintenanceTest(unittest.TestCase):
         )
         self.assertIn("CephHealthError", result.stderr)
         self.assertEqual(self.alertmanager.posts, [])
-        self.assertEqual(self.status_api.resolved, ["notice-1"])
+        self.assertEqual(self.status_api.created, [])
+        self.assertEqual(self.status_api.resolved, [])
+        self.assertEqual(self.status_api.notices, {})
+
+    def test_public_begin_compensates_notice_and_silence_on_post_notice_failure(self):
+        with self.subTest(failure="put_silence"):
+            self.alertmanager.fail_posts = True
+            try:
+                result = self.run_command(
+                    "begin", "--reason", "public migration", "--public-status", expected=1
+                )
+            finally:
+                self.alertmanager.fail_posts = False
+            self.assertIn("injected silence create failure", result.stderr)
+            self.assertEqual(self.status_api.created, ["notice-1"])
+            self.assertEqual(self.status_api.resolved, ["notice-1"])
+            self.assertFalse(Path(self.tmpdir.name, "maintenance.json").exists())
+
+        with self.subTest(failure="verify_coverage"):
+            self.alertmanager.add_alert("RoutineInfo", severity="info")
+            self.alertmanager.ignore_silence_application = True
+            try:
+                result = self.run_command(
+                    "begin", "--reason", "public migration", "--public-status", expected=1
+                )
+            finally:
+                self.alertmanager.ignore_silence_application = False
+                self.alertmanager.alerts.clear()
+            self.assertIn("coverage verification failed", result.stderr)
+            self.assertEqual(self.alertmanager.deletes, ["maintenance-1"])
+            self.assertEqual(self.status_api.created, ["notice-1", "notice-2"])
+            self.assertEqual(self.status_api.resolved, ["notice-1", "notice-2"])
+            self.assertFalse(Path(self.tmpdir.name, "maintenance.json").exists())
+
+        with self.subTest(failure="write_state"):
+            cluster = self.module.AlertmanagerCluster(
+                [
+                    self.module.AlertmanagerApi(self.alertmanager.url, "am-0"),
+                    self.module.AlertmanagerApi(self.alertmanager.url, "am-1"),
+                ]
+            )
+            env = {
+                "MAINTENANCE_STATE_FILE": str(Path(self.tmpdir.name, "maintenance.json")),
+                "MAINTENANCE_LOCK_FILE": str(Path(self.tmpdir.name, "begin.lock")),
+                "STATUS_API_URL": self.status_api.url,
+                "STATUS_API_KEY": "test-key",
+            }
+            with mock.patch.dict(os.environ, env), \
+                 mock.patch.object(
+                     self.module,
+                     "write_state",
+                     side_effect=self.module.MaintenanceError("disk full"),
+                 ):
+                with self.assertRaisesRegex(self.module.MaintenanceError, "disk full"):
+                    self.module.coordinated_begin(
+                        cluster,
+                        "public migration",
+                        dt.timedelta(hours=1),
+                        status_api=self.module.StatusApi(),
+                    )
+            self.assertEqual(self.alertmanager.deletes, ["maintenance-1", "maintenance-1"])
+            self.assertEqual(self.status_api.created, ["notice-1", "notice-2", "notice-3"])
+            self.assertEqual(self.status_api.resolved, ["notice-1", "notice-2", "notice-3"])
 
     def test_begin_does_not_create_a_silence_when_public_notice_creation_fails(self):
         self.status_api.fail_creates = True
@@ -1429,6 +1508,300 @@ class ClusterMaintenanceTest(unittest.TestCase):
         self.assertNotEqual(
             renewed["spec"]["renewTime"], "2026-07-28T21:00:00.000000Z"
         )
+
+    def test_lease_release_maintenance_error_warns_without_hiding_success(self):
+        lease = {
+            "metadata": {"resourceVersion": "45"},
+            "spec": {"holderIdentity": "holder", "leaseDurationSeconds": 120},
+        }
+        for mode in ("get", "replace"):
+            with self.subTest(mode=mode):
+                lock = self.module.KubernetesBeginLock()
+                lock.acquired = True
+                lease["spec"]["holderIdentity"] = lock.identity
+                side_effect = (
+                    [self.module.MaintenanceError("kubectl get timed out")]
+                    if mode == "get"
+                    else [
+                        types.SimpleNamespace(returncode=0, stdout=json.dumps(lease), stderr=""),
+                        self.module.MaintenanceError("kubectl replace timed out"),
+                    ]
+                )
+                stderr = io.StringIO()
+                with mock.patch.object(self.module, "run_kubectl", side_effect=side_effect):
+                    with redirect_stderr(stderr):
+                        lock.__exit__(None, None, None)
+                self.assertIn("warning:", stderr.getvalue())
+                self.assertIn("timed out", stderr.getvalue())
+
+    def test_coordinated_begin_holds_lock_across_state_and_checks_health_before_put(self):
+        events = []
+        module = self.module
+
+        class RecordingLock:
+            def __init__(self, fail_before_put=False):
+                self.fail_before_put = fail_before_put
+                self.health_checks = 0
+
+            def __enter__(self):
+                events.append("lock_enter")
+                return self
+
+            def __exit__(self, exc_type, exc, traceback):
+                del exc_type, exc, traceback
+                events.append("lock_exit")
+
+            def assert_healthy(self):
+                self.health_checks += 1
+                events.append(f"assert_healthy_{self.health_checks}")
+                if self.fail_before_put and "begin_notice" in events:
+                    raise module.MaintenanceError("lease lost before put")
+
+        cluster = self.module.AlertmanagerCluster(
+            [
+                self.module.AlertmanagerApi(self.alertmanager.url, "am-0"),
+                self.module.AlertmanagerApi(self.alertmanager.url, "am-1"),
+            ]
+        )
+        orig_load = self.module.load_state
+        orig_write = self.module.write_state
+        orig_put = cluster.put_silence
+        orig_verify = self.module.verify_coverage
+
+        def record_load(*args, **kwargs):
+            events.append("load_state")
+            return orig_load(*args, **kwargs)
+
+        def record_write(*args, **kwargs):
+            events.append("write_state")
+            return orig_write(*args, **kwargs)
+
+        def record_put(*args, **kwargs):
+            events.append("put_silence")
+            return orig_put(*args, **kwargs)
+
+        def record_verify(*args, **kwargs):
+            events.append("verify_coverage")
+            return orig_verify(*args, **kwargs)
+
+        env = {
+            "MAINTENANCE_STATE_FILE": str(Path(self.tmpdir.name, "maintenance.json")),
+            "STATUS_API_URL": self.status_api.url,
+            "STATUS_API_KEY": "test-key",
+        }
+        with mock.patch.dict(os.environ, env), \
+             mock.patch.object(self.module, "begin_lock", return_value=RecordingLock()), \
+             mock.patch.object(self.module, "load_state", side_effect=record_load), \
+             mock.patch.object(self.module, "write_state", side_effect=record_write), \
+             mock.patch.object(self.module, "verify_coverage", side_effect=record_verify), \
+             mock.patch.object(cluster, "put_silence", side_effect=record_put):
+            status_api = self.module.StatusApi()
+            orig_begin_notice = status_api.begin_notice
+
+            def record_notice(reason):
+                events.append("begin_notice")
+                return orig_begin_notice(reason)
+
+            with mock.patch.object(status_api, "begin_notice", side_effect=record_notice):
+                self.module.coordinated_begin(
+                    cluster, "ordered begin", dt.timedelta(hours=1), status_api=status_api
+                )
+
+        self.assertEqual(events[0], "lock_enter")
+        self.assertEqual(events[-1], "lock_exit")
+        for earlier, later in (
+            ("lock_enter", "load_state"),
+            ("load_state", "begin_notice"),
+            ("begin_notice", "put_silence"),
+            ("put_silence", "verify_coverage"),
+            ("verify_coverage", "write_state"),
+            ("write_state", "lock_exit"),
+        ):
+            self.assertLess(events.index(earlier), events.index(later), events)
+        put_index = events.index("put_silence")
+        self.assertTrue(
+            events[put_index - 1].startswith("assert_healthy_"),
+            f"expected lock.assert_healthy() immediately before put_silence, got {events}",
+        )
+
+        # Losing the lease immediately before put_silence must skip put_silence and resolve notice.
+        events.clear()
+        self.alertmanager.silences.clear()
+        Path(self.tmpdir.name, "maintenance.json").unlink()
+        with mock.patch.dict(os.environ, env), \
+             mock.patch.object(
+                 self.module, "begin_lock", return_value=RecordingLock(fail_before_put=True)
+             ), \
+             mock.patch.object(cluster, "put_silence", side_effect=record_put):
+            status_api = self.module.StatusApi()
+            orig_begin_notice = status_api.begin_notice
+
+            def record_notice_second(reason):
+                events.append("begin_notice")
+                return orig_begin_notice(reason)
+
+            with mock.patch.object(status_api, "begin_notice", side_effect=record_notice_second):
+                with self.assertRaisesRegex(self.module.MaintenanceError, "lease lost before put"):
+                    self.module.coordinated_begin(
+                        cluster, "lost lease", dt.timedelta(hours=1), status_api=status_api
+                    )
+        self.assertNotIn("put_silence", events)
+        self.assertEqual(self.status_api.resolved, ["notice-2"])
+
+    def test_coordinated_begin_exclusive_state_creation_prevents_overwrite(self):
+        state_file = Path(self.tmpdir.name, "maintenance.json")
+        existing_state = {"silenceId": "existing-owner", "reason": "other run"}
+        cluster = self.module.AlertmanagerCluster(
+            [
+                self.module.AlertmanagerApi(self.alertmanager.url, "am-0"),
+                self.module.AlertmanagerApi(self.alertmanager.url, "am-1"),
+            ]
+        )
+        orig_put = cluster.put_silence
+
+        def put_with_concurrent_state_creation(payload):
+            silence_id = orig_put(payload)
+            state_file.write_text(json.dumps(existing_state))
+            return silence_id
+
+        env = {
+            "MAINTENANCE_STATE_FILE": str(state_file),
+            "MAINTENANCE_LOCK_FILE": str(Path(self.tmpdir.name, "begin.lock")),
+            "STATUS_API_URL": self.status_api.url,
+            "STATUS_API_KEY": "test-key",
+        }
+        with mock.patch.dict(os.environ, env), \
+             mock.patch.object(cluster, "put_silence", side_effect=put_with_concurrent_state_creation):
+            with self.assertRaisesRegex(self.module.MaintenanceError, "already exists"):
+                self.module.coordinated_begin(
+                    cluster,
+                    "raced begin",
+                    dt.timedelta(hours=1),
+                    status_api=self.module.StatusApi(),
+                )
+        self.assertEqual(json.loads(state_file.read_text()), existing_state)
+        self.assertEqual(self.alertmanager.deletes, ["maintenance-1"])
+        self.assertEqual(self.status_api.resolved, ["notice-1"])
+
+    def test_begin_reports_maintenance_error_for_unreadable_or_invalid_scope_file(self):
+        missing = Path(self.tmpdir.name, "missing-scope.json")
+        invalid = Path(self.tmpdir.name, "invalid-scope.json")
+        invalid.write_text("{not-json")
+        for path in (missing, invalid):
+            with self.subTest(path=path.name):
+                result = self.run_command(
+                    "begin", "--reason", "scoped", "--scope-file", str(path), expected=1
+                )
+                self.assertIn("cluster-maintenance:", result.stderr)
+                self.assertNotIn("Traceback", result.stderr)
+
+    def test_forced_repair_clears_expired_window_even_while_alerts_are_active(self):
+        self.alertmanager.add_alert("CephHealthError", severity="critical")
+        output = json.loads(
+            self.run_command("begin", "--reason", "fast update", "--force").stdout
+        )
+        silence_id = output["silenceId"]
+        silence = self.alertmanager.silences[silence_id]
+        silence["endsAt"] = timestamp(dt.datetime.now(UTC) - dt.timedelta(seconds=1))
+        self.alertmanager.apply_silence(silence)
+
+        repaired = json.loads(self.run_command("repair", "--id", silence_id).stdout)
+        self.assertEqual(repaired["repairState"], "cleared")
+        self.assertFalse(Path(self.tmpdir.name, "maintenance.json").exists())
+
+    def test_renew_rejects_replacement_silence_id_and_expires_it(self):
+        silence_id = self.alertmanager.add_managed_silence("maintenance-1")
+        self.seed_state(silence_id)
+        self.alertmanager.post_silence_id_override = "replacement-2"
+        result = self.run_command("renew", "--id", silence_id, "--duration", "6h", expected=1)
+        self.assertIn("replacement-2", result.stderr)
+        self.assertIn("replacement-2", self.alertmanager.deletes)
+        self.assertEqual(
+            self.alertmanager.silences["replacement-2"]["status"]["state"], "expired"
+        )
+
+    def test_renew_rejects_unupdated_ends_at_and_expires_silence(self):
+        silence_id = self.alertmanager.add_managed_silence("maintenance-1")
+        self.seed_state(silence_id)
+        self.alertmanager.preserve_existing_ends_at_on_post = True
+        result = self.run_command("renew", "--id", silence_id, "--duration", "6h", expected=1)
+        self.assertIn("endsAt", result.stderr)
+        self.assertEqual(self.alertmanager.deletes, [silence_id])
+        self.assertEqual(
+            self.alertmanager.silences[silence_id]["status"]["state"], "expired"
+        )
+
+    def test_alertmanager_api_quotes_silence_id_in_get_and_delete(self):
+        special_id = "id/with?special#chars"
+        self.alertmanager.add_managed_silence(special_id)
+        api = self.module.AlertmanagerApi(self.alertmanager.url, "am-0")
+        fetched = api.get_silence(special_id)
+        self.assertEqual(fetched["id"], special_id)
+        api.delete_silence(special_id)
+        expected_path = "/api/v2/silence/id%2Fwith%3Fspecial%23chars"
+        self.assertIn(("GET", expected_path), self.alertmanager.request_paths)
+        self.assertIn(("DELETE", expected_path), self.alertmanager.request_paths)
+
+    def test_api_payload_validation_rejects_malformed_status_and_pages(self):
+        env = {"STATUS_API_URL": self.status_api.url, "STATUS_API_KEY": "test-key"}
+        with mock.patch.dict(os.environ, env):
+            api = self.module.StatusApi()
+            for payload in ({}, "oops", None, ["not-a-dict"], [{"slug": "thezoo", "id": None}]):
+                with self.subTest(pages_payload=payload):
+                    with mock.patch.object(api, "request", return_value=payload):
+                        with self.assertRaises(self.module.MaintenanceError):
+                            api.page_id()
+
+        for payload in (
+            None,
+            [],
+            "oops",
+            {"cluster": []},
+            {"cluster": {"status": "ready", "peers": "ab"}},
+            {"cluster": {"status": "ready", "peers": {"a": 1, "b": 2}}},
+        ):
+            with self.subTest(status_payload=payload):
+                member0 = mock.Mock(name="am-0")
+                member0.name = "am-0"
+                member0.get_status.return_value = payload
+                member1 = mock.Mock(name="am-1")
+                member1.name = "am-1"
+                member1.get_status.return_value = {
+                    "cluster": {"status": "ready", "peers": [{"name": "a"}, {"name": "b"}]}
+                }
+                cluster = self.module.AlertmanagerCluster([member0, member1])
+                with self.assertRaises(self.module.MaintenanceError):
+                    cluster.require_healthy()
+
+    def test_begin_reads_alerts_once_for_blockers_and_allowed_baselines(self):
+        self.alertmanager.add_alert(
+            "SmartDeviceInterfaceSlow",
+            severity="critical",
+            kubernetes_node="k8s-rhea",
+            device="sda",
+        )
+        cluster = self.module.AlertmanagerCluster(
+            [
+                self.module.AlertmanagerApi(self.alertmanager.url, "am-0"),
+                self.module.AlertmanagerApi(self.alertmanager.url, "am-1"),
+            ]
+        )
+        env = {"MAINTENANCE_LOCK_FILE": str(Path(self.tmpdir.name, "begin.lock"))}
+        with mock.patch.dict(os.environ, env), \
+             mock.patch.object(cluster, "all_alerts", wraps=cluster.all_alerts) as spy:
+            self.module.begin(
+                cluster,
+                "single snapshot",
+                dt.timedelta(hours=1),
+                allowed_alerts=[
+                    {
+                        "alertname": "SmartDeviceInterfaceSlow",
+                        "kubernetes_node": "k8s-rhea",
+                        "device": "sda",
+                    }
+                ],
+            )
+        self.assertEqual(spy.call_count, 1)
 
 
 if __name__ == "__main__":

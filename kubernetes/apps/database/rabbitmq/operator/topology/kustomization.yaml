@@ -2,8 +2,9 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
-# renovate: datasource=github-releases depName=rabbitmq/messaging-topology-operator
-- https://github.com/rabbitmq/messaging-topology-operator/releases/download/v1.19.3/messaging-topology-operator-ghcr-io.yaml
+# Vendored from https://github.com/rabbitmq/messaging-topology-operator/releases/download/v1.19.3/messaging-topology-operator-ghcr-io.yaml
+# Version: v1.19.3 | Upstream SHA-256: 9711dd3f4b1634b9ad097432acd332868a95b280450fe420329ab9a502e67c0c
+- ./messaging-topology-operator-v1.19.3.yaml
 images:
 - name: ghcr.io/rabbitmq/messaging-topology-operator
   newName: ghcr.io/rabbitmq/messaging-topology-operator

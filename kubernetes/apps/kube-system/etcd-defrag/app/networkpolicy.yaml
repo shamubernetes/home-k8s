@@ -1,0 +1,42 @@
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/cilium.io/ciliumnetworkpolicy_v2.json
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: etcd-defrag
+spec:
+  description: >-
+    Restrict etcd-defrag CronJob pods to DNS, kube-apiserver (TCP/6443), and
+    control-plane Talos API (TCP/50000); deny all ingress and other egress.
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/controller: etcd-defrag
+      app.kubernetes.io/instance: etcd-defrag
+      app.kubernetes.io/name: etcd-defrag
+  enableDefaultDeny:
+    ingress: true
+    egress: true
+  egress:
+  - toEndpoints:
+    - matchLabels:
+        k8s:io.kubernetes.pod.namespace: kube-system
+        k8s-app: kube-dns
+    toPorts:
+    - ports:
+      - port: "53"
+        protocol: UDP
+      - port: "53"
+        protocol: TCP
+  - toEntities:
+    - kube-apiserver
+    toPorts:
+    - ports:
+      - port: "6443"
+        protocol: TCP
+      - port: "50000"
+        protocol: TCP
+  - toCIDR:
+    - 10.100.47.10/32
+    toPorts:
+    - ports:
+      - port: "6443"
+        protocol: TCP

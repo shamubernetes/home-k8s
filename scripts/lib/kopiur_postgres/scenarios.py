@@ -42,8 +42,9 @@ def fixture(app_name="radarr"):
             "-v",
         )
     drill = DockerDrill(app_name, diagnostics=True)
-    scratch = Path.home() / ".hermes/cache/scratch"
-    scratch.mkdir(parents=True, exist_ok=True)
+    scratch = os.environ.get("TMPDIR") or None
+    if scratch is not None:
+        Path(scratch).mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="k8s92-pg-", dir=scratch) as temporary:
         base = Path(temporary)
         try:

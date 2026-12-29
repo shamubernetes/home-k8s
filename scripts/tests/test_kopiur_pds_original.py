@@ -228,5 +228,41 @@ class OriginalTests(unittest.TestCase):
         self.assertIn('networked_reader_removed_before_boot=True',source)
         self.assertIn('drill.clean()',source)
 
+    def test_clean_ignores_missing_container_and_never_masks_active_exception(self):
+        drill = original.Original()
+        live = drill.prefix + '-live'
+        missing = drill.prefix + '-missing'
+        vol = drill.prefix + '-vol'
+        drill.containers.extend([live, missing])
+        drill.volumes.append(vol)
+        removed = []
+
+        def fake_subproc(cmd, **kwargs):
+            if cmd[:3] == ['docker', 'container', 'inspect']:
+                target = cmd[-1]
+                if target == missing:
+                    return subprocess.CompletedProcess(cmd, 1, '', f'Error: No such container: {target}')
+                payload = json.dumps([{'Config': {'Labels': {'k8s92.pds': drill.prefix}}}])
+                return subprocess.CompletedProcess(cmd, 0, payload, '')
+            if cmd[:3] == ['docker', 'volume', 'inspect']:
+                payload = json.dumps([{'Labels': {'k8s92.pds': drill.prefix}}])
+                return subprocess.CompletedProcess(cmd, 0, payload, '')
+            if cmd[:3] == ['docker', 'rm', '-f']:
+                removed.append(('container', cmd[-1]))
+                return subprocess.CompletedProcess(cmd, 0, '', '')
+            if cmd[:3] == ['docker', 'volume', 'rm']:
+                removed.append(('volume', cmd[-1]))
+                return subprocess.CompletedProcess(cmd, 1, '', 'daemon busy')
+            raise AssertionError(f'unexpected command: {cmd}')
+
+        with mock.patch.object(original.native.subprocess, 'run', side_effect=fake_subproc):
+            with self.assertRaisesRegex(RuntimeError, 'root drill failure'):
+                try:
+                    raise RuntimeError('root drill failure')
+                finally:
+                    drill.clean()
+        self.assertIn(('container', live), removed)
+        self.assertIn(('volume', vol), removed)
+
 
 if __name__=='__main__':unittest.main()

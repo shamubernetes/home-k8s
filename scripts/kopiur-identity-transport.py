@@ -22,6 +22,7 @@ import time
 import uuid
 
 _REPO_ROOT = str(Path(__file__).resolve().parents[1])
+TESTS_DIR = Path(__file__).resolve().parent / "tests"
 if _REPO_ROOT not in sys.path:
     sys.path.insert(0, _REPO_ROOT)
 
@@ -120,11 +121,25 @@ class Drill:
                                json.dumps({"exit": result.returncode, "categories": codes, "flags": flags}))
         return result
 
-    def remove(self, name):
-        owner = self.run(["docker", "inspect", "--format", '{{ index .Config.Labels "k8s92.identity" }}', name]).stdout.decode().strip()
-        assert owner == self.nonce, "container ownership changed"
+    def remove(self, name, *, missing_ok=False):
+        present = kopiur_docker.inspect_owned(
+            "container",
+            name,
+            "k8s92.identity",
+            self.nonce,
+            docker_fn=lambda *a, check=True: self.run(["docker", *a], check=check),
+            mismatch_error="container ownership changed",
+            mismatch_exc=AssertionError,
+        )
+        if not present:
+            if not missing_ok:
+                raise RuntimeError("owned container missing before removal")
+            if name in self.containers:
+                self.containers.remove(name)
+            return
         self.run(["docker", "rm", "-f", name])
-        self.containers.remove(name)
+        if name in self.containers:
+            self.containers.remove(name)
 
     def backend(self, kind):
         if kind == "nas":
@@ -177,6 +192,7 @@ class Drill:
                 "guest_access_denied": True if kind == "nas" else None}
 
     def cleanup(self):
+        active_exc = sys.exc_info()[1]
         kopiur_docker.ignore_termination_signals(signal)
         # Terminate owned active exec processes before purging their repository.
         # Cleanup has its own short absolute budget even after request expiry.
@@ -184,7 +200,7 @@ class Drill:
         failures = []
         for container in list(self.containers):
             try:
-                self.remove(container)
+                self.remove(container, missing_ok=True)
             except Exception:
                 failures.append("owned-container-stop")
         try:
@@ -206,10 +222,10 @@ class Drill:
         finally:
             for container in list(self.containers):
                 try:
-                    self.remove(container)
+                    self.remove(container, missing_ok=True)
                 except Exception:
                     failures.append("owned-container-remove")
-        if failures:
+        if failures and active_exc is None:
             raise RuntimeError("identity cleanup failed: " + ",".join(failures))
 
 
@@ -268,18 +284,13 @@ def parse_args(argv=None):
 
 
 def _receive_payload(connection, receive_deadline):
-    data = bytearray()
-    while True:
-        connection.settimeout(max(0.01, receive_deadline - time.monotonic()))
-        if time.monotonic() >= receive_deadline:
-            raise RuntimeError("identity receive absolute deadline exceeded")
-        chunk = connection.recv(8192)
-        if not chunk:
-            break
-        data.extend(chunk)
-        if len(data) > 65536:
-            raise RuntimeError("identity request exceeds bound")
-    return json.loads(data)
+    return kopiur_docker.receive_json_payload(
+        connection,
+        receive_deadline,
+        size_error="identity request exceeds bound",
+        timeout_error="identity receive absolute deadline exceeded",
+        monotonic=time.monotonic,
+    )
 
 
 def serve_main(app, serve):
@@ -294,40 +305,32 @@ def serve_main(app, serve):
     # The operator resolves each approved vault item and sends it through stdin
     # to the exact allocated runner, never through GitHub secrets or disk files.
     channel_name = "k8s92-radarr-transport-channel" if app == "radarr" else "k8s92-identity-channel"
-    directory = os.environ["RUNNER_TEMP"] + "/" + channel_name
-    os.mkdir(directory, 0o700)
-    path = directory + "/socket"
     results = {}
     allowed = {app}
     deadline = time.monotonic() + (900 if app == "radarr" else 1800)
-    try:
-        with socket.socket(socket.AF_UNIX) as listener:
-            listener.bind(path)
-            os.chmod(path, 0o600)
-            listener.listen(1)
-            if app == "radarr":
-                ready = {"radarr_transport_channel_ready": True, "runner": os.environ["RUNNER_NAME"]}
-            else:
-                ready = {"identity_channel_ready": True, "runner": os.environ["RUNNER_NAME"],
-                         "socket": path, "required_apps": len(allowed)}
-            print(json.dumps(ready), flush=True)
-            while len(results) < len(allowed):
-                listener.settimeout(max(0.01, (600 if app == "radarr" else deadline - time.monotonic())))
-                with listener.accept()[0] as connection:
-                    receive_deadline = min(deadline - 90, time.monotonic() + 30)
-                    payload = _receive_payload(connection, receive_deadline)
-                    if app == "radarr" and (set(payload) != {"app", "fields"} or payload["app"] != "radarr"):
-                        raise ValueError("only the existing dedicated Radarr transport is accepted")
-                    assert payload["app"] in allowed and payload["app"] not in results
-                    receipt = exercise_payload(payload, deadline, allowed_apps=allowed)
-                    results[payload["app"]] = receipt
-                    connection.sendall(json.dumps(receipt).encode())
-                    print(json.dumps(receipt), flush=True)
-    finally:
-        if os.path.exists(path):
-            os.unlink(path)
-        if os.path.isdir(directory):
-            os.rmdir(directory)
+    with kopiur_docker.unix_channel(
+        channel_name,
+        os.environ["RUNNER_TEMP"],
+        socket_factory=socket.socket,
+    ) as (listener, path):
+        if app == "radarr":
+            ready = {"radarr_transport_channel_ready": True, "runner": os.environ["RUNNER_NAME"], "socket": path}
+        else:
+            ready = {"identity_channel_ready": True, "runner": os.environ["RUNNER_NAME"],
+                     "socket": path, "required_apps": len(allowed)}
+        print(json.dumps(ready), flush=True)
+        while len(results) < len(allowed):
+            listener.settimeout(max(0.01, (600 if app == "radarr" else deadline - time.monotonic())))
+            with listener.accept()[0] as connection:
+                receive_deadline = min(deadline - 90, time.monotonic() + 30)
+                payload = _receive_payload(connection, receive_deadline)
+                if app == "radarr" and (set(payload) != {"app", "fields"} or payload["app"] != "radarr"):
+                    raise ValueError("only the existing dedicated Radarr transport is accepted")
+                assert payload["app"] in allowed and payload["app"] not in results
+                receipt = exercise_payload(payload, deadline, allowed_apps=allowed)
+                results[payload["app"]] = receipt
+                encoded = kopiur_docker.send_json_receipt(connection, receipt, timeout=30)
+                print(encoded, flush=True)
     if app != "radarr":
         assert set(results) == allowed
         print(json.dumps({"identity_qualification_count": len(results), "all_passed": True}))
@@ -347,12 +350,12 @@ def main(argv=None):
         import kopiur_grimmory_original
         for image in (kopiur_grimmory_original.MARIA, kopiur_grimmory_original.GRIMM):
             run(["docker", "pull", image], timeout=600)
-        subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", "scripts/tests",
+        subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", str(TESTS_DIR),
                         "-p", "test_kopiur_grimmory_original.py", "-v"], check=True, timeout=300)
     elif args.app == "atproto-pds":
         import kopiur_pds_native
         run(["docker", "pull", kopiur_pds_native.PDS], timeout=600)
-        subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", "scripts/tests",
+        subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", str(TESTS_DIR),
                         "-p", "test_kopiur_pds_capture.py", "-v"], check=True, timeout=300)
     # Production is distroless. Supply credential-free static shell tooling from
     # a pinned image in a separate read-only volume. Kopia/rclone remain exactly
@@ -373,15 +376,23 @@ def main(argv=None):
              TOOL_IMAGE, "sh", "-c", "cp /bin/busybox /tools/busybox && /tools/busybox --install -s /tools"])
         serve_main(args.app, args.serve)
     finally:
+        active_exc = sys.exc_info()[1]
         kopiur_docker.ignore_termination_signals(signal)
         probe = run(["docker", "volume", "inspect", "--format",
                      '{{ index .Labels "k8s92.identity.tools" }}', TOOLS], check=False)
         if probe.returncode == 0:
             if probe.stdout.decode().strip() != nonce:
-                raise RuntimeError("tool volume ownership changed")
-            run(["docker", "volume", "rm", TOOLS])
-        elif b"no such volume" not in probe.stderr.lower():
-            raise RuntimeError("tool volume absence could not be verified")
+                if active_exc is None:
+                    raise RuntimeError("tool volume ownership changed")
+            else:
+                try:
+                    run(["docker", "volume", "rm", TOOLS])
+                except Exception:
+                    if active_exc is None:
+                        raise
+        elif b"no such volume" not in probe.stderr.lower() and b"no such object" not in probe.stderr.lower():
+            if active_exc is None:
+                raise RuntimeError("tool volume absence could not be verified")
 
 
 if __name__ == "__main__":

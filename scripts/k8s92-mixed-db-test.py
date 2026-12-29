@@ -252,7 +252,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--app', choices=('grimmory',), required=True)
     parser.parse_args()
-    SCRATCH = Path(tempfile.mkdtemp(prefix=PREFIX, dir=os.environ['TMPDIR']))
+    SCRATCH = Path(tempfile.mkdtemp(prefix=PREFIX, dir=os.environ.get('TMPDIR') or None))
     try:
         # Grimmory's shared Books original needs this exact CWA writer guard.
         # Reuse the trusted mixed-grimmory dispatch without new runner privileges.
@@ -272,7 +272,8 @@ def main():
                 error_message='owned fixture cleanup failed',
             )
         finally:
-            shutil.rmtree(SCRATCH)
+            if not (SCRATCH / 'failure.log').exists():
+                shutil.rmtree(SCRATCH)
 
 
 if __name__ == '__main__':

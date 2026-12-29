@@ -724,6 +724,38 @@ class BundleTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "paired stable-filetree"):
             MODULE["restore_pvc"](self.root, "whisparr")
 
+    def test_fixture_honors_tmpdir_and_avoids_hardcoded_hermes_scratch(self):
+        from scripts.lib.kopiur_postgres import scenarios
+
+        with tempfile.TemporaryDirectory() as fake_home, tempfile.TemporaryDirectory() as custom_tmp:
+            observed_dirs = []
+            real_tempdir = scenarios.tempfile.TemporaryDirectory
+
+            def recording_tempdir(*args, **kwargs):
+                observed_dirs.append(kwargs.get("dir"))
+                return real_tempdir(*args, **kwargs)
+
+            fake_drill = mock.MagicMock()
+            fake_drill.config_volume.side_effect = RuntimeError("stop-after-scratch")
+
+            env_without_tmpdir = {k: v for k, v in os.environ.items() if k != "TMPDIR"}
+            env_without_tmpdir["HOME"] = fake_home
+            with mock.patch.dict(os.environ, env_without_tmpdir, clear=True), \
+                 mock.patch.object(scenarios, "DockerDrill", return_value=fake_drill), \
+                 mock.patch.object(scenarios.tempfile, "TemporaryDirectory", side_effect=recording_tempdir):
+                with self.assertRaisesRegex(RuntimeError, "stop-after-scratch"):
+                    scenarios.fixture("radarr")
+            self.assertFalse((Path(fake_home) / ".hermes").exists())
+            self.assertIsNone(observed_dirs[-1])
+
+            env_with_tmpdir = dict(env_without_tmpdir, TMPDIR=custom_tmp)
+            with mock.patch.dict(os.environ, env_with_tmpdir, clear=True), \
+                 mock.patch.object(scenarios, "DockerDrill", return_value=fake_drill), \
+                 mock.patch.object(scenarios.tempfile, "TemporaryDirectory", side_effect=recording_tempdir):
+                with self.assertRaisesRegex(RuntimeError, "stop-after-scratch"):
+                    scenarios.fixture("radarr")
+            self.assertEqual(Path(observed_dirs[-1]), Path(custom_tmp))
+
 
 if __name__ == "__main__":
     unittest.main()

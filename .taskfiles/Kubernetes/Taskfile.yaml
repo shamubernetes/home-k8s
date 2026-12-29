@@ -113,15 +113,28 @@ tasks:
       path: '{{.path | default ""}}'
 
   reconcile-app:
-    desc: Watch Flux converge a GitOps app after pushing changes
+    desc: Watch Flux converge a GitOps app (pass commit=<40-hex-sha> after merge)
     summary: |
       app: App path as <category>/<app> (required)
-      ns: Namespace to wait in (default: app category)
-    cmd: '{{.ROOT_DIR}}/scripts/reconcile-app {{.app}} {{.ns}}'
+      ns: Optional namespace override
+      commit: Full 40-char merge SHA to prove exact revision convergence
+    cmd: '{{.ROOT_DIR}}/scripts/reconcile-app {{if .commit}}--commit {{.commit}} {{end}}{{.app}} {{.ns}}'
     vars:
       ns: '{{.ns | default ""}}'
+      commit: '{{.commit | default ""}}'
     requires:
       vars: ["app"]
+
+  verify-rollout:
+    desc: Verify exact-revision Flux convergence, workloads, and pod health for a commit
+    summary: |
+      commit: Full 40-char merge SHA (required)
+      args: Optional extra flags passed to scripts/verify-rollout
+    cmd: '{{.ROOT_DIR}}/scripts/verify-rollout --commit {{.commit}} {{.args}}'
+    vars:
+      args: '{{.args | default ""}}'
+    requires:
+      vars: ["commit"]
 
   new-app:
     desc: Scaffold a standard app-template GitOps app

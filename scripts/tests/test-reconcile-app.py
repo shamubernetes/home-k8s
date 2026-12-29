@@ -12,103 +12,78 @@ from lib.test_helpers import REPO_ROOT, clean_subprocess_env, write_executable
 
 SCRIPT = REPO_ROOT / "scripts/reconcile-app"
 
-FAKE_KUBECTL = """#!/usr/bin/env python3
-import json
-import os
-import sys
+FAKE_VERIFY = """#!/usr/bin/env python3
+import json, os, sys
 from pathlib import Path
-
-args = sys.argv[1:]
-with Path(os.environ["FAKE_KUBECTL_LOG"]).open("a", encoding="utf-8") as stream:
-    stream.write(json.dumps(args) + "\\n")
-
-if args[:1] == ["kustomize"]:
-    print(
-        "apiVersion: external-secrets.io/v1\\n"
-        "kind: ExternalSecret\\n"
-        "metadata:\\n"
-        "  name: demo-secret\\n"
-        "---\\n"
-        "apiVersion: helm.toolkit.fluxcd.io/v2\\n"
-        "kind: HelmRelease\\n"
-        "metadata:\\n"
-        "  name: demo\\n"
-    )
-    raise SystemExit(0)
-
-if "get" in args and "deployment" in args:
-    if "--no-headers" in args:
-        print("demo   1/1   1   1   10s")
-    else:
-        print("demo")
-    raise SystemExit(0)
-
-if "get" in args and any("ingress" in a for a in args):
-    print("error: the server doesn't have a resource type \\"ingress\\"", file=sys.stderr)
-    raise SystemExit(1)
-
-raise SystemExit(0)
+Path(os.environ["FAKE_VERIFY_LOG"]).write_text(json.dumps(sys.argv[1:]), encoding="utf-8")
 """
 
 
 class ReconcileAppTests(unittest.TestCase):
-    def test_reconcile_app_waits_for_resources_and_queries_httproute(self) -> None:
+    def _make_demo_root(self, temp: Path) -> Path:
+        app_dir = temp / "kubernetes/apps/tools/demo/app"
+        app_dir.mkdir(parents=True)
+        (temp / "kubernetes/apps/tools/demo/ks.yaml").write_text(
+            "apiVersion: kustomize.toolkit.fluxcd.io/v1\nkind: Kustomization\n",
+            encoding="utf-8",
+        )
+        return temp
+
+    def test_reconcile_app_delegates_commit_and_namespace_to_verify_rollout(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
             temp = Path(raw)
             bin_dir = temp / "bin"
             bin_dir.mkdir()
-            log_path = temp / "kubectl.jsonl"
-            write_executable(bin_dir / "kubectl", FAKE_KUBECTL)
+            write_executable(bin_dir / "kubectl", "#!/bin/sh\nexit 0\n")
+            write_executable(bin_dir / "yq", "#!/bin/sh\nexit 0\n")
+            fake_verify = write_executable(bin_dir / "verify-rollout", FAKE_VERIFY)
+            log_path = temp / "verify-args.json"
+            self._make_demo_root(temp)
 
-            app_dir = temp / "kubernetes/apps/tools/demo/app"
-            app_dir.mkdir(parents=True)
-            (temp / "kubernetes/apps/tools/demo/ks.yaml").write_text(
-                "apiVersion: kustomize.toolkit.fluxcd.io/v1\nkind: Kustomization\n",
-                encoding="utf-8",
-            )
-
+            sha = "a" * 40
             result = subprocess.run(
-                [str(SCRIPT), "kubernetes/apps/tools/demo/app"],
+                [str(SCRIPT), "--commit", sha, "kubernetes/apps/tools/demo/app", "custom-ns"],
                 cwd=temp,
-                env=clean_subprocess_env(bin_dir, {"FAKE_KUBECTL_LOG": str(log_path)}),
+                env=clean_subprocess_env(
+                    bin_dir,
+                    {"VERIFY_ROLLOUT_BIN": str(fake_verify), "FAKE_VERIFY_LOG": str(log_path)},
+                ),
                 text=True,
                 capture_output=True,
             )
             self.assertEqual(result.returncode, 0, result.stderr)
-
-            calls = [json.loads(line) for line in log_path.read_text(encoding="utf-8").splitlines()]
-            self.assertIn(
-                ["wait", "--for=condition=Ready", "kustomization/demo", "-n", "flux-system", "--timeout=900s"],
-                calls,
-            )
-            self.assertIn(
-                ["wait", "--for=condition=Ready", "externalsecret/demo-secret", "-n", "tools", "--timeout=300s"],
-                calls,
-            )
-            self.assertIn(
-                ["wait", "--for=condition=Ready", "helmrelease/demo", "-n", "tools", "--timeout=600s"],
-                calls,
-            )
-            self.assertIn(
-                ["wait", "--for=condition=Available", "deployment/demo", "-n", "tools", "--timeout=600s"],
-                calls,
-            )
+            self.assertEqual(result.stderr, "")
             self.assertEqual(
-                calls[-1],
-                [
-                    "get",
-                    "externalsecret,helmrelease,pod,svc,httproute",
-                    "-n",
-                    "tools",
-                    "-l",
-                    "app.kubernetes.io/name=demo",
-                    "-o",
-                    "wide",
-                ],
+                json.loads(log_path.read_text(encoding="utf-8")),
+                ["--app", "tools/demo", "--commit", sha, "--namespace", "custom-ns"],
             )
-            self.assertFalse(
-                any("ingress" in arg for call in calls for arg in call),
-                f"unexpected retired ingress query: {calls}",
+
+    def test_reconcile_app_warns_without_commit_and_uses_unpinned_mode(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            temp = Path(raw)
+            bin_dir = temp / "bin"
+            bin_dir.mkdir()
+            write_executable(bin_dir / "kubectl", "#!/bin/sh\nexit 0\n")
+            write_executable(bin_dir / "yq", "#!/bin/sh\nexit 0\n")
+            fake_verify = write_executable(bin_dir / "verify-rollout", FAKE_VERIFY)
+            log_path = temp / "verify-args.json"
+            self._make_demo_root(temp)
+
+            result = subprocess.run(
+                [str(SCRIPT), "tools/demo"],
+                cwd=temp,
+                env=clean_subprocess_env(
+                    bin_dir,
+                    {"VERIFY_ROLLOUT_BIN": str(fake_verify), "FAKE_VERIFY_LOG": str(log_path)},
+                ),
+                text=True,
+                capture_output=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("no --commit provided", result.stderr)
+            self.assertEqual(
+                json.loads(log_path.read_text(encoding="utf-8")),
+                ["--app", "tools/demo", "--allow-unpinned-revision"],
             )
 
     def test_reconcile_app_fails_when_ks_yaml_is_missing(self) -> None:
@@ -117,6 +92,7 @@ class ReconcileAppTests(unittest.TestCase):
             bin_dir = temp / "bin"
             bin_dir.mkdir()
             write_executable(bin_dir / "kubectl", "#!/bin/sh\nexit 0\n")
+            write_executable(bin_dir / "yq", "#!/bin/sh\nexit 0\n")
 
             result = subprocess.run(
                 [str(SCRIPT), "tools/missing"],

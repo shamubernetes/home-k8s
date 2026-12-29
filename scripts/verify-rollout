@@ -1,0 +1,794 @@
+#!/usr/bin/env python3
+"""Verify exact-revision Flux convergence, child workloads, and pod health."""
+from __future__ import annotations
+
+import argparse
+from datetime import datetime, timezone
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import time
+from typing import Any
+
+SCRIPT_DIR = Path(__file__).resolve().parent
+REPO_ROOT = SCRIPT_DIR.parent
+sys.path.insert(0, str(SCRIPT_DIR))
+
+from lib.rollout_scope import (  # noqa: E402
+    KustomizationTarget,
+    ScopeError,
+    classify_changed_files,
+    discover_kustomization_targets,
+    extract_git_sha,
+    parse_inventory_id,
+)
+
+_SHA40_RE = re.compile(r"^[0-9a-f]{40}$")
+_BAD_WAITING_REASONS = frozenset({
+    "CrashLoopBackOff",
+    "CreateContainerConfigError",
+    "CreateContainerError",
+    "ErrImagePull",
+    "ImagePullBackOff",
+    "InvalidImageName",
+    "RunContainerError",
+})
+_UMBRELLA_KUSTOMIZATIONS = frozenset({"cluster", "cluster-apps"})
+
+
+class RolloutCheckPending(RuntimeError):
+    """Raised when a live resource has not yet converged to the target state."""
+
+    def __init__(self, stage: str, detail: str) -> None:
+        super().__init__(detail)
+        self.stage = stage
+        self.detail = detail
+
+
+class RolloutFatalError(RuntimeError):
+    """Raised when verification cannot proceed safely."""
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description=(
+            "Wait for Flux GitRepository, affected Kustomizations, HelmReleases, "
+            "ExternalSecrets, OCIRepositories, and workloads to converge to an exact commit."
+        )
+    )
+    revision = parser.add_mutually_exclusive_group(required=True)
+    revision.add_argument(
+        "--commit",
+        help="Full 40-character Git merge SHA that Flux must apply (or a proven descendant of it)",
+    )
+    revision.add_argument(
+        "--allow-unpinned-revision",
+        action="store_true",
+        help="Allow checking Ready state without proving a Git commit revision (interactive debug only)",
+    )
+    parser.add_argument(
+        "--changed-file",
+        action="append",
+        default=[],
+        help="Changed repository path (repeatable); derived from --commit when omitted",
+    )
+    parser.add_argument(
+        "--app",
+        action="append",
+        default=[],
+        help="Explicit <category>/<app> target to verify (repeatable)",
+    )
+    parser.add_argument(
+        "--namespace",
+        help="Optional namespace override for single --app checks when inventory omits targetNamespace",
+    )
+    parser.add_argument("--source", default="home-kubernetes", help="Flux GitRepository name")
+    parser.add_argument("--source-namespace", default="flux-system", help="Flux GitRepository namespace")
+    parser.add_argument("--timeout", type=int, default=900, help="Convergence timeout in seconds")
+    parser.add_argument("--interval", type=int, default=10, help="Polling interval in seconds")
+    parser.add_argument("--maintenance-id", help="Owned cluster-maintenance silence ID to renew if needed")
+    parser.add_argument(
+        "--maintenance-ends-at",
+        help="Current ISO-8601 UTC expiry of --maintenance-id for automatic renewal",
+    )
+    parser.add_argument(
+        "--maintenance-duration",
+        default="30m",
+        help="Renewal duration when renewing --maintenance-id (default: 30m)",
+    )
+    parser.add_argument(
+        "--maintenance-state-file",
+        help="Explicit MAINTENANCE_STATE_FILE for renewing --maintenance-id",
+    )
+    parser.add_argument(
+        "--allow-talos-notice",
+        action="store_true",
+        help="Do not fail solely because talos/ files changed alongside Flux changes",
+    )
+    parser.add_argument("--json", action="store_true", help="Emit structured JSON summary")
+    return parser.parse_args(argv)
+
+
+def run_cmd(
+    cmd: list[str],
+    *,
+    cwd: Path | None = None,
+    env: dict[str, str] | None = None,
+) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        cmd,
+        cwd=cwd,
+        env=env,
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+
+
+def parse_iso_utc(raw: str) -> datetime:
+    value = raw.strip()
+    if value.endswith("Z"):
+        value = value[:-1] + "+00:00"
+    parsed = datetime.fromisoformat(value)
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
+
+
+def get_changed_files_for_commit(commit: str, repo_root: Path, git_bin: str) -> list[str]:
+    result = run_cmd(
+        [git_bin, "diff-tree", "--no-commit-id", "--name-only", "-r", "-m", "--first-parent", commit],
+        cwd=repo_root,
+    )
+    if result.returncode != 0:
+        raise RolloutFatalError(
+            f"failed to inspect changed files for commit {commit}: {result.stderr.strip()}"
+        )
+    return sorted({line.strip() for line in result.stdout.splitlines() if line.strip()})
+
+
+def kubectl_get_json(
+    kubectl_bin: str,
+    kind: str,
+    namespace: str | None,
+    name: str | None = None,
+    *,
+    selector: str | None = None,
+    stage: str,
+) -> dict[str, Any]:
+    cmd = [kubectl_bin]
+    if namespace:
+        cmd.extend(["-n", namespace])
+    cmd.extend(["get", kind])
+    if name:
+        cmd.append(name)
+    if selector:
+        cmd.extend(["-l", selector])
+    cmd.extend(["-o", "json"])
+    result = run_cmd(cmd)
+    if result.returncode != 0:
+        detail = result.stderr.strip().splitlines()[0] if result.stderr.strip() else f"exit {result.returncode}"
+        raise RolloutCheckPending(stage, f"kubectl get {kind} {name or selector or ''} failed: {detail}")
+    try:
+        parsed = json.loads(result.stdout)
+    except json.JSONDecodeError as exc:
+        raise RolloutCheckPending(stage, f"invalid JSON from kubectl get {kind}: {exc}") from exc
+    if not isinstance(parsed, dict):
+        raise RolloutCheckPending(stage, f"unexpected JSON payload for {kind}")
+    return parsed
+
+
+def condition_summary(obj: dict[str, Any], cond_type: str = "Ready") -> tuple[bool, str]:
+    metadata = obj.get("metadata") or {}
+    status = obj.get("status") or {}
+    generation = metadata.get("generation")
+    status_gen = status.get("observedGeneration")
+    if isinstance(generation, int) and isinstance(status_gen, int) and status_gen != generation:
+        return False, f"observedGeneration {status_gen} != generation {generation}"
+
+    conditions = status.get("conditions") or []
+    ready_cond = next(
+        (c for c in conditions if isinstance(c, dict) and c.get("type") == cond_type),
+        None,
+    )
+    if not ready_cond:
+        return False, f"missing {cond_type} condition"
+    cond_gen = ready_cond.get("observedGeneration")
+    if isinstance(generation, int) and isinstance(cond_gen, int) and cond_gen != generation:
+        return False, f"{cond_type} observedGeneration {cond_gen} != generation {generation}"
+    if ready_cond.get("status") != "True":
+        reason = ready_cond.get("reason") or "Unknown"
+        message = (ready_cond.get("message") or "").strip()
+        summary = f"{cond_type}={ready_cond.get('status')} ({reason})"
+        if message:
+            summary += f": {message[:200]}"
+        return False, summary
+    return True, "Ready=True"
+
+
+class RevisionChecker:
+    def __init__(self, expected_sha: str, repo_root: Path, git_bin: str) -> None:
+        self.expected_sha = expected_sha
+        self.repo_root = repo_root
+        self.git_bin = git_bin
+        self._cache: dict[str, bool] = {expected_sha: True}
+        self._fetched = False
+
+    def contains_expected(self, observed_revision: str | None) -> bool:
+        observed_sha = extract_git_sha(observed_revision)
+        if not observed_sha:
+            return False
+        if observed_sha in self._cache:
+            return self._cache[observed_sha]
+
+        if self._is_ancestor(observed_sha):
+            self._cache[observed_sha] = True
+            return True
+
+        if not self._fetched:
+            self._fetched = True
+            run_cmd([self.git_bin, "fetch", "origin", "--quiet"], cwd=self.repo_root)
+            if self._is_ancestor(observed_sha):
+                self._cache[observed_sha] = True
+                return True
+
+        self._cache[observed_sha] = False
+        return False
+
+    def _is_ancestor(self, observed_sha: str) -> bool:
+        result = run_cmd(
+            [self.git_bin, "merge-base", "--is-ancestor", self.expected_sha, observed_sha],
+            cwd=self.repo_root,
+        )
+        return result.returncode == 0
+
+
+def check_workload_pods(
+    kubectl_bin: str,
+    namespace: str,
+    selector_labels: dict[str, Any],
+    owner_label: str,
+) -> None:
+    if not selector_labels:
+        return
+    selector = ",".join(f"{k}={v}" for k, v in sorted(selector_labels.items()))
+    pods = kubectl_get_json(
+        kubectl_bin,
+        "pods",
+        namespace,
+        selector=selector,
+        stage=f"pods:{namespace}/{owner_label}",
+    )
+    for pod in pods.get("items") or []:
+        if not isinstance(pod, dict):
+            continue
+        meta = pod.get("metadata") or {}
+        if meta.get("deletionTimestamp"):
+            continue
+        pod_name = meta.get("name") or "<unknown>"
+        status = pod.get("status") or {}
+        phase = status.get("phase") or ""
+        if phase == "Succeeded":
+            continue
+        for list_key in ("initContainerStatuses", "containerStatuses"):
+            for cstatus in status.get(list_key) or []:
+                if not isinstance(cstatus, dict):
+                    continue
+                cname = cstatus.get("name") or "<container>"
+                state = cstatus.get("state") or {}
+                waiting = state.get("waiting")
+                if isinstance(waiting, dict):
+                    reason = waiting.get("reason") or ""
+                    if reason in _BAD_WAITING_REASONS:
+                        msg = (waiting.get("message") or "").strip()[:160]
+                        raise RolloutCheckPending(
+                            f"pods:{namespace}/{owner_label}",
+                            f"pod {pod_name} container {cname} waiting ({reason}): {msg}",
+                        )
+                terminated = state.get("terminated")
+                if isinstance(terminated, dict) and terminated.get("exitCode", 0) != 0 and not cstatus.get("ready"):
+                    reason = terminated.get("reason") or f"exit {terminated.get('exitCode')}"
+                    raise RolloutCheckPending(
+                        f"pods:{namespace}/{owner_label}",
+                        f"pod {pod_name} container {cname} terminated ({reason})",
+                    )
+
+
+def verify_deployment(kubectl_bin: str, namespace: str, obj: dict[str, Any]) -> str:
+    meta = obj.get("metadata") or {}
+    spec = obj.get("spec") or {}
+    status = obj.get("status") or {}
+    name = meta.get("name") or "<unknown>"
+    stage = f"deployment:{namespace}/{name}"
+
+    gen = meta.get("generation")
+    obs = status.get("observedGeneration")
+    if isinstance(gen, int) and obs != gen:
+        raise RolloutCheckPending(stage, f"observedGeneration {obs} != generation {gen}")
+
+    desired = spec.get("replicas")
+    if desired is None:
+        desired = 1
+    updated = status.get("updatedReplicas") or 0
+    available = status.get("availableReplicas") or 0
+    ready = status.get("readyReplicas") or 0
+    if updated != desired or available != desired or ready != desired:
+        raise RolloutCheckPending(
+            stage,
+            f"replicas desired={desired} updated={updated} ready={ready} available={available}",
+        )
+    if desired > 0:
+        selector = (spec.get("selector") or {}).get("matchLabels") or {}
+        check_workload_pods(kubectl_bin, namespace, selector, f"deployment/{name}")
+    return f"Deployment/{namespace}/{name} ({available}/{desired})"
+
+
+def verify_statefulset(kubectl_bin: str, namespace: str, obj: dict[str, Any]) -> str:
+    meta = obj.get("metadata") or {}
+    spec = obj.get("spec") or {}
+    status = obj.get("status") or {}
+    name = meta.get("name") or "<unknown>"
+    stage = f"statefulset:{namespace}/{name}"
+
+    gen = meta.get("generation")
+    obs = status.get("observedGeneration")
+    if isinstance(gen, int) and obs != gen:
+        raise RolloutCheckPending(stage, f"observedGeneration {obs} != generation {gen}")
+
+    desired = spec.get("replicas")
+    if desired is None:
+        desired = 1
+    ready = status.get("readyReplicas") or 0
+    if ready != desired:
+        raise RolloutCheckPending(stage, f"readyReplicas {ready} != desired {desired}")
+    strategy = (spec.get("updateStrategy") or {}).get("type") or "RollingUpdate"
+    if strategy != "OnDelete":
+        cur_rev = status.get("currentRevision")
+        upd_rev = status.get("updateRevision")
+        if upd_rev and cur_rev != upd_rev:
+            raise RolloutCheckPending(stage, f"currentRevision {cur_rev} != updateRevision {upd_rev}")
+    if desired > 0:
+        selector = (spec.get("selector") or {}).get("matchLabels") or {}
+        check_workload_pods(kubectl_bin, namespace, selector, f"statefulset/{name}")
+    return f"StatefulSet/{namespace}/{name} ({ready}/{desired})"
+
+
+def verify_daemonset(kubectl_bin: str, namespace: str, obj: dict[str, Any]) -> str:
+    meta = obj.get("metadata") or {}
+    spec = obj.get("spec") or {}
+    status = obj.get("status") or {}
+    name = meta.get("name") or "<unknown>"
+    stage = f"daemonset:{namespace}/{name}"
+
+    gen = meta.get("generation")
+    obs = status.get("observedGeneration")
+    if isinstance(gen, int) and obs != gen:
+        raise RolloutCheckPending(stage, f"observedGeneration {obs} != generation {gen}")
+
+    desired = status.get("desiredNumberScheduled") or 0
+    updated = status.get("updatedNumberScheduled") or 0
+    ready = status.get("numberReady") or 0
+    unavailable = status.get("numberUnavailable") or 0
+    if updated != desired or ready != desired or unavailable != 0:
+        raise RolloutCheckPending(
+            stage,
+            f"desired={desired} updated={updated} ready={ready} unavailable={unavailable}",
+        )
+    if desired > 0:
+        selector = (spec.get("selector") or {}).get("matchLabels") or {}
+        check_workload_pods(kubectl_bin, namespace, selector, f"daemonset/{name}")
+    return f"DaemonSet/{namespace}/{name} ({ready}/{desired})"
+
+
+def verify_httproute(namespace: str, obj: dict[str, Any]) -> str:
+    meta = obj.get("metadata") or {}
+    status = obj.get("status") or {}
+    name = meta.get("name") or "<unknown>"
+    stage = f"httproute:{namespace}/{name}"
+    parents = status.get("parents") or []
+    if not parents:
+        raise RolloutCheckPending(stage, "waiting for Gateway parent status")
+    for parent in parents:
+        if not isinstance(parent, dict):
+            continue
+        parent_name = ((parent.get("parentRef") or {}).get("name")) or "<gateway>"
+        conditions = parent.get("conditions") or []
+        for required_type in ("Accepted", "ResolvedRefs"):
+            cond = next(
+                (c for c in conditions if isinstance(c, dict) and c.get("type") == required_type),
+                None,
+            )
+            if not cond or cond.get("status") != "True":
+                reason = (cond or {}).get("reason") or "Missing"
+                raise RolloutCheckPending(
+                    stage,
+                    f"parent {parent_name} {required_type}={(cond or {}).get('status') or 'Missing'} ({reason})",
+                )
+    return f"HTTPRoute/{namespace}/{name}"
+
+
+def verify_job(namespace: str, obj: dict[str, Any]) -> str:
+    meta = obj.get("metadata") or {}
+    status = obj.get("status") or {}
+    name = meta.get("name") or "<unknown>"
+    stage = f"job:{namespace}/{name}"
+    conditions = status.get("conditions") or []
+    for cond in conditions:
+        if not isinstance(cond, dict):
+            continue
+        if cond.get("type") == "Failed" and cond.get("status") == "True":
+            raise RolloutCheckPending(stage, f"Job failed: {cond.get('reason') or cond.get('message') or 'Failed'}")
+        if cond.get("type") == "Complete" and cond.get("status") == "True":
+            return f"Job/{namespace}/{name} (Complete)"
+    raise RolloutCheckPending(stage, "waiting for Job Complete=True")
+
+
+def verify_helmrelease_workloads(
+    kubectl_bin: str,
+    namespace: str,
+    hr_name: str,
+    release_name: str,
+    seen_workloads: set[tuple[str, str, str]],
+) -> list[str]:
+    verified: list[str] = []
+    selectors = [
+        f"app.kubernetes.io/instance={release_name}",
+        f"helm.toolkit.fluxcd.io/name={hr_name}",
+    ]
+    for kind, verifier in (
+        ("deployments", verify_deployment),
+        ("statefulsets", verify_statefulset),
+        ("daemonsets", verify_daemonset),
+    ):
+        items: list[dict[str, Any]] = []
+        for selector in selectors:
+            data = kubectl_get_json(
+                kubectl_bin,
+                kind,
+                namespace,
+                selector=selector,
+                stage=f"helm-workloads:{namespace}/{release_name}",
+            )
+            items = [i for i in (data.get("items") or []) if isinstance(i, dict)]
+            if items:
+                break
+        for item in items:
+            name = (item.get("metadata") or {}).get("name")
+            if not name:
+                continue
+            key = (kind, namespace, name)
+            if key in seen_workloads:
+                continue
+            seen_workloads.add(key)
+            verified.append(verifier(kubectl_bin, namespace, item))
+    return verified
+
+
+def verify_once(
+    *,
+    kubectl_bin: str,
+    targets: list[KustomizationTarget],
+    revision_checker: RevisionChecker | None,
+    source_name: str,
+    source_namespace: str,
+    namespace_override: str | None,
+) -> dict[str, Any]:
+    source_revision = None
+    if revision_checker is not None:
+        source = kubectl_get_json(
+            kubectl_bin,
+            "gitrepository.source.toolkit.fluxcd.io",
+            source_namespace,
+            source_name,
+            stage=f"gitrepository:{source_namespace}/{source_name}",
+        )
+        ok, detail = condition_summary(source)
+        if not ok:
+            raise RolloutCheckPending(f"gitrepository:{source_namespace}/{source_name}", detail)
+        source_revision = ((source.get("status") or {}).get("artifact") or {}).get("revision")
+        if not revision_checker.contains_expected(source_revision):
+            raise RolloutCheckPending(
+                f"gitrepository:{source_namespace}/{source_name}",
+                f"source revision {source_revision!r} does not include {revision_checker.expected_sha}",
+            )
+
+    ks_results: list[dict[str, Any]] = []
+    seen_workloads: set[tuple[str, str, str]] = set()
+
+    for target in targets:
+        stage = f"kustomization:{target.namespace}/{target.name}"
+        ks = kubectl_get_json(
+            kubectl_bin,
+            "kustomization.kustomize.toolkit.fluxcd.io",
+            target.namespace,
+            target.name,
+            stage=stage,
+        )
+        ok, detail = condition_summary(ks)
+        if not ok:
+            raise RolloutCheckPending(stage, detail)
+        applied_revision = (ks.get("status") or {}).get("lastAppliedRevision")
+        if revision_checker is not None and not revision_checker.contains_expected(applied_revision):
+            raise RolloutCheckPending(
+                stage,
+                f"lastAppliedRevision {applied_revision!r} does not include {revision_checker.expected_sha}",
+            )
+
+        verified_children: list[str] = []
+        if target.name not in _UMBRELLA_KUSTOMIZATIONS:
+            entries = ((ks.get("status") or {}).get("inventory") or {}).get("entries") or []
+            fallback_ns = namespace_override or (ks.get("spec") or {}).get("targetNamespace") or target.target_namespace
+            for entry in entries:
+                if not isinstance(entry, dict) or not entry.get("id"):
+                    continue
+                parsed = parse_inventory_id(str(entry["id"]))
+                if parsed is None:
+                    continue
+                res_ns, res_name, res_group, res_kind = parsed
+                eff_ns = res_ns or fallback_ns
+                if res_kind == "ExternalSecret" and res_group == "external-secrets.io":
+                    obj = kubectl_get_json(
+                        kubectl_bin,
+                        "externalsecret.external-secrets.io",
+                        eff_ns,
+                        res_name,
+                        stage=f"externalsecret:{eff_ns}/{res_name}",
+                    )
+                    es_ok, es_detail = condition_summary(obj)
+                    if not es_ok:
+                        raise RolloutCheckPending(f"externalsecret:{eff_ns}/{res_name}", es_detail)
+                    verified_children.append(f"ExternalSecret/{eff_ns}/{res_name}")
+                elif res_kind == "OCIRepository" and res_group == "source.toolkit.fluxcd.io":
+                    obj = kubectl_get_json(
+                        kubectl_bin,
+                        "ocirepository.source.toolkit.fluxcd.io",
+                        eff_ns,
+                        res_name,
+                        stage=f"ocirepository:{eff_ns}/{res_name}",
+                    )
+                    oci_ok, oci_detail = condition_summary(obj)
+                    if not oci_ok:
+                        raise RolloutCheckPending(f"ocirepository:{eff_ns}/{res_name}", oci_detail)
+                    art_rev = ((obj.get("status") or {}).get("artifact") or {}).get("revision")
+                    if not art_rev:
+                        raise RolloutCheckPending(f"ocirepository:{eff_ns}/{res_name}", "artifact revision missing")
+                    verified_children.append(f"OCIRepository/{eff_ns}/{res_name} ({art_rev})")
+                elif res_kind == "HelmRelease" and res_group == "helm.toolkit.fluxcd.io":
+                    obj = kubectl_get_json(
+                        kubectl_bin,
+                        "helmrelease.helm.toolkit.fluxcd.io",
+                        eff_ns,
+                        res_name,
+                        stage=f"helmrelease:{eff_ns}/{res_name}",
+                    )
+                    hr_ok, hr_detail = condition_summary(obj)
+                    if not hr_ok:
+                        raise RolloutCheckPending(f"helmrelease:{eff_ns}/{res_name}", hr_detail)
+                    spec = obj.get("spec") or {}
+                    release_name = str(spec.get("releaseName") or res_name)
+                    target_ns = str(spec.get("targetNamespace") or eff_ns)
+                    verified_children.append(f"HelmRelease/{eff_ns}/{res_name}")
+                    verified_children.extend(
+                        verify_helmrelease_workloads(
+                            kubectl_bin, target_ns, res_name, release_name, seen_workloads
+                        )
+                    )
+                elif res_kind == "Deployment" and res_group == "apps":
+                    key = ("deployments", eff_ns, res_name)
+                    if key not in seen_workloads:
+                        seen_workloads.add(key)
+                        obj = kubectl_get_json(
+                            kubectl_bin, "deployment", eff_ns, res_name, stage=f"deployment:{eff_ns}/{res_name}"
+                        )
+                        verified_children.append(verify_deployment(kubectl_bin, eff_ns, obj))
+                elif res_kind == "StatefulSet" and res_group == "apps":
+                    key = ("statefulsets", eff_ns, res_name)
+                    if key not in seen_workloads:
+                        seen_workloads.add(key)
+                        obj = kubectl_get_json(
+                            kubectl_bin, "statefulset", eff_ns, res_name, stage=f"statefulset:{eff_ns}/{res_name}"
+                        )
+                        verified_children.append(verify_statefulset(kubectl_bin, eff_ns, obj))
+                elif res_kind == "DaemonSet" and res_group == "apps":
+                    key = ("daemonsets", eff_ns, res_name)
+                    if key not in seen_workloads:
+                        seen_workloads.add(key)
+                        obj = kubectl_get_json(
+                            kubectl_bin, "daemonset", eff_ns, res_name, stage=f"daemonset:{eff_ns}/{res_name}"
+                        )
+                        verified_children.append(verify_daemonset(kubectl_bin, eff_ns, obj))
+                elif res_kind == "Job" and res_group == "batch":
+                    obj = kubectl_get_json(
+                        kubectl_bin, "job", eff_ns, res_name, stage=f"job:{eff_ns}/{res_name}"
+                    )
+                    verified_children.append(verify_job(eff_ns, obj))
+                elif res_kind == "HTTPRoute" and res_group == "gateway.networking.k8s.io":
+                    obj = kubectl_get_json(
+                        kubectl_bin,
+                        "httproute.gateway.networking.k8s.io",
+                        eff_ns,
+                        res_name,
+                        stage=f"httproute:{eff_ns}/{res_name}",
+                    )
+                    verified_children.append(verify_httproute(eff_ns, obj))
+
+        ks_results.append({
+            "name": target.name,
+            "namespace": target.namespace,
+            "lastAppliedRevision": applied_revision,
+            "verifiedResources": verified_children,
+        })
+
+    return {
+        "mode": "verified",
+        "commit": revision_checker.expected_sha if revision_checker else None,
+        "sourceRevision": source_revision,
+        "kustomizations": ks_results,
+    }
+
+
+def maybe_renew_maintenance(
+    *,
+    maintenance_bin: str,
+    maintenance_id: str | None,
+    ends_at: datetime | None,
+    duration: str,
+    state_file: str | None,
+) -> datetime | None:
+    if not maintenance_id or ends_at is None:
+        return ends_at
+    remaining = (ends_at - datetime.now(timezone.utc)).total_seconds()
+    if remaining > 600:
+        return ends_at
+    env = dict(os.environ)
+    if state_file:
+        env["MAINTENANCE_STATE_FILE"] = state_file
+    result = run_cmd(
+        [maintenance_bin, "renew", "--id", maintenance_id, "--duration", duration],
+        env=env,
+    )
+    if result.returncode != 0:
+        raise RolloutFatalError(
+            f"failed to renew maintenance silence {maintenance_id}: {result.stderr.strip()}"
+        )
+    try:
+        payload = json.loads(result.stdout)
+    except json.JSONDecodeError as exc:
+        raise RolloutFatalError(f"invalid JSON from cluster-maintenance renew: {exc}") from exc
+    if payload.get("silenceId") != maintenance_id or payload.get("state") != "active":
+        raise RolloutFatalError(
+            f"maintenance silence {maintenance_id} did not remain active on renew: {payload}"
+        )
+    new_ends = payload.get("endsAt")
+    if not isinstance(new_ends, str) or not new_ends:
+        raise RolloutFatalError("cluster-maintenance renew did not return endsAt")
+    return parse_iso_utc(new_ends)
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parse_args(argv)
+    if args.timeout < 1 or args.interval < 1:
+        print("verify-rollout: --timeout and --interval must be >= 1", file=sys.stderr)
+        return 2
+    if args.commit and not _SHA40_RE.fullmatch(args.commit):
+        print(f"verify-rollout: --commit must be a 40-char lowercase hex SHA, got {args.commit!r}", file=sys.stderr)
+        return 2
+
+    kubectl_bin = os.environ.get("KUBECTL_BIN", "kubectl")
+    git_bin = os.environ.get("GIT_BIN", "git")
+    yq_bin = os.environ.get("YQ_BIN", "yq")
+    maintenance_bin = os.environ.get("CLUSTER_MAINTENANCE_BIN", str(SCRIPT_DIR / "cluster-maintenance"))
+    if os.environ.get("HOME_K8S_REPO_ROOT"):
+        repo_root = Path(os.environ["HOME_K8S_REPO_ROOT"]).resolve()
+    elif (Path.cwd() / "kubernetes" / "apps").is_dir():
+        repo_root = Path.cwd().resolve()
+    else:
+        repo_root = REPO_ROOT.resolve()
+
+    try:
+        changed_files = list(args.changed_file)
+        if not changed_files and args.commit and not args.app:
+            changed_files = get_changed_files_for_commit(args.commit, repo_root, git_bin)
+
+        classification = classify_changed_files(changed_files) if changed_files else None
+        if classification is not None and not classification.is_live and not args.app:
+            payload = {
+                "mode": "no-live-changes",
+                "commit": args.commit,
+                "kustomizations": [],
+            }
+            if args.json:
+                print(json.dumps(payload, indent=2))
+            else:
+                print(f"verify-rollout: commit {args.commit or '<unpinned>'} has no live Kubernetes/Talos changes")
+            return 0
+
+        if classification is not None and classification.talos_files and not args.allow_talos_notice:
+            talos_list = ", ".join(classification.talos_files)
+            print(
+                f"verify-rollout: commit touches Talos config ({talos_list}); "
+                "Flux does not apply Talos machine configs. Run task talos:diff, "
+                "task talos:apply, and task talos:health manually.",
+                file=sys.stderr,
+            )
+            if not any(p.startswith("kubernetes/") for p in classification.live_files) and not args.app:
+                return 3
+
+        targets = discover_kustomization_targets(
+            changed_files,
+            repo_root,
+            explicit_apps=args.app,
+            yq_bin=yq_bin,
+        )
+        if not targets:
+            if classification is not None and any(p.startswith("kubernetes/") for p in classification.live_files):
+                targets = [
+                    KustomizationTarget(
+                        name="cluster-apps",
+                        namespace="flux-system",
+                        target_namespace="flux-system",
+                        path="kubernetes/apps",
+                    )
+                ]
+            else:
+                print("verify-rollout: no Flux Kustomization targets found", file=sys.stderr)
+                return 2
+    except (ScopeError, RolloutFatalError) as exc:
+        print(f"verify-rollout: {exc}", file=sys.stderr)
+        return 1
+
+    revision_checker = RevisionChecker(args.commit, repo_root, git_bin) if args.commit else None
+    ends_at = parse_iso_utc(args.maintenance_ends_at) if args.maintenance_ends_at else None
+
+    deadline = time.monotonic() + args.timeout
+    last_stage = "init"
+    last_detail = "starting verification"
+
+    while True:
+        try:
+            ends_at = maybe_renew_maintenance(
+                maintenance_bin=maintenance_bin,
+                maintenance_id=args.maintenance_id,
+                ends_at=ends_at,
+                duration=args.maintenance_duration,
+                state_file=args.maintenance_state_file,
+            )
+            result = verify_once(
+                kubectl_bin=kubectl_bin,
+                targets=targets,
+                revision_checker=revision_checker,
+                source_name=args.source,
+                source_namespace=args.source_namespace,
+                namespace_override=args.namespace,
+            )
+        except RolloutFatalError as exc:
+            print(f"verify-rollout: {exc}", file=sys.stderr)
+            return 1
+        except RolloutCheckPending as pending:
+            last_stage = pending.stage
+            last_detail = pending.detail
+            if time.monotonic() >= deadline:
+                print(
+                    f"verify-rollout: timed out after {args.timeout}s at {last_stage}: {last_detail}",
+                    file=sys.stderr,
+                )
+                return 1
+            time.sleep(args.interval)
+            continue
+
+        if args.json:
+            print(json.dumps(result, indent=2))
+        else:
+            rev_label = result["commit"][:12] if result["commit"] else "unpinned"
+            print(f"verify-rollout: verified {len(result['kustomizations'])} Kustomization(s) at {rev_label}")
+            for ks in result["kustomizations"]:
+                resources = ", ".join(ks["verifiedResources"]) or "no child workloads"
+                print(f"  - {ks['namespace']}/{ks['name']} ({ks['lastAppliedRevision']}): {resources}")
+        return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

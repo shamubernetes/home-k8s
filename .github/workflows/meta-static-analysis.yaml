@@ -169,6 +169,7 @@ jobs:
         python scripts/tests/test-rustdesk-protocol.py
         python scripts/tests/test-deployment-tooling.py
         python scripts/tests/test-reconcile-app.py
+        python scripts/tests/test-verify-rollout.py
         python scripts/tests/test-verify-firecrawl-live.py
         python scripts/tests/test-talos-config-migration.py
 

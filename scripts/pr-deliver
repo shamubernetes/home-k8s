@@ -1,21 +1,39 @@
 #!/usr/bin/env python3
-"""Watch one PR head to completion and optionally merge it with an explicit repo."""
+"""Watch one PR head and safely merge + verify live cluster rollouts."""
 from __future__ import annotations
 
 import argparse
 import fcntl
+import json
 import os
+from pathlib import Path
 import re
 import subprocess
 import sys
 import tempfile
 import time
-from pathlib import Path
+from typing import Any
+
+SCRIPT_DIR = Path(__file__).resolve().parent
+REPO_ROOT = SCRIPT_DIR.parent
+sys.path.insert(0, str(SCRIPT_DIR))
+
+from lib.rollout_scope import (  # noqa: E402
+    ScopeError,
+    build_maintenance_scope,
+    classify_changed_files,
+    discover_kustomization_targets,
+)
+
+_SHA40_RE = re.compile(r"^[0-9a-f]{40}$")
 
 
 def parser() -> argparse.ArgumentParser:
     value = argparse.ArgumentParser(
-        description="Watch required PR checks, following superseded head revisions"
+        description=(
+            "Watch required PR checks, enforce high-risk approval gates, wrap live merges "
+            "with bounded cluster-maintenance windows, and verify exact-revision Flux rollouts."
+        )
     )
     value.add_argument("pr", help="pull request number or URL")
     value.add_argument("--repo", help="GitHub repository as owner/name")
@@ -24,23 +42,57 @@ def parser() -> argparse.ArgumentParser:
     delivery.add_argument(
         "--merge",
         action="store_true",
-        help="enable policy-safe auto-merge and wait until the PR is merged",
+        help="merge exact verified head (wrapping live cluster changes with maintenance + rollout verification)",
     )
     delivery.add_argument(
         "--auto",
         action="store_true",
-        help="enable GitHub auto-merge after checks pass, then return",
+        help="arm GitHub auto-merge for non-live PRs only (rejected for live cluster changes)",
     )
     value.add_argument("--merge-timeout", type=int, default=900)
+    value.add_argument("--verify-timeout", type=int, default=900)
     value.add_argument("--keep-branch", action="store_true")
+    value.add_argument(
+        "--approve-high-risk",
+        action="store_true",
+        help="acknowledge explicit owner approval for platform/Talos/destructive changes",
+    )
+    value.add_argument(
+        "--maintenance-duration",
+        default="30m",
+        help="bounded maintenance lease duration for live merges (default: 30m)",
+    )
+    value.add_argument(
+        "--maintenance-state-file",
+        help="override isolated per-PR MAINTENANCE_STATE_FILE path",
+    )
+    value.add_argument(
+        "--allow-active-alert",
+        action="append",
+        default=[],
+        help="repeatable exact baseline alert selector forwarded to cluster-maintenance begin",
+    )
+    value.add_argument(
+        "--independent-silence",
+        action="append",
+        default=[],
+        help="repeatable exact concurrent silence ID forwarded to cluster-maintenance begin",
+    )
     return value
 
 
-def run(gh: str, arguments: list[str], *, capture: bool = False) -> subprocess.CompletedProcess[str]:
+def run(
+    binary: str,
+    arguments: list[str],
+    *,
+    capture: bool = False,
+    env: dict[str, str] | None = None,
+) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        [gh, *arguments],
+        [binary, *arguments],
         check=False,
         text=True,
+        env=env,
         stdout=subprocess.PIPE if capture else None,
         stderr=subprocess.PIPE if capture else None,
     )
@@ -54,15 +106,160 @@ def value(gh: str, arguments: list[str]) -> str:
     return completed.stdout.strip()
 
 
-def main() -> int:
-    args = parser().parse_args()
+def resolve_repo_root() -> Path:
+    if os.environ.get("HOME_K8S_REPO_ROOT"):
+        return Path(os.environ["HOME_K8S_REPO_ROOT"]).resolve()
+    if (Path.cwd() / "kubernetes" / "apps").is_dir():
+        return Path.cwd().resolve()
+    return REPO_ROOT.resolve()
+
+
+def resolve_maintenance_env(state_file: Path) -> dict[str, str]:
+    env = dict(os.environ)
+    env["MAINTENANCE_STATE_FILE"] = str(state_file)
+    if not env.get("MAINTENANCE_KUBECONFIG"):
+        kubeconfig = env.get("KUBECONFIG", "")
+        if kubeconfig and ":" not in kubeconfig and Path(kubeconfig).is_file():
+            env["MAINTENANCE_KUBECONFIG"] = kubeconfig
+        else:
+            default_kc = Path.home() / ".kube" / "config"
+            if default_kc.is_file():
+                env["MAINTENANCE_KUBECONFIG"] = str(default_kc)
+    if env.get("MAINTENANCE_KUBECONFIG") and not env.get("KUBECONFIG"):
+        env["KUBECONFIG"] = env["MAINTENANCE_KUBECONFIG"]
+    return env
+
+
+def fetch_pr_metadata(gh: str, pr: str, repo: str) -> dict[str, Any]:
+    raw = value(gh, ["pr", "view", pr, "--repo", repo, "--json", "number,title,headRefOid,files"])
+    data = json.loads(raw)
+    if not isinstance(data, dict):
+        raise RuntimeError("unexpected gh pr view JSON payload")
+    return data
+
+
+def fetch_pr_diff(gh: str, pr: str, repo: str) -> str:
+    completed = run(gh, ["pr", "diff", pr, "--repo", repo], capture=True)
+    if completed.returncode:
+        sys.stderr.write(completed.stderr)
+        raise RuntimeError(f"gh pr diff failed for {repo}#{pr}")
+    return completed.stdout
+
+
+def wait_for_merge_commit(gh: str, pr: str, repo: str, expected_head: str, interval: int, timeout: int) -> str:
+    deadline = time.monotonic() + timeout
+    while True:
+        raw = value(gh, ["pr", "view", pr, "--repo", repo, "--json", "state,headRefOid,mergeCommit"])
+        data = json.loads(raw)
+        state = data.get("state")
+        current_head = data.get("headRefOid")
+        merge_commit = (data.get("mergeCommit") or {}).get("oid")
+        if state == "MERGED":
+            if not isinstance(merge_commit, str) or not _SHA40_RE.fullmatch(merge_commit):
+                raise RuntimeError(f"merged PR {repo}#{pr} did not report a valid 40-char mergeCommit.oid")
+            return merge_commit
+        if state != "OPEN":
+            raise RuntimeError(f"PR entered unexpected state {state}")
+        if current_head != expected_head:
+            raise RuntimeError(
+                f"PR head changed after merge was requested: {expected_head[:12]} -> {str(current_head)[:12]}"
+            )
+        if time.monotonic() >= deadline:
+            raise RuntimeError(f"timed out waiting for {repo}#{pr} to merge")
+        time.sleep(interval)
+
+
+def begin_maintenance(
+    *,
+    maintenance_bin: str,
+    kubectl_bin: str,
+    repo_root: Path,
+    yq_bin: str,
+    pr_number: int,
+    pr_title: str,
+    changed_files: list[str],
+    is_namespace_scoped: bool,
+    duration: str,
+    allow_active_alerts: list[str],
+    independent_silences: list[str],
+    env: dict[str, str],
+) -> tuple[dict[str, Any], Path | None]:
+    scope_file: Path | None = None
+    begin_args = [
+        "begin",
+        "--reason",
+        f"PR #{pr_number}: {pr_title[:120]}",
+        "--duration",
+        duration,
+    ]
+
+    if is_namespace_scoped:
+        targets = discover_kustomization_targets(changed_files, repo_root, yq_bin=yq_bin)
+        if not targets:
+            raise ScopeError(f"could not derive Flux Kustomization targets for PR #{pr_number}")
+        ks_proc = run(
+            kubectl_bin,
+            ["-n", "flux-system", "get", "kustomizations.kustomize.toolkit.fluxcd.io", "-o", "json"],
+            capture=True,
+            env=env,
+        )
+        if ks_proc.returncode != 0:
+            raise ScopeError(
+                f"failed to list live Flux Kustomizations for scope derivation: {ks_proc.stderr.strip()}"
+            )
+        live_items = json.loads(ks_proc.stdout).get("items") or []
+        scope = build_maintenance_scope(targets, live_items)
+        fd, raw_path = tempfile.mkstemp(prefix=f"home-k8s-pr-{pr_number}-scope-", suffix=".json")
+        os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            json.dump(scope, stream)
+        scope_file = Path(raw_path)
+        begin_args.extend(["--scope-file", str(scope_file)])
+
+    for alert in allow_active_alerts:
+        begin_args.extend(["--allow-active-alert", alert])
+    for silence in independent_silences:
+        begin_args.extend(["--independent-silence", silence])
+
+    proc = run(maintenance_bin, begin_args, capture=True, env=env)
+    if proc.returncode != 0:
+        if scope_file is not None:
+            scope_file.unlink(missing_ok=True)
+        sys.stderr.write(proc.stderr)
+        raise RuntimeError(f"cluster-maintenance begin refused PR #{pr_number}; aborting before merge")
+    try:
+        payload = json.loads(proc.stdout)
+    except json.JSONDecodeError as exc:
+        if scope_file is not None:
+            scope_file.unlink(missing_ok=True)
+        raise RuntimeError(f"invalid JSON from cluster-maintenance begin: {exc}") from exc
+    if payload.get("state") != "active" or not payload.get("silenceId") or not payload.get("endsAt"):
+        if scope_file is not None:
+            scope_file.unlink(missing_ok=True)
+        raise RuntimeError(f"cluster-maintenance begin did not return an active silence: {payload}")
+    return payload, scope_file
+
+
+def end_maintenance(maintenance_bin: str, silence_id: str, env: dict[str, str]) -> subprocess.CompletedProcess[str]:
+    return run(maintenance_bin, ["end", "--id", silence_id], capture=True, env=env)
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parser().parse_args(argv)
     if args.interval < 1:
         print("--interval must be at least one second", file=sys.stderr)
         return 2
-    if args.merge_timeout < 1:
-        print("--merge-timeout must be at least one second", file=sys.stderr)
+    if args.merge_timeout < 1 or args.verify_timeout < 1:
+        print("--merge-timeout and --verify-timeout must be at least one second", file=sys.stderr)
         return 2
+
     gh = os.environ.get("GH_BIN", "gh")
+    kubectl_bin = os.environ.get("KUBECTL_BIN", "kubectl")
+    yq_bin = os.environ.get("YQ_BIN", "yq")
+    maintenance_bin = os.environ.get("CLUSTER_MAINTENANCE_BIN", str(SCRIPT_DIR / "cluster-maintenance"))
+    verify_bin = os.environ.get("VERIFY_ROLLOUT_BIN", str(SCRIPT_DIR / "verify-rollout"))
+    repo_root = resolve_repo_root()
+
     try:
         repo = args.repo or value(gh, ["repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"])
     except RuntimeError as exc:
@@ -115,14 +312,84 @@ def main() -> int:
                 print(exc, file=sys.stderr)
                 return 1
             if after != before:
-                print(f"PR head changed from {before[:12]} to {after[:12]}; discarding stale check result", file=sys.stderr)
+                print(
+                    f"PR head changed from {before[:12]} to {after[:12]}; discarding stale check result",
+                    file=sys.stderr,
+                )
                 continue
             if checks.returncode:
                 return checks.returncode
             break
 
-        if args.merge or args.auto:
-            merge = [
+        if not (args.merge or args.auto):
+            return 0
+
+        try:
+            pr_meta = fetch_pr_metadata(gh, args.pr, repo)
+        except (RuntimeError, json.JSONDecodeError) as exc:
+            print(f"pr-deliver: {exc}", file=sys.stderr)
+            return 1
+
+        if pr_meta.get("headRefOid") != after:
+            print(
+                f"pr-deliver: PR head moved from {after[:12]} to {str(pr_meta.get('headRefOid'))[:12]} before merge; aborting",
+                file=sys.stderr,
+            )
+            return 1
+
+        pr_number = int(pr_meta.get("number") or 0) or args.pr
+        pr_title = str(pr_meta.get("title") or f"PR #{pr_number}")
+        changed_files = [
+            str(entry["path"])
+            for entry in (pr_meta.get("files") or [])
+            if isinstance(entry, dict) and entry.get("path")
+        ]
+        diff_text = None
+        if any(path.startswith("kubernetes/") for path in changed_files):
+            try:
+                diff_text = fetch_pr_diff(gh, args.pr, repo)
+            except RuntimeError as exc:
+                print(f"pr-deliver: {exc}", file=sys.stderr)
+                return 1
+
+        classification = classify_changed_files(changed_files, diff_text=diff_text)
+
+        if classification.requires_approval and not args.approve_high_risk:
+            print(
+                f"pr-deliver: refusing unattended merge of {repo}#{pr_number}; high-risk changes require owner approval:",
+                file=sys.stderr,
+            )
+            for reason in classification.high_risk_reasons:
+                print(f"  - {reason}", file=sys.stderr)
+            print("Re-run with --approve-high-risk after explicit owner approval.", file=sys.stderr)
+            return 3
+
+        if args.auto:
+            if classification.is_live:
+                print(
+                    f"pr-deliver: refusing --auto for live-affecting PR {repo}#{pr_number}; "
+                    "use --merge so cluster-maintenance and post-merge rollout verification wrap the live rollout.",
+                    file=sys.stderr,
+                )
+                return 2
+            merge_cmd = [
+                "pr",
+                "merge",
+                args.pr,
+                "--repo",
+                repo,
+                "--squash",
+                "--match-head-commit",
+                after,
+                "--auto",
+            ]
+            if not args.keep_branch:
+                merge_cmd.append("--delete-branch")
+            return run(gh, merge_cmd).returncode
+
+        # --merge path
+        if not classification.is_live:
+            merge_cmd = [
                 "pr",
                 "merge",
                 args.pr,
@@ -132,53 +399,142 @@ def main() -> int:
                 "--match-head-commit",
                 after,
             ]
-            merge.append("--auto")
             if not args.keep_branch:
-                merge.append("--delete-branch")
-            merge_result = run(gh, merge)
-            if merge_result.returncode or args.auto:
+                merge_cmd.append("--delete-branch")
+            merge_result = run(gh, merge_cmd)
+            if merge_result.returncode:
                 return merge_result.returncode
+            try:
+                merge_sha = wait_for_merge_commit(gh, args.pr, repo, after, args.interval, args.merge_timeout)
+            except RuntimeError as exc:
+                print(f"pr-deliver: {exc}", file=sys.stderr)
+                return 1
+            print(
+                f"merged {repo}#{pr_number} at {merge_sha[:12]} (no live cluster changes; maintenance skipped)",
+                flush=True,
+            )
+            return 0
 
-            deadline = time.monotonic() + args.merge_timeout
-            while time.monotonic() < deadline:
-                try:
-                    state_and_head = value(
-                        gh,
-                        [
-                            "pr",
-                            "view",
-                            args.pr,
-                            "--repo",
-                            repo,
-                            "--json",
-                            "state,headRefOid",
-                            "--jq",
-                            '"\\(.state) \\(.headRefOid)"',
-                        ],
-                    )
-                except RuntimeError as exc:
-                    print(exc, file=sys.stderr)
-                    return 1
-                state_parts = state_and_head.split(maxsplit=1)
-                if len(state_parts) != 2:
-                    print(f"unexpected gh pr view output: {state_and_head!r}", file=sys.stderr)
-                    return 1
-                state, current_head = state_parts
-                if state == "MERGED":
-                    print(f"merged {repo}#{args.pr} at {current_head[:12]}", flush=True)
-                    return 0
-                if state != "OPEN":
-                    print(f"PR entered unexpected state {state}", file=sys.stderr)
-                    return 1
-                if current_head != after:
-                    print(
-                        f"PR head changed after auto-merge was armed: {after[:12]} -> {current_head[:12]}",
-                        file=sys.stderr,
-                    )
-                    return 1
-                time.sleep(args.interval)
-            print(f"timed out waiting for {repo}#{args.pr} to merge", file=sys.stderr)
+        # Live-affecting --merge path: maintenance begin -> exact-head merge -> verify-rollout -> maintenance end
+        state_file = (
+            Path(args.maintenance_state_file).expanduser()
+            if args.maintenance_state_file
+            else Path.home() / ".local" / "state" / "home-k8s" / f"pr-{pr_number}-maintenance.json"
+        )
+        state_file.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        maint_env = resolve_maintenance_env(state_file)
+
+        scope_file: Path | None = None
+        try:
+            window, scope_file = begin_maintenance(
+                maintenance_bin=maintenance_bin,
+                kubectl_bin=kubectl_bin,
+                repo_root=repo_root,
+                yq_bin=yq_bin,
+                pr_number=int(pr_number) if str(pr_number).isdigit() else 0,
+                pr_title=pr_title,
+                changed_files=changed_files,
+                is_namespace_scoped=classification.is_namespace_scoped,
+                duration=args.maintenance_duration,
+                allow_active_alerts=args.allow_active_alert,
+                independent_silences=args.independent_silence,
+                env=maint_env,
+            )
+        except (RuntimeError, ScopeError, json.JSONDecodeError) as exc:
+            print(f"pr-deliver: {exc}", file=sys.stderr)
             return 1
+        finally:
+            if scope_file is not None:
+                scope_file.unlink(missing_ok=True)
+
+        silence_id = str(window["silenceId"])
+        ends_at = str(window["endsAt"])
+        print(
+            f"maintenance active: silence={silence_id} endsAt={ends_at} "
+            f"scope={'namespace' if classification.is_namespace_scoped else 'cluster-wide'}",
+            flush=True,
+        )
+
+        merge_cmd = [
+            "pr",
+            "merge",
+            args.pr,
+            "--repo",
+            repo,
+            "--squash",
+            "--match-head-commit",
+            after,
+        ]
+        if not args.keep_branch:
+            merge_cmd.append("--delete-branch")
+
+        merge_result = run(gh, merge_cmd)
+        if merge_result.returncode:
+            cleanup = end_maintenance(maintenance_bin, silence_id, maint_env)
+            if cleanup.returncode != 0:
+                print(
+                    f"pr-deliver: merge failed AND failed to end unused silence {silence_id}: {cleanup.stderr.strip()}",
+                    file=sys.stderr,
+                )
+            else:
+                print(f"pr-deliver: merge failed; released unused silence {silence_id}", file=sys.stderr)
+            return merge_result.returncode
+
+        try:
+            merge_sha = wait_for_merge_commit(gh, args.pr, repo, after, args.interval, args.merge_timeout)
+        except RuntimeError as exc:
+            print(
+                f"pr-deliver: {exc} (silence {silence_id} remains active until {ends_at}; state: {state_file})",
+                file=sys.stderr,
+            )
+            return 1
+
+        print(f"merged {repo}#{pr_number} at {merge_sha}; verifying live Flux rollout...", flush=True)
+
+        verify_args = [
+            "--commit",
+            merge_sha,
+            "--timeout",
+            str(args.verify_timeout),
+            "--interval",
+            str(args.interval),
+            "--maintenance-id",
+            silence_id,
+            "--maintenance-ends-at",
+            ends_at,
+            "--maintenance-duration",
+            args.maintenance_duration,
+            "--maintenance-state-file",
+            str(state_file),
+        ]
+        for path in changed_files:
+            verify_args.extend(["--changed-file", path])
+
+        verify_result = run(verify_bin, verify_args, env=maint_env)
+        if verify_result.returncode != 0:
+            print(
+                f"pr-deliver: post-merge verification FAILED for {repo}#{pr_number} ({merge_sha}). "
+                f"Silence {silence_id} left bounded until {ends_at} (state: {state_file}) for rollback or expiry.",
+                file=sys.stderr,
+            )
+            return verify_result.returncode
+
+        close_result = end_maintenance(maintenance_bin, silence_id, maint_env)
+        if close_result.returncode != 0:
+            sys.stderr.write(close_result.stderr)
+            print(
+                f"pr-deliver: rollout converged at {merge_sha}, but cluster-maintenance end REFUSED "
+                f"to close silence {silence_id} (likely an active warning/critical alert). "
+                f"Investigate alerts or let silence expire at {ends_at} (state: {state_file}).",
+                file=sys.stderr,
+            )
+            return close_result.returncode
+
+        print(
+            f"delivered {repo}#{pr_number} at {merge_sha}: Flux converged, workloads healthy, "
+            f"and maintenance silence {silence_id} closed cleanly.",
+            flush=True,
+        )
         return 0
     finally:
         fcntl.flock(lock, fcntl.LOCK_UN)

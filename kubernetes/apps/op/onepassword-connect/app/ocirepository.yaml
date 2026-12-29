@@ -10,6 +10,7 @@ spec:
   url: oci://ghcr.io/1password/connect
   ref:
     tag: 2.4.4
+    digest: sha256:d1a38ee92099808c4430fea416354e5650a106fbcb464ef52ac3a54cc922e05e
   layerSelector:
     mediaType: application/vnd.cncf.helm.chart.content.v1.tar+gzip
     operation: copy

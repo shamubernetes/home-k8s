@@ -67,7 +67,7 @@ def load_expected_firecrawl_pin() -> tuple[str, str]:
     text = MANIFEST.read_text(encoding="utf-8")
     version_match = re.search(r"^\s*tag:\s*(\S+)\s*$", text, flags=re.MULTILINE)
     digest_match = re.search(
-        r"^\s*#\s*firecrawl-oci-digest:\s*(sha256:[0-9a-f]{64})\s*$",
+        r"^\s*digest:\s*(sha256:[0-9a-f]{64})\s*$",
         text,
         flags=re.MULTILINE,
     )
@@ -106,7 +106,7 @@ class VerifyFirecrawlLiveTests(unittest.TestCase):
                     "FAKE_KUBECTL_LOG": str(kubectl_log),
                     "FAKE_CURL_LOG": str(curl_log),
                     "FAKE_GIT_REV": git_rev,
-                    "FAKE_OCI_REV": oci_rev if oci_rev is not None else f"{self.version}@{self.digest}",
+                    "FAKE_OCI_REV": oci_rev if oci_rev is not None else self.digest,
                     "FAKE_CHART_VERSION": chart_version if chart_version is not None else self.version,
                     "FAKE_BUNDLED_PRESENT": bundled_present,
                     "FAKE_HTTP_STATUS": http_status,
@@ -154,6 +154,11 @@ class VerifyFirecrawlLiveTests(unittest.TestCase):
         self.assertIn("rabbitmq.database.svc.cluster.local", exec_calls[0]["stdin"])
         self.assertEqual(len(curl_calls), 1)
         self.assertEqual(curl_calls[0][-1], "https://firecrawl.thezoo.house")
+
+    def test_passes_with_tag_and_digest_oci_revision(self) -> None:
+        res, _, _ = self.run_script([], oci_rev=f"{self.version}@{self.digest}")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn(f"Firecrawl {self.version} verified live at {self.digest}", res.stdout)
 
     def test_rejects_mismatched_oci_digest(self) -> None:
         wrong_digest = "sha256:" + "0" * 64

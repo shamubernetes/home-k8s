@@ -8,8 +8,8 @@ if [[ -n $expected_git_revision && ! $expected_git_revision =~ ^[0-9a-f]{40}$ ]]
   printf 'invalid expected Git revision: %s\n' "$expected_git_revision" >&2
   exit 2
 fi
-version=$(awk '$1 == "tag:" {print $2; exit}' "$manifest")
-digest=$(sed -n 's/^[[:space:]]*# firecrawl-oci-digest: //p' "$manifest")
+version=$(yq -er '.spec.ref.tag' "$manifest")
+digest=$(yq -er '.spec.ref.digest' "$manifest")
 [[ -n $version && $digest =~ ^sha256:[[:xdigit:]]{64}$ ]] || {
   printf 'Firecrawl OCI version or expected digest is missing\n' >&2
   exit 1
@@ -30,7 +30,7 @@ fi
 kubectl -n flux-system wait --for=condition=Ready kustomization/firecrawl --timeout=1200s
 kubectl -n tools wait --for=condition=Ready ocirepository/firecrawl --timeout=600s
 source_revision=$(kubectl -n tools get ocirepository firecrawl -o jsonpath='{.status.artifact.revision}')
-[[ $source_revision == "${version}@${digest}" ]] || {
+[[ $source_revision == "$digest" || $source_revision == "${version}@${digest}" ]] || {
   printf 'unexpected Firecrawl source revision: %s\n' "$source_revision" >&2
   exit 1
 }

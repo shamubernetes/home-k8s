@@ -20,20 +20,29 @@ digest=$2
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 manifest=${FIRECRAWL_OCI_MANIFEST:-"$root/kubernetes/apps/tools/firecrawl/app/ocirepository.yaml"}
 repository=ghcr.io/shamubernetes/charts/firecrawl
-tmp=$(mktemp -d -t hermes-firecrawl-promotion-XXXXXX)
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/hermes-firecrawl-promotion.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 
-pull_output=$(helm pull "oci://${repository}" --version "$version" --destination "$tmp" 2>&1)
+if ! pull_output=$(helm pull "oci://${repository}@${digest}" --destination "$tmp" 2>&1); then
+  printf '%s\n' "$pull_output" >&2
+  exit 1
+fi
 printf '%s\n' "$pull_output"
-actual_digest=$(grep -Eo 'sha256:[[:xdigit:]]{64}' <<<"$pull_output" | tail -n 1)
+actual_digest=$(grep -Eo 'sha256:[[:xdigit:]]{64}' <<<"$pull_output" | tail -n 1 || true)
 [[ $actual_digest == "$digest" ]] || {
   printf 'published digest mismatch: expected %s, got %s\n' "$digest" "${actual_digest:-none}" >&2
   exit 1
 }
 
-package="$tmp/firecrawl-${version}.tgz"
-[[ -s $package ]] || { printf 'Helm did not download %s\n' "$package" >&2; exit 1; }
-chart_version=$(tar -xOf "$package" firecrawl/Chart.yaml | awk '$1 == "version:" {print $2; exit}')
+shopt -s nullglob
+packages=("$tmp"/*.tgz)
+shopt -u nullglob
+(( ${#packages[@]} == 1 )) && [[ -s ${packages[0]} ]] || {
+  printf 'Helm did not download a single chart package into %s\n' "$tmp" >&2
+  exit 1
+}
+package=${packages[0]}
+chart_version=$(tar -xOf "$package" firecrawl/Chart.yaml | yq -er '.version')
 [[ $chart_version == "$version" ]] || {
   printf 'chart metadata version mismatch: expected %s, got %s\n' "$version" "$chart_version" >&2
   exit 1
@@ -50,19 +59,42 @@ import sys
 
 path = pathlib.Path(sys.argv[1])
 version, digest = sys.argv[2:]
-lines = path.read_text().splitlines()
-tag_indexes = [index for index, line in enumerate(lines) if line.lstrip().startswith('tag: ')]
+lines = [
+    line for line in path.read_text().splitlines()
+    if not line.lstrip().startswith('# firecrawl-oci-digest:')
+]
+ref_indexes = [i for i, line in enumerate(lines) if line.strip() == 'ref:']
+if len(ref_indexes) != 1:
+    raise SystemExit('expected exactly one Firecrawl OCI ref block')
+ref_index = ref_indexes[0]
+ref_indent = len(lines[ref_index]) - len(lines[ref_index].lstrip())
+block_end = ref_index + 1
+while block_end < len(lines):
+    raw = lines[block_end]
+    if raw.strip() and (len(raw) - len(raw.lstrip())) <= ref_indent:
+        break
+    block_end += 1
+
+tag_indexes = [
+    i for i in range(ref_index + 1, block_end)
+    if lines[i].lstrip().startswith('tag:')
+]
 if len(tag_indexes) != 1:
     raise SystemExit('expected exactly one Firecrawl OCI tag')
 index = tag_indexes[0]
 indent = lines[index][:-len(lines[index].lstrip())]
-digest_line = f'{indent}# firecrawl-oci-digest: {digest}'
-if index > 0 and lines[index - 1].lstrip().startswith('# firecrawl-oci-digest:'):
-    lines[index - 1] = digest_line
-else:
-    lines.insert(index, digest_line)
-    index += 1
 lines[index] = f'{indent}tag: {version}'
+digest_indexes = [
+    i for i in range(ref_index + 1, block_end)
+    if lines[i].startswith(f'{indent}digest:')
+]
+if len(digest_indexes) > 1:
+    raise SystemExit('expected at most one Firecrawl OCI digest')
+digest_line = f'{indent}digest: {digest}'
+if digest_indexes:
+    lines[digest_indexes[0]] = digest_line
+else:
+    lines.insert(index + 1, digest_line)
 path.write_text('\n'.join(lines) + '\n')
 PY
 

@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Synthetic fixtures for the Talos 1.14 config migration boundary."""
+import json
+import os
 import pathlib
+import stat
 import subprocess
 import tempfile
 import unittest
@@ -8,6 +11,7 @@ import unittest
 from lib.test_helpers import REPO_ROOT as ROOT, load_script_module, load_yaml_docs
 
 APPEND = ROOT / "scripts/append-talos-config-documents"
+RENDER = ROOT / "scripts/talos-render-configs"
 guard = load_script_module("guard", ROOT / "scripts/require-talos-config-version")
 
 BASE = """version: v1alpha1
@@ -93,6 +97,335 @@ class VersionTests(unittest.TestCase):
         for tag in ["v1.14.0-beta.1", "v1.15.0"]:
             with self.subTest(tag=tag), self.assertRaises(ValueError):
                 guard.require_server(f"Server:\n Tag: {tag}\n", "v1.14.0")
+
+
+def _write_executable(path: pathlib.Path, content: str) -> pathlib.Path:
+    path.write_text(content, encoding="utf-8")
+    path.chmod(path.stat().st_mode | stat.S_IXUSR)
+    return path
+
+
+def _clean_env(bin_dir: pathlib.Path, **extra: str) -> dict[str, str]:
+    env = {
+        key: value
+        for key, value in os.environ.items()
+        if key not in {"BASH_ENV", "ENV", "TALOSCONFIG", "SOPS_AGE_KEY_FILE"}
+    }
+    env["PATH"] = f"{bin_dir}:{env['PATH']}"
+    env.update(extra)
+    return env
+
+
+class RenderConfigsTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = pathlib.Path(self.tmp.name)
+        self.bin_dir = self.root / "bin"
+        self.bin_dir.mkdir()
+        self.talos_dir = self.root / "talos"
+        patches = self.talos_dir / "patches/global"
+        patches.mkdir(parents=True)
+        (self.talos_dir / "talconfig.yaml").write_text("talosVersion: v1.14.0\n", encoding="utf-8")
+        (self.talos_dir / "talsecret.sops.yaml").write_text("enc: fixture\n", encoding="utf-8")
+        (patches / "containerd.yaml").write_text(
+            "apiVersion: v1alpha1\nkind: EtcFileConfig\nname: containerd.conf\ncontents: cri\n",
+            encoding="utf-8",
+        )
+        (patches / "nfs.yaml").write_text(
+            "apiVersion: v1alpha1\nkind: EtcFileConfig\nname: nfs.conf\ncontents: nfs\n",
+            encoding="utf-8",
+        )
+        self.secret = self.root / "secret.yaml"
+        self.secret.write_text("secret: fixture\n", encoding="utf-8")
+        self.age_key = self.root / "age.key"
+        self.age_key.write_text("AGE-SECRET-KEY-FIXTURE\n", encoding="utf-8")
+        self.log = self.root / "calls.jsonl"
+
+        _write_executable(
+            self.bin_dir / "talhelper",
+            f"""#!/usr/bin/env python3
+import json, os, pathlib, sys
+args = sys.argv[1:]
+with pathlib.Path(os.environ["FAKE_CALL_LOG"]).open("a", encoding="utf-8") as fh:
+    fh.write(json.dumps({{"tool": "talhelper", "args": args}}) + "\\n")
+if args and args[0] == "genconfig":
+    out_dir = pathlib.Path(args[args.index("--out-dir") + 1])
+    out_dir.mkdir(parents=True, exist_ok=True)
+    if os.environ.get("FAKE_TALHELPER_EMPTY") != "1":
+        (out_dir / "node.yaml").write_text({BASE!r}, encoding="utf-8")
+    raise SystemExit(0)
+raise SystemExit(2)
+""",
+        )
+        _write_executable(
+            self.bin_dir / "talosctl",
+            """#!/usr/bin/env python3
+import json, os, pathlib, sys
+args = sys.argv[1:]
+with pathlib.Path(os.environ["FAKE_CALL_LOG"]).open("a", encoding="utf-8") as fh:
+    fh.write(json.dumps({"tool": "talosctl", "args": args}) + "\\n")
+if args[:4] == ["validate", "--mode", "metal", "--strict"]:
+    raise SystemExit(0)
+raise SystemExit(2)
+""",
+        )
+        _write_executable(
+            self.bin_dir / "sops",
+            """#!/usr/bin/env python3
+import json, os, pathlib, sys
+args = sys.argv[1:]
+with pathlib.Path(os.environ["FAKE_CALL_LOG"]).open("a", encoding="utf-8") as fh:
+    fh.write(json.dumps({"tool": "sops", "args": args}) + "\\n")
+print("decrypted: fixture")
+""",
+        )
+
+    def read_calls(self):
+        if not self.log.exists():
+            return []
+        return [json.loads(line) for line in self.log.read_text(encoding="utf-8").splitlines()]
+
+    def test_render_configs_appends_documents_and_validates(self):
+        for case_id, extra_args in (("render", []), ("validate", ["--no-gitignore"])):
+            with self.subTest(case=case_id):
+                if self.log.exists():
+                    self.log.unlink()
+                out_dir = self.root / f"out-{case_id}"
+                result = subprocess.run(
+                    [
+                        str(RENDER),
+                        "--talos-dir",
+                        str(self.talos_dir),
+                        "--secret-file",
+                        str(self.secret),
+                        "--out-dir",
+                        str(out_dir),
+                        *extra_args,
+                    ],
+                    env=_clean_env(self.bin_dir, FAKE_CALL_LOG=str(self.log)),
+                    text=True,
+                    capture_output=True,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                calls = self.read_calls()
+                self.assertEqual(
+                    calls,
+                    [
+                        {
+                            "tool": "talhelper",
+                            "args": [
+                                "genconfig",
+                                "--config-file",
+                                str(self.talos_dir / "talconfig.yaml"),
+                                "--secret-file",
+                                str(self.secret),
+                                "--out-dir",
+                                str(out_dir),
+                                *extra_args,
+                            ],
+                        },
+                        {
+                            "tool": "talosctl",
+                            "args": [
+                                "validate",
+                                "--mode",
+                                "metal",
+                                "--strict",
+                                "--config",
+                                str(out_dir / "node.yaml"),
+                            ],
+                        },
+                    ],
+                )
+                docs = load_yaml_docs(out_dir / "node.yaml", eval_all=True)
+                self.assertEqual(
+                    [doc.get("name") for doc in docs[1:]],
+                    ["OtherPlugin", "containerd.conf", "nfs.conf"],
+                )
+
+    def test_render_configs_fails_on_empty_output(self):
+        out_dir = self.root / "out-empty"
+        result = subprocess.run(
+            [
+                str(RENDER),
+                "--talos-dir",
+                str(self.talos_dir),
+                "--secret-file",
+                str(self.secret),
+                "--out-dir",
+                str(out_dir),
+            ],
+            env=_clean_env(
+                self.bin_dir,
+                FAKE_CALL_LOG=str(self.log),
+                FAKE_TALHELPER_EMPTY="1",
+            ),
+            text=True,
+            capture_output=True,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(any(call["tool"] == "talosctl" for call in self.read_calls()))
+
+    def test_talos_render_task_runs_shared_pipeline_and_rejects_empty_output(self):
+        result = subprocess.run(
+            ["task", "-d", str(ROOT), "talos:render", f"TALOS_DIR={self.talos_dir}"],
+            cwd=ROOT,
+            env=_clean_env(
+                self.bin_dir,
+                FAKE_CALL_LOG=str(self.log),
+                SOPS_AGE_KEY_FILE=str(self.age_key),
+            ),
+            text=True,
+            capture_output=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        calls = self.read_calls()
+        self.assertEqual([call["tool"] for call in calls], ["sops", "talhelper", "talosctl"])
+        self.assertNotIn("--no-gitignore", calls[1]["args"])
+        docs = load_yaml_docs(self.talos_dir / "clusterconfig/node.yaml", eval_all=True)
+        self.assertEqual(
+            [doc.get("name") for doc in docs[1:]],
+            ["OtherPlugin", "containerd.conf", "nfs.conf"],
+        )
+
+        # Also verify talos:render fails non-zero when zero rendered configs exist.
+        (self.talos_dir / "clusterconfig/node.yaml").unlink()
+        self.log.unlink()
+        empty_res = subprocess.run(
+            ["task", "-d", str(ROOT), "talos:render", f"TALOS_DIR={self.talos_dir}"],
+            cwd=ROOT,
+            env=_clean_env(
+                self.bin_dir,
+                FAKE_CALL_LOG=str(self.log),
+                FAKE_TALHELPER_EMPTY="1",
+                SOPS_AGE_KEY_FILE=str(self.age_key),
+            ),
+            text=True,
+            capture_output=True,
+        )
+        self.assertNotEqual(empty_res.returncode, 0)
+        self.assertFalse(any(call["tool"] == "talosctl" for call in self.read_calls()))
+
+
+class TalosTaskPreconditionTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = pathlib.Path(self.tmp.name)
+        self.bin_dir = self.root / "bin"
+        self.bin_dir.mkdir()
+        self.talos_dir = self.root / "talos"
+        self.talos_dir.mkdir()
+        (self.talos_dir / "talconfig.yaml").write_text("talosVersion: v1.14.0\n", encoding="utf-8")
+        self.config = self.root / "node.yaml"
+        self.config.write_text("version: v1alpha1\n", encoding="utf-8")
+        self.talosconfig = self.root / "talosconfig"
+        self.talosconfig.write_text("context: test\n", encoding="utf-8")
+        self.log = self.root / "talosctl.jsonl"
+
+        _write_executable(
+            self.bin_dir / "talosctl",
+            """#!/usr/bin/env python3
+import json, os, pathlib, sys
+args = sys.argv[1:]
+with pathlib.Path(os.environ["FAKE_TALOSCTL_LOG"]).open("a", encoding="utf-8") as fh:
+    fh.write(json.dumps(args) + "\\n")
+if args[:1] == ["version"]:
+    tag = os.environ.get("FAKE_TALOS_SERVER_TAG", "v1.14.0")
+    print(f"Client:\\n\\tTag: v1.14.0\\nServer:\\n\\tTag: {tag}")
+    raise SystemExit(0)
+if args[:1] in (["apply-config"], ["validate"]):
+    raise SystemExit(0)
+raise SystemExit(2)
+""",
+        )
+
+    def read_calls(self):
+        if not self.log.exists():
+            return []
+        return [json.loads(line) for line in self.log.read_text(encoding="utf-8").splitlines()]
+
+    def run_task(self, task_name: str, *, config: pathlib.Path, talosconfig: pathlib.Path, server_tag: str = "v1.14.0", extra_args: list[str] | None = None):
+        if self.log.exists():
+            self.log.unlink()
+        return subprocess.run(
+            [
+                "task",
+                "-d",
+                str(ROOT),
+                task_name,
+                f"TALOS_DIR={self.talos_dir}",
+                "node=10.0.0.1",
+                f"config={config}",
+                *(extra_args or []),
+            ],
+            cwd=ROOT,
+            env=_clean_env(
+                self.bin_dir,
+                FAKE_TALOSCTL_LOG=str(self.log),
+                FAKE_TALOS_SERVER_TAG=server_tag,
+                TALOSCONFIG=str(talosconfig),
+            ),
+            text=True,
+            capture_output=True,
+        )
+
+    def test_diff_and_apply_reject_missing_config_before_talosctl(self):
+        missing = self.root / "missing.yaml"
+        for task_name in ("talos:diff", "talos:apply"):
+            with self.subTest(task=task_name):
+                res = self.run_task(task_name, config=missing, talosconfig=self.talosconfig)
+                self.assertNotEqual(res.returncode, 0)
+                self.assertIn("Rendered config not found", res.stderr)
+                self.assertEqual(self.read_calls(), [])
+
+    def test_diff_and_apply_reject_missing_talosconfig_before_talosctl(self):
+        missing = self.root / "missing-talosconfig"
+        for task_name in ("talos:diff", "talos:apply"):
+            with self.subTest(task=task_name):
+                res = self.run_task(task_name, config=self.config, talosconfig=missing)
+                self.assertNotEqual(res.returncode, 0)
+                self.assertIn("TALOSCONFIG must point to a valid Talos client config", res.stderr)
+                self.assertEqual(self.read_calls(), [])
+
+    def test_diff_and_apply_reject_older_server_version(self):
+        for task_name in ("talos:diff", "talos:apply"):
+            with self.subTest(task=task_name):
+                res = self.run_task(
+                    task_name,
+                    config=self.config,
+                    talosconfig=self.talosconfig,
+                    server_tag="v1.13.10",
+                )
+                self.assertNotEqual(res.returncode, 0)
+                self.assertIn("Upgrade this node to the target Talos version", res.stderr)
+                calls = self.read_calls()
+                self.assertEqual(len(calls), 1)
+                self.assertEqual(calls[0][:1], ["version"])
+
+    def test_diff_succeeds_when_shared_preconditions_pass(self):
+        res = self.run_task("talos:diff", config=self.config, talosconfig=self.talosconfig)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        calls = self.read_calls()
+        self.assertEqual(
+            calls,
+            [
+                ["version", "--nodes", "10.0.0.1", "--short"],
+                ["apply-config", "--nodes", "10.0.0.1", "--file", str(self.config), "--dry-run"],
+            ],
+        )
+
+    def test_apply_rejects_invalid_mode_before_talosctl(self):
+        res = self.run_task(
+            "talos:apply",
+            config=self.config,
+            talosconfig=self.talosconfig,
+            extra_args=["mode=invalid"],
+        )
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn("mode must be no-reboot, try, or staged", res.stderr)
+        self.assertEqual(self.read_calls(), [])
 
 
 if __name__ == "__main__":

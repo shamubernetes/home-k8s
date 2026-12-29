@@ -25,21 +25,14 @@ spec:
         - operator: Exists
       initContainers:
         - name: install-secondary-cni-plugins
-          image: docker.io/curlimages/curl:8.24.0@sha256:7e4453d5b75226300a567e6b7b865d8c0da503d1550bbf5cd57849d69c8d9d4c
+          image: ghcr.io/home-operations/cni-plugins:1.9.1@sha256:9215eb4c46b0b12cbc80a8adf8945e57370df2f9e02721ae58a3b4dbdd433382
           command:
-            - sh
+            - /bin/sh
             - -ec
           args:
             - |
-              archive=/tmp/cni-plugins.tgz
-              curl --fail --location --silent --show-error \
-                https://github.com/containernetworking/plugins/releases/download/v1.9.1/cni-plugins-linux-amd64-v1.9.1.tgz \
-                --output "$${archive}"
-              echo "b98f74a0f8522f0a83867178729c1aa70f2158f90c45a2ca8fa791db1c76b303  $${archive}" | sha256sum -c -
-              mkdir -p /tmp/cni-plugins
-              tar -xzf "$${archive}" -C /tmp/cni-plugins
               for plugin in vlan static tuning macvlan; do
-                cp "/tmp/cni-plugins/$${plugin}" "/host/opt/cni/bin/$${plugin}"
+                cp "/plugins/$${plugin}" "/host/opt/cni/bin/$${plugin}"
                 chmod 0755 "/host/opt/cni/bin/$${plugin}"
               done
           resources:
@@ -57,11 +50,11 @@ spec:
             capabilities:
               drop:
                 - ALL
+            seccompProfile:
+              type: RuntimeDefault
           volumeMounts:
             - name: cni-bin
               mountPath: /host/opt/cni/bin
-            - name: tmp
-              mountPath: /tmp
         - name: install-multus
           image: ghcr.io/k8snetworkplumbingwg/multus-cni:v4.3.2@sha256:82310e48db2eddf8c2329c1199d5693dc54532c773081a319bf19290a4ce6f73
           command:
@@ -118,5 +111,3 @@ spec:
           hostPath:
             path: /etc/cni/net.d
             type: DirectoryOrCreate
-        - name: tmp
-          emptyDir: {}

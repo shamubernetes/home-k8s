@@ -1,4 +1,4 @@
----
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/kubernetes/master/configmap-v1.json
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -9,11 +9,27 @@ data:
     set -eu
 
     # etcd Defragmentation Script for Talos Linux
-    # Discovers control-plane nodes and uses a pinned matching Talos client
-    # Exits with error if it cannot properly check etcd status
+    # Discovers control-plane nodes with kubectl, uses a pinned matching Talos
+    # client without runtime package downloads, defragments followers first
+    # (verifying health after each), and defragments the etcd leader last.
 
-    # Configuration
-    FRAG_THRESHOLD=25  # Defrag if fragmentation exceeds this percentage
+    FRAG_THRESHOLD=25
+    SETTLE_DELAY_SECONDS=10
+    HEALTH_RETRIES=5
+    HEALTH_RETRY_DELAY_SECONDS=2
+
+    umask 077
+
+    TALOSCONFIG="/tmp/talosconfig"
+    TALOSCTL="/tmp/talosctl"
+    KUBE_CACHE_DIR="/tmp/.kube-cache"
+    export TALOSCONFIG
+
+    cleanup() {
+        rm -f "$TALOSCONFIG" "$TALOSCTL"
+        rm -rf "$KUBE_CACHE_DIR"
+    }
+    trap cleanup EXIT
 
     echo "=========================================="
     echo "etcd Fragmentation Check & Defrag Script"
@@ -22,93 +38,71 @@ data:
     echo "Fragmentation threshold: $FRAG_THRESHOLD%"
     echo ""
 
-    # Install required tools
-    echo "Installing required tools..."
-    apk add --no-cache curl jq >/dev/null 2>&1
-    echo ""
-
-    # Build talosconfig from certificate components
-    echo "Building talosconfig from certificate components..."
-
     SECRETS_DIR="/var/run/secrets/talos"
     if [ ! -f "$SECRETS_DIR/ca" ] || [ ! -f "$SECRETS_DIR/crt" ] || [ ! -f "$SECRETS_DIR/key" ]; then
         echo "ERROR: Required certificate files not found in $SECRETS_DIR"
         exit 1
     fi
 
-    # Get control plane node IPs from Kubernetes API
     echo "Discovering control plane nodes..."
-    KUBE_TOKEN=$(cat /var/run/secrets/kubernetes.io/serviceaccount/token)
-    KUBE_CA=/var/run/secrets/kubernetes.io/serviceaccount/ca.crt
-    KUBE_API="https://kubernetes.default.svc"
-
-    # Get nodes with control-plane role using curl
-    NODES_JSON=$(curl -sS --cacert "$KUBE_CA" \
-        -H "Authorization: Bearer $KUBE_TOKEN" \
-        "$KUBE_API/api/v1/nodes?labelSelector=node-role.kubernetes.io/control-plane")
-
-    CONTROL_PLANE_NODES=$(echo "$NODES_JSON" | jq -r '.items[] | "\(.status.addresses[] | select(.type=="InternalIP") | .address):\(.metadata.name)"')
+    CONTROL_PLANE_NODES=$(kubectl --cache-dir="$KUBE_CACHE_DIR" get nodes \
+        -l node-role.kubernetes.io/control-plane \
+        -o jsonpath='{range .items[*]}{.status.addresses[?(@.type=="InternalIP")].address}:{.metadata.name}{"\n"}{end}' \
+        | awk -F: 'NF == 2 && $1 != "" && $2 != "" { print $1 ":" $2 }')
 
     if [ -z "$CONTROL_PLANE_NODES" ]; then
         echo "ERROR: No control plane nodes found"
         exit 1
     fi
 
-    # Get first node IP for initial talosctl commands
-    FIRST_NODE_IP=$(echo "$CONTROL_PLANE_NODES" | head -1 | cut -d: -f1)
+    FIRST_NODE_IP=$(printf '%s\n' "$CONTROL_PLANE_NODES" | head -n 1 | cut -d: -f1)
     echo "Found control plane nodes:"
-    echo "$CONTROL_PLANE_NODES" | while read -r line; do
-        NODE_IP=$(echo "$line" | cut -d: -f1)
-        NODE_NAME=$(echo "$line" | cut -d: -f2)
+    printf '%s\n' "$CONTROL_PLANE_NODES" | while IFS=: read -r NODE_IP NODE_NAME; do
         echo "  - $NODE_NAME ($NODE_IP)"
     done
     echo ""
 
-    # Create talosconfig
-    export TALOSCONFIG="/tmp/talosconfig"
+    echo "Building talosconfig from certificate components..."
     CA_DATA=$(cat "$SECRETS_DIR/ca")
     CRT_DATA=$(cat "$SECRETS_DIR/crt")
     KEY_DATA=$(cat "$SECRETS_DIR/key")
 
-    # Build talosconfig YAML properly
     {
         echo "context: kubernetes"
         echo "contexts:"
         echo "  kubernetes:"
         echo "    endpoints:"
         for node in $CONTROL_PLANE_NODES; do
-            NODE_IP=$(echo "$node" | cut -d: -f1)
+            NODE_IP=$(printf '%s\n' "$node" | cut -d: -f1)
             echo "      - $NODE_IP"
         done
         echo "    ca: $CA_DATA"
         echo "    crt: $CRT_DATA"
         echo "    key: $KEY_DATA"
     } > "$TALOSCONFIG"
-
+    chmod 0600 "$TALOSCONFIG"
     echo "Talosconfig created"
     echo ""
 
-    # Copy the matching client from its digest-pinned official OCI image.
-    # Image volumes are read-only, so execute a copy in the container filesystem.
-    echo "Installing pinned talosctl from OCI image..."
-    cp /opt/talos-client/talosctl /usr/local/bin/talosctl
-    chmod +x /usr/local/bin/talosctl
+    # Image volumes are mounted read-only; copy talosctl into the writable /tmp emptyDir.
+    echo "Preparing pinned talosctl from OCI image volume..."
+    cp /opt/talos-client/talosctl "$TALOSCTL"
+    chmod 0700 "$TALOSCTL"
 
-    # Test connection - FAIL if we can't connect
     echo "Testing connection to cluster..."
-    if ! talosctl -n "$FIRST_NODE_IP" version --short; then
+    if ! "$TALOSCTL" -n "$FIRST_NODE_IP" version --short; then
         echo "ERROR: Failed to connect to Talos API on $FIRST_NODE_IP"
         echo "Please check talosconfig credentials are correct"
         exit 1
     fi
-
     echo ""
 
-    # Function to get fragmentation percentage for a node
-    # Returns empty string on failure (caller must handle)
-    get_fragmentation() {
+    # Parse `talosctl -n <node> etcd status` output with POSIX awk.
+    # Prints: "<frag_pct> <is_leader> <member_id> <leader_id>"
+    # Fails closed on missing fields, non-empty ERRORS, missing leader, or learner members.
+    get_etcd_info() {
         NODE="$1"
-        STATUS=$(talosctl -n "$NODE" etcd status 2>&1) || {
+        STATUS=$("$TALOSCTL" -n "$NODE" etcd status 2>&1) || {
             echo "ERROR: Failed to get etcd status from $NODE" >&2
             echo "$STATUS" >&2
             return 1
@@ -119,63 +113,164 @@ data:
             return 1
         fi
 
-        # Extract the percentage from the IN USE column (e.g., "29.62" from "(29.62%)")
-        IN_USE_PCT=$(echo "$STATUS" | grep -v "^NODE" | grep -oE '\([0-9.]+%\)' | tr -d '()%')
-
-        if [ -z "$IN_USE_PCT" ]; then
-            echo "ERROR: Could not parse IN USE percentage from etcd status on $NODE" >&2
+        PARSED=$(printf '%s\n' "$STATUS" | awk '
+            NF == 0 { next }
+            $1 == "NODE" { next }
+            {
+                rows++
+                member = $2
+                pct_idx = 0
+                for (i = 3; i <= NF; i++) {
+                    if ($i ~ /^\([0-9]+(\.[0-9]+)?%\)$/) {
+                        pct_idx = i
+                        break
+                    }
+                }
+                if (pct_idx == 0 || pct_idx + 7 > NF) {
+                    err = "unexpected etcd status columns"
+                    exit 1
+                }
+                in_use = $pct_idx
+                gsub(/[()%]/, "", in_use)
+                leader = $(pct_idx + 1)
+                learner = $(pct_idx + 5)
+                errors = ""
+                for (j = pct_idx + 8; j <= NF; j++) {
+                    errors = (errors == "" ? $j : errors " " $j)
+                }
+                if (member == "" || leader == "" || leader == "0") {
+                    err = "missing etcd member or leader id"
+                    exit 1
+                }
+                if (learner != "false") {
+                    err = "unexpected learner state: " learner
+                    exit 1
+                }
+                if (errors != "") {
+                    err = "etcd status reported errors: " errors
+                    exit 1
+                }
+                frag = int((100 - (in_use + 0)) + 0.5)
+                if (frag < 0) {
+                    frag = 0
+                }
+                is_leader = (member == leader ? "true" : "false")
+                out = frag " " is_leader " " member " " leader
+            }
+            END {
+                if (err != "") {
+                    print err > "/dev/stderr"
+                    exit 1
+                }
+                if (rows != 1 || out == "") {
+                    print "expected 1 etcd status row, got " (rows + 0) > "/dev/stderr"
+                    exit 1
+                }
+                print out
+            }
+        ') || {
+            echo "ERROR: Could not validate etcd status on $NODE" >&2
             echo "Raw output:" >&2
             echo "$STATUS" >&2
             return 1
-        fi
+        }
 
-        # Fragmentation = 100 - in_use_percentage
-        FRAG=$(awk "BEGIN {printf \"%.0f\", 100 - $IN_USE_PCT}")
-        echo "$FRAG"
+        echo "$PARSED"
     }
 
-    # Function to defrag a single node
+    verify_node_healthy() {
+        NODE="$1"
+        NODE_NAME="$2"
+        ATTEMPT=1
+        while [ "$ATTEMPT" -le "$HEALTH_RETRIES" ]; do
+            if INFO=$(get_etcd_info "$NODE"); then
+                CHK_FRAG=$(printf '%s\n' "$INFO" | cut -d' ' -f1)
+                CHK_LEADER=$(printf '%s\n' "$INFO" | cut -d' ' -f4)
+                echo "Health check passed for $NODE_NAME ($NODE): $CHK_FRAG% fragmentation, leader=$CHK_LEADER"
+                return 0
+            fi
+            if [ "$ATTEMPT" -lt "$HEALTH_RETRIES" ]; then
+                echo "Health check attempt $ATTEMPT/$HEALTH_RETRIES failed for $NODE_NAME ($NODE); retrying in $HEALTH_RETRY_DELAY_SECONDS seconds..."
+                sleep "$HEALTH_RETRY_DELAY_SECONDS"
+            fi
+            ATTEMPT=$((ATTEMPT + 1))
+        done
+        echo "ERROR: $NODE_NAME ($NODE) failed post-defrag health verification"
+        return 1
+    }
+
     defrag_node() {
         NODE="$1"
         NODE_NAME="$2"
+        ROLE="$3"
         echo "----------------------------------------"
-        echo "Defragmenting $NODE_NAME ($NODE)..."
+        echo "Defragmenting $ROLE $NODE_NAME ($NODE)..."
         echo "----------------------------------------"
-        if talosctl -n "$NODE" etcd defrag; then
-            echo "Defragmentation completed successfully"
-        else
-            echo "Defragmentation failed on $NODE_NAME"
+        if ! "$TALOSCTL" -n "$NODE" etcd defrag; then
+            echo "ERROR: Defragmentation failed on $ROLE $NODE_NAME ($NODE)"
             return 1
         fi
+        echo "Defragmentation command succeeded on $NODE_NAME; verifying etcd health..."
+        verify_node_healthy "$NODE" "$NODE_NAME"
         echo ""
     }
 
-    # Check fragmentation on all nodes
-    echo "Checking fragmentation levels..."
+    echo "Checking fragmentation levels and etcd leadership..."
     echo ""
 
     FAILED=false
-    for node in $CONTROL_PLANE_NODES; do
-        NODE_IP=$(echo "$node" | cut -d: -f1)
-        NODE_NAME=$(echo "$node" | cut -d: -f2)
+    NEEDS_DEFRAG=false
+    FOLLOWER_NODES=""
+    LEADER_NODES=""
+    EXPECTED_LEADER=""
+    ALL_NODE_IPS=""
 
-        FRAG=$(get_fragmentation "$NODE_IP") || {
-            echo "ERROR: Failed to get fragmentation for $NODE_NAME ($NODE_IP)"
+    for node in $CONTROL_PLANE_NODES; do
+        NODE_IP=$(printf '%s\n' "$node" | cut -d: -f1)
+        NODE_NAME=$(printf '%s\n' "$node" | cut -d: -f2)
+        if [ -z "$ALL_NODE_IPS" ]; then
+            ALL_NODE_IPS="$NODE_IP"
+        else
+            ALL_NODE_IPS="$ALL_NODE_IPS,$NODE_IP"
+        fi
+
+        INFO=$(get_etcd_info "$NODE_IP") || {
+            echo "ERROR: Failed to inspect etcd status for $NODE_NAME ($NODE_IP)"
             FAILED=true
             continue
         }
 
-        echo "$NODE_NAME ($NODE_IP): $FRAG% fragmentation"
+        FRAG=$(printf '%s\n' "$INFO" | cut -d' ' -f1)
+        IS_LEADER=$(printf '%s\n' "$INFO" | cut -d' ' -f2)
+        MEMBER_ID=$(printf '%s\n' "$INFO" | cut -d' ' -f3)
+        LEADER_ID=$(printf '%s\n' "$INFO" | cut -d' ' -f4)
 
-        if [ "$FRAG" -gt "$FRAG_THRESHOLD" ] 2>/dev/null; then
-            touch /tmp/needs_defrag
+        if [ -z "$EXPECTED_LEADER" ]; then
+            EXPECTED_LEADER="$LEADER_ID"
+        elif [ "$EXPECTED_LEADER" != "$LEADER_ID" ]; then
+            echo "ERROR: Inconsistent etcd leader reported by $NODE_NAME ($NODE_IP): saw $LEADER_ID, expected $EXPECTED_LEADER"
+            FAILED=true
+            continue
+        fi
+
+        if [ "$IS_LEADER" = "true" ]; then
+            ROLE="leader"
+            LEADER_NODES="$LEADER_NODES $node"
+        else
+            ROLE="follower"
+            FOLLOWER_NODES="$FOLLOWER_NODES $node"
+        fi
+
+        echo "$NODE_NAME ($NODE_IP): $FRAG% fragmentation (role=$ROLE, member=$MEMBER_ID, leader=$LEADER_ID)"
+
+        if [ "$FRAG" -gt "$FRAG_THRESHOLD" ]; then
+            NEEDS_DEFRAG=true
         fi
     done
 
-    # Fail if we couldn't check any node
     if [ "$FAILED" = "true" ]; then
         echo ""
-        echo "ERROR: Failed to check fragmentation on one or more nodes"
+        echo "ERROR: Failed to verify etcd status across all control plane nodes"
         exit 1
     fi
 
@@ -183,32 +278,39 @@ data:
     echo "Threshold: $FRAG_THRESHOLD%"
     echo ""
 
-    if [ -f /tmp/needs_defrag ]; then
+    if [ "$NEEDS_DEFRAG" = "true" ]; then
+        LEADER_COUNT=0
+        for _leader in $LEADER_NODES; do
+            LEADER_COUNT=$((LEADER_COUNT + 1))
+        done
+        if [ "$LEADER_COUNT" -ne 1 ]; then
+            echo "ERROR: Expected exactly 1 etcd leader before defragmentation, found $LEADER_COUNT"
+            exit 1
+        fi
+
         echo "=========================================="
         echo "Fragmentation exceeds threshold - DEFRAGMENTING"
+        echo "Order: followers first, leader last"
         echo "=========================================="
         echo ""
 
         echo "Current etcd status:"
-        talosctl -n "$FIRST_NODE_IP" etcd status || true
+        "$TALOSCTL" -n "$ALL_NODE_IPS" etcd status || true
         echo ""
 
-        # Defragment each node sequentially
-        DEFRAG_FAILED=false
-        for node in $CONTROL_PLANE_NODES; do
-            NODE_IP=$(echo "$node" | cut -d: -f1)
-            NODE_NAME=$(echo "$node" | cut -d: -f2)
-            if ! defrag_node "$NODE_IP" "$NODE_NAME"; then
-                DEFRAG_FAILED=true
-            fi
-            echo "Waiting 10 seconds before next node..."
-            sleep 10
+        for node in $FOLLOWER_NODES; do
+            NODE_IP=$(printf '%s\n' "$node" | cut -d: -f1)
+            NODE_NAME=$(printf '%s\n' "$node" | cut -d: -f2)
+            defrag_node "$NODE_IP" "$NODE_NAME" "follower"
+            echo "Waiting $SETTLE_DELAY_SECONDS seconds before next node..."
+            sleep "$SETTLE_DELAY_SECONDS"
         done
 
-        if [ "$DEFRAG_FAILED" = "true" ]; then
-            echo "ERROR: Defragmentation failed on one or more nodes"
-            exit 1
-        fi
+        for node in $LEADER_NODES; do
+            NODE_IP=$(printf '%s\n' "$node" | cut -d: -f1)
+            NODE_NAME=$(printf '%s\n' "$node" | cut -d: -f2)
+            defrag_node "$NODE_IP" "$NODE_NAME" "leader"
+        done
 
         echo "=========================================="
         echo "Defragmentation Complete!"
@@ -216,9 +318,7 @@ data:
 
         echo ""
         echo "Final etcd status:"
-        talosctl -n "$FIRST_NODE_IP" etcd status || true
-
-        rm -f /tmp/needs_defrag
+        "$TALOSCTL" -n "$ALL_NODE_IPS" etcd status || true
     else
         echo "=========================================="
         echo "Fragmentation within limits - NO ACTION NEEDED"

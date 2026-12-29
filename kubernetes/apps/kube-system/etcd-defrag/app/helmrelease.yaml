@@ -32,13 +32,14 @@ spec:
         containers:
           app:
             image:
-              repository: alpine
-              tag: "3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e"
+              repository: docker.io/alpine/kubectl
+              tag: "1.37.4@sha256:136244cac5bf940974aaf48ff41e9a97337d1c48414609a0bdabad914f483fba"
             command:
               - /bin/sh
               - /scripts/defrag.sh
             env:
               TZ: "${TIMEZONE}"
+              HOME: /tmp
             resources:
               requests:
                 cpu: 25m
@@ -47,16 +48,19 @@ spec:
                 memory: 256Mi
             securityContext:
               allowPrivilegeEscalation: false
-              readOnlyRootFilesystem: false
+              readOnlyRootFilesystem: true
               capabilities:
                 drop:
                   - ALL
         pod:
           automountServiceAccountToken: true
           securityContext:
-            runAsNonRoot: false
-            runAsUser: 0
-            fsGroup: 0
+            runAsNonRoot: true
+            runAsUser: 65534
+            runAsGroup: 65534
+            fsGroup: 65534
+            seccompProfile:
+              type: RuntimeDefault
     serviceAccount:
       etcd-defrag: {}
     rbac:
@@ -83,11 +87,15 @@ spec:
         type: custom
         volumeSpec:
           image:
-            reference: ghcr.io/siderolabs/talosctl:v1.14.5@sha256:0b852e35c1f513ee5eacc22183d6193486012420569fde39fcd5260c51938443
+            reference: ghcr.io/siderolabs/talosctl:v1.14.9@sha256:e7059c6a91efeaa29613dc45ce1a0fa48573e74c2fecd4dbfb74606d2af289d9
             pullPolicy: IfNotPresent
         globalMounts:
           - path: /opt/talos-client
             readOnly: true
+      tmp:
+        type: emptyDir
+        globalMounts:
+          - path: /tmp
       script:
         type: configMap
         name: etcd-defrag-script

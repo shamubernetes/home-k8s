@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 APP = Path(__file__).resolve().parent
 ROOT = APP.parents[4]
+SHARED_HOLD = ROOT / 'kubernetes/components/kopiur-startup-hold/kopiur-startup-hold.py'
 
 
 def yaml_json(text):
@@ -24,8 +25,10 @@ class StartupDeploymentTest(unittest.TestCase):
         cls.baseline = yaml_json(baseline)
 
     def test_holder_is_unchanged_qualified_source(self):
-        source = ROOT / 'kubernetes/apps/media/calibre-web-automated/app/kopiur-startup-hold.py'
-        self.assertEqual(hashlib.sha256(source.read_bytes()).digest(), hashlib.sha256((APP / 'kopiur-startup-hold.py').read_bytes()).digest())
+        self.assertTrue(SHARED_HOLD.is_file())
+        cwa_rendered = subprocess.check_output(['kubectl', 'kustomize', str(ROOT / 'kubernetes/apps/media/calibre-web-automated/app')], text=True)
+        cwa_cm = json.loads(subprocess.run(['yq', '-o=json', '-I=0', 'select(.kind == "ConfigMap" and .metadata.name == "calibre-web-automated-kopiur-startup")'], input=cwa_rendered, text=True, capture_output=True, check=True).stdout)
+        self.assertEqual(hashlib.sha256(cwa_cm['data']['startup-hold.py'].encode()).digest(), hashlib.sha256(SHARED_HOLD.read_bytes()).digest())
 
     def test_shim_restores_exact_native_entrypoint(self):
         self.assertEqual((APP / 'kopiur-init.sh').read_text(), '#!/bin/sh\nexec /usr/bin/dumb-init -- /app/entrypoint.sh\n')
@@ -87,7 +90,7 @@ class StartupDeploymentTest(unittest.TestCase):
         rendered = subprocess.check_output(['kubectl','kustomize',str(APP)], text=True)
         docs = subprocess.run(['yq','-o=json','-I=0','select(.kind == "ConfigMap" and .metadata.name == "cwa-bdl-kopiur-startup")'], input=rendered, text=True, capture_output=True, check=True)
         cm = json.loads(docs.stdout)
-        self.assertEqual(cm['data']['startup-hold.py'], (APP/'kopiur-startup-hold.py').read_text())
+        self.assertEqual(cm['data']['startup-hold.py'], SHARED_HOLD.read_text())
         self.assertEqual(cm['data']['native-init.sh'], (APP/'kopiur-init.sh').read_text())
 
 

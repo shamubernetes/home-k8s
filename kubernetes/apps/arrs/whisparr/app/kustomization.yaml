@@ -34,6 +34,7 @@ components:
 - ../../../../components/kopiur-secrets-postgres
 - ../../../../components/kopiur-repositories
 - ../../../../components/kopiur-policy-base
+- ../../../../components/kopiur-recurring-shim
 patches:
 - path: ./kopiur-postgres-patch.yaml
 - path: ./kopiur-recurring-runtime-patch.yaml
@@ -45,19 +46,24 @@ configMapGenerator:
   options:
     annotations:
       reloader.stakater.com/ignore: "true"
-  files:
-    - recurring.sh=./recurring.sh
-    - recurring-capture.sh=./recurring-capture.sh
+  literals:
+  - recurring.sh=
+  - recurring-capture.sh=
 generatorOptions:
   disableNameSuffixHash: true
 replacements:
 - source:
     kind: ConfigMap
-    name: whisparr-kopiur-recurring
-    fieldPath: data.recurring-capture\.sh
+    name: ${APP}-kopiur-postgres
+    fieldPath: data.[capture.sh]
   targets:
-    - select:
-        kind: SnapshotPolicy
-        name: ^\$\{APP\}$
-      fieldPaths:
-        - spec.hooks.beforeSnapshot.0.workloadExec.command.5
+  - select:
+      kind: ConfigMap
+      name: whisparr-kopiur-recurring
+    fieldPaths:
+    - data.[recurring-capture.sh]
+  - select:
+      kind: SnapshotPolicy
+      name: ^\$\{APP\}$
+    fieldPaths:
+    - spec.hooks.beforeSnapshot.0.workloadExec.command.7

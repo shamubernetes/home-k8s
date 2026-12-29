@@ -25,6 +25,7 @@ components:
 - ../../../../components/kopiur-secrets
 - ../../../../components/kopiur-repositories
 - ../../../../components/kopiur-policy-base
+- ../../../../components/kopiur-lease-lib
 patches:
 - path: ./kopiur-repositories-patch.yaml
 - path: ./kopiur-policy.yaml
@@ -60,12 +61,25 @@ patches:
 configMapGenerator:
 - name: grimmory-backup-contract
   files:
-    - backup.sh
-    - runtime.sh
-    - books.sh
-    - fence.sh
+  - backup.sh
+  - runtime.sh
+  - books.sh
+  - fence.sh
+  literals:
+  - lease-lib.sh=
   options:
     disableNameSuffixHash: true
     annotations:
       kustomize.toolkit.fluxcd.io/substitute: disabled
       reloader.stakater.com/ignore: "true"
+replacements:
+- source:
+    kind: ConfigMap
+    name: kopiur-lease-lib
+    fieldPath: data.[lease-lib.sh]
+  targets:
+  - select:
+      kind: ConfigMap
+      name: grimmory-backup-contract
+    fieldPaths:
+    - data.[lease-lib.sh]

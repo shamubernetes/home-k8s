@@ -5,19 +5,27 @@ native_umask=$(umask)
 umask 077
 state=/runtime-escrow/fence
 max_hold=1800
-reject() { printf 'Grimmory native fence rejected\n' >&2; exit 1; }
-number() { case "$1" in ''|0*|*[!0-9]*|??????????????*) return 1 ;; esac; }
-monotonic() { awk '{print int($1*1000)}' /proc/uptime; }
-secure() {
-  [ -d "$state" ] && [ ! -L "$state" ] || return 1
-  [ "$(stat -c '%u:%a' "$state")" = 0:700 ] || return 1
-  for name in request active child pending lock; do
-    [ ! -L "$state/$name" ] || return 1
-    if [ -e "$state/$name" ]; then
-      [ -f "$state/$name" ] && [ "$(stat -c '%u:%a' "$state/$name")" = 0:600 ] || return 1
-    fi
-  done
-}
+# shellcheck disable=SC2034
+LEASE_REJECT_MSG='Grimmory native fence rejected'
+# shellcheck disable=SC2034
+LEASE_STATE_DIR=$state
+# shellcheck disable=SC2034
+LEASE_OWNER_UID=0
+# shellcheck disable=SC2034
+LEASE_FILES='request active child pending lock'
+# shellcheck disable=SC2034
+LEASE_MAX_HOLD=$max_hold
+script_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+if [ -f "$script_dir/lease-lib.sh" ]; then
+  # shellcheck source=kubernetes/components/kopiur-lease-lib/lease-lib.sh
+  . "$script_dir/lease-lib.sh"
+elif [ -f "$script_dir/../../../../components/kopiur-lease-lib/lease-lib.sh" ]; then
+  # shellcheck source=kubernetes/components/kopiur-lease-lib/lease-lib.sh
+  . "$script_dir/../../../../components/kopiur-lease-lib/lease-lib.sh"
+else
+  printf '%s\n' "$LEASE_REJECT_MSG" >&2
+  exit 1
+fi
 birth() { sed 's/.*) //' "/proc/$1/stat" | awk '{print $20}'; }
 read_request() {
   secure && [ -f "$state/request" ] || return 1
@@ -25,23 +33,19 @@ read_request() {
   [ -z "$extra" ] || return 1
   printf '%s\n' "$pod" | grep -Eq '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' || return 1
   printf '%s\n' "$token" | grep -Eq '^[0-9a-f]{32}$' || return 1
-  number "$deadline" && number "$end" || return 1
   printf '%s\n' "$epoch" | grep -Eq '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' || return 1
-  remaining=$((deadline - $(date +%s)))
-  [ "$remaining" -gt 0 ] && [ "$remaining" -le "$max_hold" ] || return 1
   # A rescheduled/rebooted replacement must not compare another boot's uptime.
   # It holds startup to the original wall deadline but cannot acknowledge capture.
+  same_epoch=0
   if [ "$epoch" = "$(cat /proc/sys/kernel/random/boot_id)" ]; then
-    mono_remaining=$((end - $(monotonic)))
-    [ "$mono_remaining" -gt 0 ] && [ "$mono_remaining" -le "$((max_hold*1000))" ] || return 1
-  else
-    mono_remaining=$((remaining*1000))
+    same_epoch=1
   fi
+  lease_check_expiry "$deadline" "$end" 0 "$max_hold" "$same_epoch" || return 1
 }
 read_child() {
   secure && [ -f "$state/child" ] || return 1
   IFS=' ' read -r pid started extra <"$state/child" || return 1
-  number "$pid" && number "$started" && [ -z "$extra" ] || return 1
+  lease_number "$pid" && lease_number "$started" && [ -z "$extra" ] || return 1
   [ "$(cat "/proc/$pid/comm")" = java ] && [ "$(birth "$pid")" = "$started" ] || return 1
   [ "$(awk '/^Uid:/{print $2":"$3":"$4":"$5}' "/proc/$pid/status")" = 568:568:568:568 ] || return 1
   # The native entrypoint must exec Java in the owned session and process group.
@@ -67,9 +71,9 @@ stopped_group() {
 }
 check() {
   minimum=$1
-  number "$minimum" && [ "$minimum" -le "$max_hold" ] || return 1
+  lease_number "$minimum" && [ "$minimum" -le "$max_hold" ] || return 1
   read_request && [ "$pod" = "${KOPIUR_POD_UID:-}" ] && [ "$epoch" = "$(cat /proc/sys/kernel/random/boot_id)" ] || return 1
-  [ "$remaining" -ge "$minimum" ] && [ "$mono_remaining" -ge "$((minimum*1000))" ] || return 1
+  lease_check_expiry "$deadline" "$end" "$minimum" "$max_hold" 1 || return 1
   [ -f "$state/active" ] && cmp -s "$state/request" "$state/active" && stopped_group
 }
 signal_group() { su-exec 568:568 /bin/kill "-$1" "-$child"; }
@@ -156,8 +160,8 @@ case ${1:-} in
     flock -n 8 || reject
     read_child && [ ! -e "$state/request" ] && [ ! -e "$state/active" ] || reject
     deadline=$2; minimum=$3
-    number "$deadline" || reject
-    number "$minimum" || reject
+    lease_number "$deadline" || reject
+    lease_number "$minimum" || reject
     remaining=$((deadline - $(date +%s)))
     [ "$remaining" -ge "$minimum" ] && [ "$remaining" -le "$max_hold" ] || reject
     token=$(tr -d '-' </proc/sys/kernel/random/uuid)

@@ -36,8 +36,7 @@ def _load_app_image_resolver():
 
 _resolve_app_image = _load_app_image_resolver()
 CAPTURE = ROOT / "kubernetes/components/kopiur-postgres/capture.sh"
-RADARR_QUIESCE = ROOT / "scripts/kopiur-radarr-quiesce"
-RADARR_RECURRING = ROOT / "scripts/kopiur-radarr-recurring"
+RADARR_RECURRING = ROOT / "kubernetes/apps/arrs/sonarr/app/recurring.sh"
 PG_IMAGE = "postgres:17@sha256:67f41722b7a8cbdb868a44a4995c846eddfdc2973bccb291ce937dce88ad5675"
 RADARR_IMAGE = _resolve_app_image("radarr", repo_root=ROOT)
 WHISPARR_CONSISTENCY = (
@@ -207,7 +206,7 @@ class DockerDrill:
             self.sql(container, f'CREATE DATABASE "{database}" OWNER app;')
         return container
 
-    def app(self, name, database, config, *, quiesce_until=None, recurring_state=None):
+    def app(self, name, database, config, *, recurring_state=None):
         prefix = self.env_prefix
         env = {f"{prefix}__POSTGRES__HOST": "127.0.0.1", f"{prefix}__POSTGRES__PORT": "5432",
                f"{prefix}__POSTGRES__USER": "app", f"{prefix}__POSTGRES__PASSWORD": self.password,
@@ -225,20 +224,9 @@ class DockerDrill:
                    "POSTGRES_HOST": "127.0.0.1", "POSTGRES_PORT": "5432", "POSTGRES_USERNAME": "app",
                    "POSTGRES_PASSWORD": self.password, "BAZARR__API_KEY": self.api_key}
         quiescence = {}
-        if quiesce_until is not None:
-            if self.app_name != "radarr":
-                raise ValueError("quiescence is qualified for Radarr only")
-            entrypoint = json.loads(run("docker", "image", "inspect", "--format",
-                                        "{{json .Config.Entrypoint}}", self.image).stdout)
-            if entrypoint != ["/usr/bin/catatonit", "--", "/entrypoint.sh"]:
-                raise ValueError("Radarr native entrypoint differs from reviewed image")
-            env["QUIESCENCE_STATE_DIR"] = "/tmp/kopiur-quiescence"
-            quiescence = {"entrypoint": entrypoint[0],
-                          "command": ["--", "sh", "-c", RADARR_QUIESCE.read_text(),
-                                      "kopiur-quiesce", "start", str(quiesce_until), entrypoint[-1]]}
         mounts = [(config, "/config", "rw")]
         if recurring_state is not None:
-            if self.app_name not in ("radarr", "sonarr", "whisparr") or quiesce_until is not None:
+            if self.app_name not in ("radarr", "sonarr", "whisparr"):
                 raise ValueError("recurring hold is not qualified for this application")
             entrypoint = json.loads(run("docker", "image", "inspect", "--format",
                                        "{{json .Config.Entrypoint}}", self.image).stdout)
@@ -251,10 +239,6 @@ class DockerDrill:
                                       "kopiur-recurring", "supervise", entrypoint[-1]]}
         return self.start(name, self.image, network="container:" + database, user="568:568",
                           env=env, mounts=mounts, **quiescence)
-
-    def check_quiescence(self, container, deadline, minimum=1):
-        return run("docker", "exec", "-i", container, "sh", "-s", "check", str(deadline), str(minimum),
-                   stdin=RADARR_QUIESCE.read_bytes(), check=False).returncode == 0
 
     def isolated_config(self, data):
         """Rewrite only a working copy. Never expose source DB/API credentials."""
@@ -535,36 +519,14 @@ def fixture(app_name="radarr"):
                 else:
                     drill.provision_bazarr_backup(source)
                 before[database] = drill.counts(source, database)
-            held_app = None
             if app_name == "whisparr":
                 drill.capture_state = drill.config_volume("capture-state")
                 held_app = drill.app("capture-supervisor", source, config, recurring_state=drill.capture_state)
                 drill.healthy(held_app)
-                held_app = None
-            if app_name == "radarr":
-                assert run("docker", "inspect", "-f", "{{.State.Running}}", app).stdout.strip() == b"false"
-                # A shorter fixture deadline exercises the same fixed 30-minute
-                # maximum. It is not a production capture/retention policy.
-                hold_until = int(time.time()) + 60
-                held_app = drill.app("quiescent-app", source, config, quiesce_until=hold_until)
-                for _ in range(20):
-                    if drill.check_quiescence(held_app, hold_until, minimum=10):
-                        break
-                    time.sleep(0.2)
-                else:
-                    raise RuntimeError("Radarr did not enter the bounded startup hold")
-                assert run("docker", "exec", held_app, "curl", "-fsS", "--max-time", "2",
-                           f"http://127.0.0.1:{drill.port}/ping", check=False).returncode != 0
             drill.capture(source, config, drill.databases, baseline=app_name == "whisparr")
             if app_name == "whisparr":
                 before = drill.captured_counts
             helper = drill.containers[-1]
-            if held_app:
-                assert drill.check_quiescence(held_app, hold_until), "application resumed before coherent capture completed"
-                drill.healthy(held_app)
-                assert int(time.time()) >= hold_until, "native Radarr resumed before the fixed expiry"
-                assert not drill.check_quiescence(held_app, hold_until), "capture guard accepted a resumed application"
-                run("docker", "stop", "-t", "30", held_app)
             bundle = base / "bundle"
             run("docker", "cp", helper + ":/config/.kopiur-postgres", str(bundle))
             assert verify_bundle(bundle) == drill.databases

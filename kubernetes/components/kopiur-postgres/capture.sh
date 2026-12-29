@@ -7,8 +7,52 @@ root=/config/.kopiur-postgres
 mkdir -p "$root"
 chmod 700 "$root"
 [ ! -L "$root/lock" ] || exit 1
-exec 9>"$root/lock"
+if [ -e "$root/lock" ]; then
+  [ -f "$root/lock" ] && [ "$(stat -c %h "$root/lock")" = 1 ] || exit 1
+fi
+exec 9>>"$root/lock"
 flock -n 9 || { printf 'capture already running\n' >&2; exit 1; }
+capture_mode=$(printenv CAPTURE_MODE || printf legacy)
+coherent=false
+reject_legacy_hold=false
+exclude_text_logs=false
+bundle_ignore=false
+retry_filetree_race=false
+max_attempts=1
+case "$capture_mode" in
+  single-db-stable-filetree|quiesced-whisparr-stable-filetree)
+    coherent=true
+    ;;
+  online-single-db-stable-filetree)
+    coherent=true
+    reject_legacy_hold=true
+    exclude_text_logs=true
+    ;;
+  online-per-database-stable-filetree)
+    coherent=true
+    reject_legacy_hold=true
+    exclude_text_logs=true
+    bundle_ignore=true
+    retry_filetree_race=true
+    max_attempts=2
+    ;;
+  legacy)
+    ;;
+  *) printf 'unknown capture contract\n' >&2; exit 1 ;;
+esac
+if "$reject_legacy_hold"; then
+  # A pre-existing legacy hold needs separate operator diagnosis, not a backup.
+  [ ! -e "$root/coordination/request" ] && [ ! -L "$root/coordination/request" ] || exit 1
+  [ ! -e "$root/coordination/active" ] && [ ! -L "$root/coordination/active" ] || exit 1
+fi
+# Retry transient filetree/archive races in online multi-DB mode with fresh dumps.
+# Invoke outside a conditional so errexit remains effective inside the subshell.
+attempt=0
+while [ "$attempt" -lt "$max_attempts" ]; do
+  attempt=$((attempt + 1))
+  set +e
+  (
+  set -e
 # Invalidate success before validation. A failed retry can never accept an old dump.
 rm -f "$root/COMPLETE"
 # Bare variables keep Flux postBuild substitution out of runtime credentials.
@@ -27,21 +71,21 @@ started=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 # A single PG transaction can be paired without stopping the application when
 # the entire required file tree is unchanged throughout its capture interval.
 # Metadata includes inode/ctime, so rewriting then restoring bytes is rejected.
-coherent=false
-capture_mode=$(printenv CAPTURE_MODE || printf legacy)
 case "$capture_mode" in
-  single-db-stable-filetree)
+  single-db-stable-filetree|online-single-db-stable-filetree)
     case "$PGDATABASES" in
       ''|*[!a-z0-9_]*) printf 'coherent mode requires one database\n' >&2; exit 1 ;;
     esac
-    coherent=true
     printf 'format=2\nstarted_at=%s\nconsistency=single-db-stable-filetree\n' "$started" >"$root/pending/metadata"
+    ;;
+  online-per-database-stable-filetree)
+    [ "$PGDATABASES" = 'whisparrv3_main whisparrv3_logs' ] || exit 1
+    printf 'format=2\nstarted_at=%s\nconsistency=online-per-database-stable-filetree\n' "$started" >"$root/pending/metadata"
     ;;
   quiesced-whisparr-stable-filetree)
     [ "$PGDATABASES" = "whisparrv3_main whisparrv3_logs" ] || exit 1
     # Cross-database archives require the native writer to remain stopped.
     sh /kopiur/recurring.sh check 660
-    coherent=true
     printf 'format=2\nstarted_at=%s\nconsistency=quiesced-whisparr-stable-filetree\n' "$started" >"$root/pending/metadata"
     ;;
   legacy)
@@ -49,11 +93,59 @@ case "$capture_mode" in
     ;;
   *) printf 'unknown capture contract\n' >&2; exit 1 ;;
 esac
+if "$exclude_text_logs"; then
+  printf 'filetree_stability_excludes=diagnostic-text-logs; all-log-bytes-archived\n' >>"$root/pending/metadata"
+fi
+configure_bundle_ignore() {
+  ignore_config=$1
+  mode=$2
+  case "$mode" in install|remove) ;; *) return 1 ;; esac
+  [ -d "$ignore_config" ] && [ ! -L "$ignore_config" ] || return 1
+  ignore="$ignore_config/.kopiaignore"
+  ignore_tmp=$(mktemp "$ignore_config/.kopiur-ignore.XXXXXX")
+  printf '%s\n' '# Kopiur Whisparr paired native recovery bundle.' \
+    '/*' '!/.kopiur-postgres' '/.kopiur-postgres/*' \
+    '!/.kopiur-postgres/COMPLETE' '!/.kopiur-postgres/current' >"$ignore_tmp"
+  result=0
+  if [ -e "$ignore" ] || [ -L "$ignore" ]; then
+    # Never replace an unknown user file, symlink, hardlink or special file.
+    if [ -f "$ignore" ] && [ ! -L "$ignore" ] && \
+      [ "$(stat -c %h "$ignore")" = 1 ] && cmp -s "$ignore_tmp" "$ignore"; then
+      if [ "$mode" = remove ]; then rm "$ignore" || result=1; fi
+    else
+      result=1
+    fi
+  elif [ "$mode" = install ]; then
+    ln "$ignore_tmp" "$ignore" || result=1
+  fi
+  rm -f "$ignore_tmp"
+  return "$result"
+}
+if "$bundle_ignore"; then
+  # Preserve the existing owned bundle filter and its explicit rollback mode.
+  case "$(printenv KOPIUR_BUNDLE_ONLY || printf true)" in
+    true) configure_bundle_ignore /config install ;;
+    false) configure_bundle_ignore /config remove ;;
+    *) exit 1 ;;
+  esac
+fi
 filetree_inventory() {
   # NUL field boundaries preserve paths with whitespace. Never follow links.
-  find /config -path "$root" -prune -o -printf '%P\0%y\0%D\0%i\0%n\0%m\0%U\0%G\0%s\0%T@\0%C@\0'
+  if "$exclude_text_logs"; then
+    # Text diagnostics are archived below, but are not transactional application
+    # state. Keep config, keys, metadata and every other source inode strict.
+    find /config -path "$root" -prune -o -path /config/logs -prune -o -printf '%P\0%y\0%D\0%i\0%n\0%m\0%U\0%G\0%s\0%T@\0%C@\0'
+  else
+    find /config -path "$root" -prune -o -printf '%P\0%y\0%D\0%i\0%n\0%m\0%U\0%G\0%s\0%T@\0%C@\0'
+  fi
 }
 filetree_qualify() {
+  if "$exclude_text_logs" && { [ -e /config/logs ] || [ -L /config/logs ]; }; then
+    [ -d /config/logs ] && [ ! -L /config/logs ] || return 1
+    find /config/logs -type f ! -name '*.txt' -print -quit >"$root/pending/unknown-log-state"
+    [ ! -s "$root/pending/unknown-log-state" ] || return 1
+    rm "$root/pending/unknown-log-state"
+  fi
   # Submounts and special objects cannot be silently skipped by an archive.
   find /config -path "$root" -prune -o -printf '%D\n' >"$root/pending/devices"
   [ "$(sort -u "$root/pending/devices")" = "$(stat -c %d /config)" ]
@@ -66,6 +158,7 @@ if "$coherent"; then
   filetree_inventory >"$root/pending/filetree.before"
 fi
 # Refuse connection-string syntax and unsafe artifact names in database arguments.
+# shellcheck disable=SC2086
 for database in $PGDATABASES; do
   case "$database" in ''|*[!a-z0-9_]*) exit 1 ;; esac
   flags=$(psql -X -A -t -w -v ON_ERROR_STOP=1 -d "$database" -c \
@@ -84,14 +177,49 @@ for database in $PGDATABASES; do
 done
 cp "$config" "$root/pending/application-config"
 if "$coherent"; then
-  tar --create --one-file-system --numeric-owner --file="$root/pending/application-state.tar" \
-    --exclude='./.kopiur-postgres' --directory=/config . 2>"$root/pending/archive.stderr" || {
-    printf 'application file archive failed\n' >&2; exit 1;
-  }
+  # Diagnostic text logs can grow while tar reads them in online modes. Accept
+  # only GNU tar's exact changed-file warning for those logs, never read errors.
+  archive_result=0
+  LC_ALL=C tar --create --one-file-system --numeric-owner --file="$root/pending/application-state.tar" \
+    --exclude='./.kopiur-postgres' --directory=/config . 2>"$root/pending/archive.stderr" || archive_result=$?
+  if [ "$archive_result" -ne 0 ]; then
+    if "$exclude_text_logs"; then
+      log_changes=0
+      state_changes=0
+      unexpected=0
+      while IFS= read -r warning || [ -n "$warning" ]; do
+        case "$warning" in
+          'tar: ./logs/'*'.txt: file changed as we read it') log_changes=$((log_changes + 1)) ;;
+          'tar: ./'*': file changed as we read it')
+            if "$retry_filetree_race"; then
+              state_changes=$((state_changes + 1))
+            else
+              unexpected=1
+            fi
+            ;;
+          *) unexpected=1 ;;
+        esac
+      done <"$root/pending/archive.stderr"
+      if "$retry_filetree_race" && [ "$archive_result" -eq 1 ] && [ "$state_changes" -gt 0 ] && [ "$unexpected" -eq 0 ]; then
+        printf 'application file state changed during archive\n' >&2
+        exit 75
+      fi
+      if [ "$archive_result" -ne 1 ] || [ "$log_changes" -eq 0 ] || [ "$unexpected" -ne 0 ]; then
+        cat "$root/pending/archive.stderr" >&2
+        printf 'application file archive failed\n' >&2
+        exit 1
+      fi
+      printf 'diagnostic_log_growth_during_archive=%s\n' "$log_changes" >>"$root/pending/metadata"
+    else
+      printf 'application file archive failed\n' >&2
+      exit 1
+    fi
+  fi
   rm "$root/pending/archive.stderr"
   filetree_inventory >"$root/pending/filetree.after"
   cmp -s "$root/pending/filetree.before" "$root/pending/filetree.after" || {
-    printf 'application file state changed during database capture\n' >&2; exit 1;
+    printf 'application file state changed during database capture\n' >&2
+    if "$retry_filetree_race"; then exit 75; else exit 1; fi
   }
   filetree_qualify
   sha256sum "$root/pending/filetree.before" >"$root/pending/inventory.checksum"
@@ -117,3 +245,13 @@ sync -f "$root/COMPLETE.tmp"
 mv "$root/COMPLETE.tmp" "$root/COMPLETE"
 sync -f "$root"
 printf 'native PostgreSQL recovery bundle complete\n'
+  )
+  capture_result=$?
+  set -e
+  [ "$capture_result" -ne 0 ] || exit 0
+  if "$retry_filetree_race" && [ "$capture_result" -eq 75 ]; then
+    continue
+  fi
+  exit "$capture_result"
+done
+exit 75

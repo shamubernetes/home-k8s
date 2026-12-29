@@ -16,6 +16,7 @@ components:
 - ../../../../components/kopiur-repositories
 - ../../../../components/kopiur-repositories-legacy-shared
 - ../../../../components/kopiur-policy-base
+- ../../../../components/kopiur-startup-hold
 patches:
 - path: ./kopiur-repositories-patch.yaml
 - path: ./kopiur-policy.yaml
@@ -56,8 +57,10 @@ configMapGenerator:
     annotations:
       reloader.stakater.com/ignore: "true"
 - name: cwa-bdl-kopiur-startup
+  literals:
+  - startup-hold.py=
   files:
-    - startup-hold.py=kopiur-startup-hold.py
-    - native-init.sh=kopiur-init.sh
+  # Keep the native BDL entrypoint adaptation in its separate two-line shim.
+  - native-init.sh=kopiur-init.sh
 generatorOptions:
   disableNameSuffixHash: true

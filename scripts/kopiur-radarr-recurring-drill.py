@@ -8,15 +8,15 @@ import time
 import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
-SCRIPT = ROOT / "scripts/kopiur-radarr-recurring"
-DRIVER = ROOT / "scripts/kopiur-radarr-recurring-capture"
+SCRIPT = ROOT / "kubernetes/apps/arrs/sonarr/app/recurring.sh"
+DRIVER = ROOT / "kubernetes/apps/arrs/sonarr/app/recurring-capture.sh"
 CAPTURE = ROOT / "kubernetes/components/kopiur-postgres/capture.sh"
 
 
 def qualify(drill, source, config, run, pg_image, restore_pvc):
     run(sys.executable, "-m", "unittest", "discover", "-s", str(ROOT / "scripts/tests"),
         "-p", "test_kopiur_radarr_recurring.py", "-v")
-    driver = ROOT / ("scripts/kopiur-" + drill.app_name + "-recurring-capture") if drill.app_name in ("sonarr", "whisparr") else DRIVER
+    driver = ROOT / "scripts/kopiur-whisparr-recurring-capture" if drill.app_name == "whisparr" else DRIVER
     state = drill.config_volume("recurring-state")
     app = drill.app("recurring-app", source, config, recurring_state=state)
     drill.healthy(app)
@@ -28,6 +28,7 @@ def qualify(drill, source, config, run, pg_image, restore_pvc):
                                  (CAPTURE, "/kopiur/capture.sh", "ro")],
                          env={"PGHOST": "127.0.0.1", "PGPORT": "5432", "PGUSER": drill.capture_user,
                               "PGPASSWORD": drill.backup_password, "PGDATABASES": " ".join(drill.databases),
+                              "EXPECTED_PGDATABASES": " ".join(drill.databases),
                               "PGSSLMODE": "disable", "CONFIG_FILE": "/config/config.xml",
                               "CAPTURE_MODE": "quiesced-whisparr-stable-filetree" if drill.app_name == "whisparr" else "single-db-stable-filetree"}, command=["sleep", "infinity"])
 

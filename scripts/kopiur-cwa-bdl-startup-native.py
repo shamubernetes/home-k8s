@@ -13,7 +13,7 @@ import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
 IMAGE = 'ghcr.io/calibrain/calibre-web-automated-book-downloader:latest@sha256:4ef757349c3c7a7d90ba95b1e2a46ce4dd460a4776efbcf2aa1b1c476e7d5de5'
-SOURCE = ROOT / 'kubernetes/apps/media/calibre-web-automated/app/kopiur-startup-hold.py'
+SOURCE = ROOT / 'kubernetes/components/kopiur-startup-hold/kopiur-startup-hold.py'
 SHIM = '#!/bin/sh\nexec /usr/bin/dumb-init -- /app/entrypoint.sh\n'
 PYTHON = '/app/.venv/bin/python3'
 spec = importlib.util.spec_from_file_location('cwa_fixture', ROOT / 'scripts/kopiur-cwa-startup-hold-native.py')

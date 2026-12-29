@@ -14,6 +14,7 @@ components:
 - ../../../../components/legacy-volsync-recovery-secrets
 - ../../../../components/helmrelease-defaults
 - ../../../../components/envoy-httproute-internal
+- ../../../../components/kopiur-startup-hold
 patches:
 - target:
     kind: PersistentVolumeClaim
@@ -59,8 +60,8 @@ configMapGenerator:
     annotations:
       reloader.stakater.com/ignore: "true"
 - name: calibre-web-automated-kopiur-startup
-  files:
-  - startup-hold.py=kopiur-startup-hold.py
+  literals:
+  - startup-hold.py=
 generatorOptions:
   disableNameSuffixHash: true
   annotations:

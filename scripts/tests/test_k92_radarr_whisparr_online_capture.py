@@ -20,6 +20,12 @@ from lib.test_helpers import REPO_ROOT as ROOT, load_yaml_docs, render_kustomize
 
 IMAGE = "docker.io/library/postgres:17@sha256:2d2b8998d31037bf721cfdf764d76ba74171b4fab3431b7f72c27c56ddbdf9e3"
 APPS = {"radarr": ["radarr_main"], "whisparr": ["whisparrv3_main", "whisparrv3_logs"]}
+CAPTURE_MODES = {
+    "radarr": "online-single-db-stable-filetree",
+    "whisparr": "online-per-database-stable-filetree",
+}
+SHARED_CAPTURE = ROOT / "kubernetes/components/kopiur-postgres/capture.sh"
+SHARED_SHIM = ROOT / "kubernetes/components/kopiur-recurring-shim/recurring.sh"
 
 
 def run(*args, **kwargs):
@@ -35,44 +41,50 @@ class RenderTests(unittest.TestCase):
         docs = render_kustomize_docs(appdir("whisparr"))
         policy = next(d for d in docs if d.get("kind") == "SnapshotPolicy" and d["metadata"]["name"] == "whisparr")
         hook = policy["spec"]["hooks"]["beforeSnapshot"][0]["workloadExec"]
-        self.assertEqual(hook["command"][:5], ["timeout", "--kill-after=30", "2400", "sh", "-c"])
+        self.assertEqual(hook["command"][:7], [
+            "timeout", "--kill-after=30", "2400", "env",
+            "CAPTURE_MODE=online-per-database-stable-filetree", "sh", "-c",
+        ])
         self.assertEqual(hook["timeout"], "45m")
         self.assertFalse(hook["continueOnFailure"])
-        script = hook["command"][5]
-        self.assertIn('while [ "$attempt" -lt 2 ]', script)
+        script = hook["command"][7]
+        self.assertIn("max_attempts=2", script)
+        self.assertIn('while [ "$attempt" -lt "$max_attempts" ]', script)
         self.assertIn('cmp -s "$root/pending/filetree.before" "$root/pending/filetree.after"', script)
         self.assertIn('sha256sum -c SHA256SUMS', script)
 
     def test_inline_delivery_and_unchanged_helmrelease(self):
+        script = SHARED_CAPTURE.read_text()
+        shim = SHARED_SHIM.read_text()
         for app in APPS:
             docs = render_kustomize_docs(appdir(app))
             policy = next(d for d in docs if d.get("kind") == "SnapshotPolicy" and d["metadata"]["name"] == app)
             command = policy["spec"]["hooks"]["beforeSnapshot"][0]["workloadExec"]["command"]
             self.assertEqual(command[:2], ["timeout", "--kill-after=30"])
-            self.assertEqual(command[3:5], ["sh", "-c"])
-            script = (appdir(app) / "recurring-capture.sh").read_text()
-            self.assertEqual(command[5], script)
+            self.assertEqual(command[3:7], ["env", "CAPTURE_MODE=" + CAPTURE_MODES[app], "sh", "-c"])
+            self.assertEqual(command[7], script)
             substituted = run("flux", "envsubst", "--strict", input=script)
             self.assertEqual(substituted.returncode, 0, substituted.stderr)
             self.assertEqual(substituted.stdout, script)
             self.assertFalse(policy["spec"]["suspend"])
             cm = next(d for d in docs if d.get("kind") == "ConfigMap" and d["metadata"]["name"] == app + "-kopiur-recurring")
             self.assertEqual(cm["metadata"]["annotations"]["reloader.stakater.com/ignore"], "true")
+            self.assertEqual(cm["data"]["recurring.sh"], shim)
+            self.assertEqual(cm["data"]["recurring-capture.sh"], script)
             # No HelmRelease inputs changed, including command, mounts and probes.
             for filename in ("helmrelease.yaml", "kopiur-postgres-patch.yaml", "kopiur-recurring-runtime-patch.yaml"):
                 rel = str((appdir(app) / filename).relative_to(ROOT))
                 original = run("git", "show", "HEAD:" + rel, cwd=ROOT)
                 self.assertEqual(original.returncode, 0)
                 self.assertEqual((ROOT / rel).read_text(), original.stdout)
-            for filename in ("recurring.sh", "recurring-capture.sh"):
-                source = (appdir(app) / filename).read_text()
-                self.assertEqual(run("sh", "-n", input=source).returncode, 0)
-                for forbidden in ("kill -", "stop_child", " acquire ", "pg_advisory", "LOCK TABLE", "pg_backup_start", "request\" >"):
-                    self.assertNotIn(forbidden, source)
+        for source in (shim, script):
+            self.assertEqual(run("sh", "-n", input=source).returncode, 0)
+            for forbidden in ("kill -", "stop_child", " acquire ", "pg_advisory", "LOCK TABLE", "pg_backup_start", "request\" >"):
+                self.assertNotIn(forbidden, source)
 
     def test_stale_acquire_is_rejected(self):
-        for app in APPS:
-            self.assertEqual(run("sh", str(appdir(app) / "recurring.sh"), "acquire", "test").returncode, 2)
+        for verb in ("acquire", "check", "release"):
+            self.assertEqual(run("sh", str(SHARED_SHIM), verb, "test").returncode, 2)
 
 
 @unittest.skipUnless(
@@ -146,9 +158,10 @@ class NativeTests(unittest.TestCase):
         self.ex("sh", "-c", "rm -rf /config/* /config/.[!.]*; printf '<Config>fixture</Config>\\n' >/config/config.xml; mkdir /config/MediaCover; printf cover >/config/MediaCover/fixture", check=True)
 
     def capture(self, app, user="fixture", prefix=""):
-        script = (appdir(app) / "recurring-capture.sh").read_text()
+        script = SHARED_CAPTURE.read_text()
         return self.ex("env", "PGHOST=/var/run/postgresql", "PGUSER=" + user,
                        "PGPASSWORD=isolated-fixture-not-a-credential", "PGDATABASES=" + " ".join(APPS[app]),
+                       "CAPTURE_MODE=" + CAPTURE_MODES[app],
                        "CONFIG_FILE=/config/config.xml", "sh", "-c", prefix + script)
 
     def test_native_restore_with_writers_active(self):

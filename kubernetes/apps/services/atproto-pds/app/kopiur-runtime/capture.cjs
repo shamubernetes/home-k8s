@@ -1,12 +1,89 @@
 // Runtime escrow for an ONLINE CSI whole-volume snapshot, not a SQLite file copy.
 'use strict';
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const root = path.resolve(process.env.PDS_DATA_DIRECTORY || '/pds');
 const bundle = path.join(root, '.kopiur-pds');
 const contract = 'online-csi-crash-consistent-pds-volume';
 const hash = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
+function digest(p) {
+  const hasher = crypto.createHash('sha256');
+  const buf = Buffer.allocUnsafe(65536);
+  const fd = fs.openSync(p, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+  try {
+    for (;;) {
+      const n = fs.readSync(fd, buf, 0, buf.length, null);
+      if (n === 0) break;
+      hasher.update(n === buf.length ? buf : buf.subarray(0, n));
+    }
+  } finally {
+    fs.closeSync(fd);
+  }
+  return hasher.digest('hex');
+}
+function processAlive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    if (e.code === 'ESRCH') return false;
+    if (e.code === 'EPERM') return true;
+    throw e;
+  }
+}
+function acquireRunLock() {
+  const runLock = path.join(bundle, 'capture.run.lock');
+  const tmp = path.join(bundle, 'capture.run.' + process.pid + '.' + crypto.randomBytes(8).toString('hex') + '.tmp');
+  const payload = JSON.stringify({pid: process.pid, host: os.hostname()}) + '\n';
+  const fd = fs.openSync(tmp, fs.constants.O_WRONLY | fs.constants.O_CREAT |
+    fs.constants.O_EXCL | fs.constants.O_NOFOLLOW, 0o600);
+  try { fs.writeFileSync(fd, payload); } finally { fs.closeSync(fd); }
+  const dev = fs.lstatSync(root).dev;
+  const uid = process.getuid();
+  try {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        fs.linkSync(tmp, runLock);
+        const st = fs.lstatSync(runLock);
+        return {path: runLock, ino: st.ino};
+      } catch (e) {
+        if (e.code !== 'EEXIST') throw e;
+        const st = fs.lstatSync(runLock);
+        if (st.isSymbolicLink() || !st.isFile() || st.nlink > 2 ||
+            st.uid !== uid || st.dev !== dev || (st.mode & 0o7077)) {
+          throw Error('unsafe capture lock');
+        }
+        let info;
+        try { info = JSON.parse(fs.readFileSync(runLock, 'utf8')); } catch { throw Error('capture already running'); }
+        const pid = info && info.pid;
+        const host = info && info.host;
+        if (!Number.isInteger(pid) || pid <= 0 || typeof host !== 'string') {
+          throw Error('capture already running');
+        }
+        if (host === os.hostname() && pid !== process.pid && processAlive(pid)) {
+          throw Error('capture already running');
+        }
+        if (attempt === 1) throw Error('capture already running');
+        const current = fs.lstatSync(runLock);
+        if (current.ino === st.ino && !current.isSymbolicLink()) fs.unlinkSync(runLock);
+      }
+    }
+    throw Error('capture already running');
+  } finally {
+    if (exists(tmp)) fs.unlinkSync(tmp);
+  }
+}
+function releaseRunLock(lock) {
+  if (!lock) return;
+  try {
+    const st = fs.lstatSync(lock.path);
+    if (!st.isSymbolicLink() && st.isFile() && st.ino === lock.ino) fs.unlinkSync(lock.path);
+  } catch (e) {
+    if (e.code !== 'ENOENT') throw e;
+  }
+}
 function exists(p) {
   try { fs.lstatSync(p); return true; } catch (e) {
     if (e.code === 'ENOENT') return false;
@@ -102,22 +179,29 @@ function prepare() {
   regular(lock, false, true);
   fs.chmodSync(lock, 0o600);
 }
+function unlinkIfRegular(p) {
+  if (!exists(p)) return;
+  const s = fs.lstatSync(p);
+  if (!s.isSymbolicLink() && s.isFile() && s.uid === process.getuid()) fs.unlinkSync(p);
+}
 function capture() {
   prepare();
+  const lock = acquireRunLock();
   const complete = path.join(bundle, 'COMPLETE');
-  // Remove stale success durably before every fallible capture preflight.
-  for (const name of ['COMPLETE', 'COMPLETE.tmp']) {
-    const p = path.join(bundle, name);
-    if (exists(p)) { regular(p, false, true); fs.unlinkSync(p); }
-  }
-  syncDirectory(bundle);
+  const completeTmp = path.join(bundle, 'COMPLETE.tmp');
   const pending = path.join(bundle, 'pending');
+  const previous = path.join(bundle, 'previous');
   try {
+    // Remove stale success durably before every fallible capture preflight.
+    for (const p of [complete, completeTmp]) {
+      if (exists(p)) { regular(p, false, true); fs.unlinkSync(p); }
+    }
+    syncDirectory(bundle);
     for (const name of ['pending', 'previous', 'current']) {
       const p = path.join(bundle, name);
       if (exists(p)) { regular(p, true, true); privateTree(p, false); }
     }
-    for (const name of ['pending', 'previous']) fs.rmSync(path.join(bundle, name), {recursive: true, force: true});
+    for (const p of [pending, previous]) fs.rmSync(p, {recursive: true, force: true});
     const runtime = runtimeAndSource();
     fs.mkdirSync(pending, {mode: 0o700});
     const generation = crypto.randomBytes(16).toString('hex');
@@ -126,22 +210,33 @@ function capture() {
       completedAt: new Date().toISOString(), consistency: 'crash-consistent',
       dataPoint: 'same-volume-csi-snapshot', applicationConsistent: false}));
     const files = ['runtime.json', 'metadata.json'];
-    const sums = files.map(name => hash(fs.readFileSync(path.join(pending, name))) + '  ' + name).join('\n') + '\n';
+    const sums = files.map(name => digest(path.join(pending, name)) + '  ' + name).join('\n') + '\n';
     durable(path.join(pending, 'SHA256SUMS'), sums);
     syncDirectory(pending);
     const current = path.join(bundle, 'current');
-    if (exists(current)) fs.renameSync(current, path.join(bundle, 'previous'));
+    if (exists(current)) fs.renameSync(current, previous);
     fs.renameSync(pending, current);
     syncDirectory(bundle);
-    durable(path.join(bundle, 'COMPLETE.tmp'), JSON.stringify({format: 2, contract, generation,
+    durable(completeTmp, JSON.stringify({format: 2, contract, generation,
       manifestSHA256: hash(sums)}) + '\n');
-    fs.renameSync(path.join(bundle, 'COMPLETE.tmp'), complete);
+    fs.renameSync(completeTmp, complete);
     syncDirectory(bundle);
     verify();
+    fs.rmSync(previous, {recursive: true, force: true});
+    syncDirectory(bundle);
   } catch (error) {
-    if (exists(complete)) fs.unlinkSync(complete);
+    unlinkIfRegular(complete);
+    unlinkIfRegular(completeTmp);
+    if (exists(pending)) {
+      const s = fs.lstatSync(pending);
+      if (!s.isSymbolicLink() && s.isDirectory() && s.uid === process.getuid()) {
+        fs.rmSync(pending, {recursive: true, force: true});
+      }
+    }
     syncDirectory(bundle);
     throw error;
+  } finally {
+    releaseRunLock(lock);
   }
   console.log(JSON.stringify({contract, escrowPrepared: true, snapshotCompleted: false}));
 }
@@ -159,7 +254,7 @@ function verify() {
   if (marker.format !== 2 || marker.contract !== contract || !/^[a-f0-9]{32}$/.test(marker.generation) ||
       hash(sums) !== marker.manifestSHA256) throw Error('unpaired escrow marker');
   const expected = ['runtime.json', 'metadata.json'].map(name =>
-    hash(fs.readFileSync(path.join(current, name))) + '  ' + name).join('\n') + '\n';
+    digest(path.join(current, name)) + '  ' + name).join('\n') + '\n';
   if (sums !== expected) throw Error('escrow hash mismatch');
   const metadata = JSON.parse(fs.readFileSync(path.join(current, 'metadata.json')));
   if (metadata.format !== 2 || metadata.contract !== contract || metadata.generation !== marker.generation ||

@@ -12,7 +12,7 @@ LEASE_STATE_DIR=$state
 # shellcheck disable=SC2034
 LEASE_OWNER_UID=0
 # shellcheck disable=SC2034
-LEASE_FILES='request active child pending lock'
+LEASE_FILES='request active child supervisor-pending lock'
 # shellcheck disable=SC2034
 LEASE_MAX_HOLD=$max_hold
 script_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
@@ -94,7 +94,7 @@ case ${1:-} in
     # Control state has its own root-only contract, clear inherited SGID here.
     chmod g-s "$state"
     secure || reject
-    rm -f "$state/active" "$state/child" "$state/pending"
+    rm -f "$state/active" "$state/child" "$state/supervisor-pending" "$state/pending" "$state"/client-pending-*
     # A replacement never starts a writer during a retained absolute hold.
     # Old Pod/process evidence cannot admit capture against the replacement.
     restart_end=$(($(monotonic)+max_hold*1000))
@@ -104,7 +104,7 @@ case ${1:-} in
     child_birth=
     fenced=0
     cleanup() {
-      rm -f "$state/active" "$state/child"
+      rm -f "$state/active" "$state/child" "$state/supervisor-pending"
       if [ -n "$child" ] && child_alive; then
         if [ "$fenced" = 1 ] || read_request; then
           # Never resume a fenced native writer during an admitted capture.
@@ -128,8 +128,8 @@ case ${1:-} in
       child_alive && [ "$ticks" -lt 120 ] || reject
       sleep 1; ticks=$((ticks+1))
     done
-    printf '%s %s\n' "$child" "$(birth "$child")" >"$state/pending"
-    mv "$state/pending" "$state/child"
+    printf '%s %s\n' "$child" "$(birth "$child")" >"$state/supervisor-pending"
+    mv "$state/supervisor-pending" "$state/child"
     read_child || reject
     while child_alive; do
       if read_request && [ "$pod" = "${KOPIUR_POD_UID:-}" ] && [ "$epoch" = "$(cat /proc/sys/kernel/random/boot_id)" ]; then
@@ -137,14 +137,26 @@ case ${1:-} in
         fenced=1
         signal_group STOP || reject
         ticks=0
+        aborted=0
         until stopped_group; do
-          read_request && [ "$ticks" -lt 40 ] || reject
+          if ! read_request || [ "$(cat "$state/request" 2>/dev/null || true)" != "$accepted" ]; then
+            aborted=1
+            break
+          fi
+          [ "$ticks" -lt 40 ] || reject
           sleep 0.25; ticks=$((ticks+1))
         done
-        read_request && [ "$(cat "$state/request")" = "$accepted" ] || reject
-        printf '%s\n' "$accepted" >"$state/pending"
-        mv "$state/pending" "$state/active"
-        while read_request && [ "$(cat "$state/request")" = "$accepted" ]; do sleep 0.25; done
+        if [ "$aborted" = 1 ] || ! read_request || [ "$(cat "$state/request" 2>/dev/null || true)" != "$accepted" ]; then
+          if [ -f "$state/request" ] && [ "$(cat "$state/request" 2>/dev/null || true)" = "$accepted" ]; then
+            rm -f "$state/request"
+          fi
+          signal_group CONT || reject
+          fenced=0
+          continue
+        fi
+        printf '%s\n' "$accepted" >"$state/supervisor-pending"
+        mv "$state/supervisor-pending" "$state/active"
+        while read_request && [ "$(cat "$state/request" 2>/dev/null || true)" = "$accepted" ]; do sleep 0.25; done
         rm -f "$state/active" "$state/request"
         signal_group CONT || reject
         fenced=0
@@ -168,8 +180,12 @@ case ${1:-} in
     end=$(($(monotonic)+remaining*1000))
     pod=${KOPIUR_POD_UID:?missing Pod identity}
     epoch=$(cat /proc/sys/kernel/random/boot_id)
-    (set -C; printf '%s %s %s %s %s\n' "$pod" "$token" "$deadline" "$end" "$epoch" >"$state/pending")
-    mv "$state/pending" "$state/request"
+    client_pending="$state/client-pending-$token"
+    trap 'rm -f "$client_pending"' EXIT
+    trap 'exit 1' HUP INT TERM
+    [ ! -L "$client_pending" ] || reject
+    (set -C; printf '%s %s %s %s %s\n' "$pod" "$token" "$deadline" "$end" "$epoch" >"$client_pending")
+    mv "$client_pending" "$state/request"
     ticks=0
     until check "$minimum"; do
       read_request && [ "$ticks" -lt 80 ] || { rm -f "$state/request"; reject; }

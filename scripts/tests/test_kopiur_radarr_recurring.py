@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 """Local fail-closed protocol tests. Native stop/resume runs in the existing ARC drill."""
+import fcntl
 import os
 from pathlib import Path
+import stat
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -132,6 +135,123 @@ class RecurringTests(unittest.TestCase):
     def test_minimum_and_upper_bounds(self):
         for minimum in ("0", "-1", "01", "garbage", "1801"):
             self.assertNotEqual(self.call("check", minimum), 0)
+
+    def test_missing_arguments_exit_cleanly_without_unbound_variable(self):
+        for args in ((), ("check",)):
+            with self.subTest(args=args):
+                res = subprocess.run(
+                    ["sh", str(SCRIPT), *args],
+                    env={**os.environ, "QUIESCENCE_STATE_DIR": str(self.state)},
+                    capture_output=True,
+                    text=True,
+                    timeout=3,
+                )
+                self.assertEqual(res.returncode, 2)
+                self.assertEqual(res.stderr, "")
+
+    def test_acquire_holds_nonblocking_flock_before_writing_state(self):
+        for name in ("request", "active", "capture-owner"):
+            (self.state / name).unlink()
+        fakebin = self.state / "bin"
+        fakebin.mkdir()
+        flock_bin = fakebin / "flock"
+        flock_bin.write_text(
+            f"#!{sys.executable}\n"
+            "import fcntl, sys\n"
+            "args = sys.argv[1:]\n"
+            "flags = fcntl.LOCK_EX\n"
+            "if '-n' in args:\n"
+            "    flags |= fcntl.LOCK_NB\n"
+            "    args.remove('-n')\n"
+            "try:\n"
+            "    fcntl.flock(int(args[0]), flags)\n"
+            "except BlockingIOError:\n"
+            "    sys.exit(1)\n"
+        )
+        flock_bin.chmod(0o755)
+        if sys.platform == "darwin":
+            stat_bin = fakebin / "stat"
+            stat_bin.write_text(
+                f"#!{sys.executable}\n"
+                "import os, sys\n"
+                "if sys.argv[1:3] == ['-c', '%h']:\n"
+                "    print(os.lstat(sys.argv[3]).st_nlink)\n"
+                "else:\n"
+                "    os.execv('/usr/bin/stat', sys.argv)\n"
+            )
+            stat_bin.chmod(0o755)
+        script_text = SCRIPT.read_text()
+        if not Path("/proc/sys/kernel/random/uuid").exists():
+            uuid_file = self.state / "uuid"
+            uuid_file.write_text("11111111-2222-3333-4444-555555555555\n")
+            script_text = script_text.replace("/proc/sys/kernel/random/uuid", str(uuid_file))
+        # Shorten the acquire wait loop only if it bypasses the lock and writes state.
+        script_text = script_text.replace('while [ "$ticks" -lt 120 ]; do', 'while [ "$ticks" -lt 1 ]; do')
+        script_text = script_text.replace("sleep 1", ":")
+        lock_path = self.state / "acquire-lock"
+        env = {**os.environ, "PATH": f"{fakebin}:{os.environ['PATH']}", "QUIESCENCE_STATE_DIR": str(self.state)}
+        with lock_path.open("a+b") as handle:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            try:
+                # Shadow mv to detect if acquire ever gets past flock to publish capture-owner/request.
+                probe = 'mv() { touch "$state/wrote-under-lock"; command mv "$@"; }\n' + script_text
+                res = subprocess.run(
+                    ["sh", "-c", probe, str(SCRIPT), "acquire", self.token, "60", "1"],
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    timeout=5,
+                )
+            finally:
+                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+        self.assertNotEqual(res.returncode, 0)
+        self.assertFalse((self.state / "wrote-under-lock").exists(), "acquire wrote state while acquire-lock was held")
+        self.assertFalse((self.state / "capture-owner").exists())
+        self.assertFalse((self.state / "request").exists())
+
+    def test_stop_child_grace_polls_after_sigkill(self):
+        text = SCRIPT.read_text()
+        stop_fn = text.split("    stop_child() {", 1)[1].split("    start_child \"$@\"", 1)[0]
+        # Scenario 1: grandchild exits after 2 zero-signal polls -> stop_child succeeds.
+        harness_ok = (
+            "set -eu\n"
+            "child=9999\n"
+            "polls=0\n"
+            "kill() { return 1; }\n"
+            "wait() { return 0; }\n"
+            "sleep() { :; }\n"
+            "kill_group() {\n"
+            "  if [ \"$1\" = 0 ]; then\n"
+            "    polls=$((polls + 1))\n"
+            "    [ \"$polls\" -le 2 ] && return 0 || return 1\n"
+            "  fi\n"
+            "  return 0\n"
+            "}\n"
+            "stop_child() {" + stop_fn + "\n"
+            "stop_child\n"
+            "printf 'POLLS=%s CHILD=%s\\n' \"$polls\" \"$child\"\n"
+        )
+        ok = subprocess.run(["sh", "-c", harness_ok], capture_output=True, text=True, timeout=5)
+        self.assertEqual(ok.returncode, 0, ok.stderr)
+        self.assertIn("POLLS=4 CHILD=", ok.stdout)
+
+        # Scenario 2: residual descendant never exits -> stop_child still fails closed.
+        harness_stuck = (
+            "set -eu\n"
+            "child=9999\n"
+            "polls=0\n"
+            "kill() { return 1; }\n"
+            "wait() { return 0; }\n"
+            "sleep() { :; }\n"
+            "kill_group() {\n"
+            "  if [ \"$1\" = 0 ]; then polls=$((polls + 1)); return 0; fi\n"
+            "  return 0\n"
+            "}\n"
+            "stop_child() {" + stop_fn + "\n"
+            "stop_child\n"
+        )
+        stuck = subprocess.run(["sh", "-c", harness_stuck], capture_output=True, text=True, timeout=5)
+        self.assertNotEqual(stuck.returncode, 0)
 
 
 if __name__ == "__main__":

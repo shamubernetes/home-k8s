@@ -34,7 +34,7 @@
         "/(^|/)kubernetes/.+\\.ya?ml(?:\\.j2)?$/"
       ],
       "matchStrings": [
-        "imageName: (?<depName>\\S+):(?<currentValue>\\S+)"
+        "imageName:\\s+(?<depName>[^:\\s]+):(?<currentValue>[^@\\s]+)(?:@(?<currentDigest>sha256:[a-f0-9]{64}))?"
       ],
       "datasourceTemplate": "docker",
       "versioningTemplate": "redhat"

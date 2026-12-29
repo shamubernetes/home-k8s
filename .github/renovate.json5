@@ -26,24 +26,6 @@
       allowedVersions: "<1.21.0",
     },
     {
-      // Remove when the Renovate npm artifact no longer depends on the
-      // unpublished Yarn got patch. K8S-63 records exact install failures.
-      description: "Renovate 44.131.1 through 44.132.1 have an unresolvable published npm dependency",
-      matchManagers: ["mise"],
-      matchFileNames: [".mise.toml"],
-      matchPackageNames: ["renovate"],
-      allowedVersions: "!/^44\\.(131\\.[1-4]|132\\.[01])$/",
-    },
-    {
-      // Remove once standalone 3.14.8 binaries exist for Linux and macOS.
-      // K8S-63 tracks the missing artifacts and locked-install verification.
-      description: "Python 3.14.8 has no checksum-verified standalone binaries yet",
-      matchManagers: ["mise"],
-      matchFileNames: [".mise.toml"],
-      matchPackageNames: ["python/cpython"],
-      allowedVersions: "!/^3\\.14\\.8$/",
-    },
-    {
       // Rook 1.20.8 bundles operator CRDs below the v1.1 API.
       // Remove after the chart ships ClientProfileReplication and matching RBAC.
       // K8S-63 records the failed startup and protected rollback.
@@ -64,13 +46,6 @@
       matchManagers: ["github-actions"],
       matchPackageNames: ["cloudflare/wrangler-action"],
       allowedVersions: "!/^v4\\.1\\.[01]$/",
-    },
-    {
-      description: "Plane auth helper image is coupled to the chart planeVersion",
-      matchManagers: ["kubernetes"],
-      matchFileNames: ["kubernetes/apps/services/plane/app/helmrelease.yaml"],
-      matchPackageNames: ["makeplane/backend-commercial"],
-      enabled: false,
     },
     {
       description: "Freeze Firecrawl schema helper digest after registry oscillation",

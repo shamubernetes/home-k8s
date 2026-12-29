@@ -196,7 +196,8 @@ class CaptureTests(unittest.TestCase):
             "});\n"
         )
         env = self.env | {
-            'PDS_LARGE_FIXTURE': 'x' * (150 * 1024),
+            f'PDS_LARGE_FIXTURE_{i}': 'x' * (32 * 1024) for i in range(5)
+        } | {
             'NODE_OPTIONS': '--require=' + str(preload),
         }
         cap = subprocess.run(['node', str(SCRIPT), 'capture'], env=env, capture_output=True, text=True, timeout=15)

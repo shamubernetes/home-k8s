@@ -6,20 +6,13 @@ metadata:
   name: git-mirror-operator
   namespace: git-mirror-operator-system
 spec:
-  interval: 30m
   chartRef:
     kind: OCIRepository
     name: git-mirror-operator
   install:
     disableTakeOwnership: false
-    remediation:
-      retries: 3
   upgrade:
     disableTakeOwnership: false
-    cleanupOnFail: true
-    remediation:
-      strategy: rollback
-      retries: 3
   values:
     manager:
       image:

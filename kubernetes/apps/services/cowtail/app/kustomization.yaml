@@ -4,6 +4,33 @@ kind: Kustomization
 resources:
 - ./ocirepository.yaml
 - ./helmrelease.yaml
-- ./httproute-envoy.yaml
 - ./externalsecret.yaml
 - ../../../../templates/gatus/external
+components:
+- ../../../../components/helmrelease-defaults
+- ../../../../components/envoy-httproute-external
+patches:
+- target:
+    kind: HTTPRoute
+    name: .*ENVOY_ROUTE_NAME.*
+  patch: |-
+    apiVersion: gateway.networking.k8s.io/v1
+    kind: HTTPRoute
+    metadata:
+      name: not-used
+      annotations:
+        homepage.shamubernetes.com/enabled: "true"
+        homepage.shamubernetes.com/name: Cowtail
+        homepage.shamubernetes.com/description: Review and repair cluster incidents
+        homepage.shamubernetes.com/group: Tools
+        homepage.shamubernetes.com/order: "90"
+        homepage.shamubernetes.com/favorite: "false"
+- target:
+    kind: HTTPRoute
+    name: .*ENVOY_ROUTE_NAME.*
+  patch: |-
+    - op: add
+      path: /spec/rules/0/timeouts
+      value:
+        request: 86400s
+        backendRequest: 86400s

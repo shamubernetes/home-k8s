@@ -4,18 +4,9 @@ kind: HelmRelease
 metadata:
   name: cwa-bdl
 spec:
-  interval: 30m
   chartRef:
     kind: OCIRepository
     name: cwa-bdl
-  install:
-    remediation:
-      retries: 3
-  upgrade:
-    cleanupOnFail: true
-    remediation:
-      strategy: rollback
-      retries: 3
   dependsOn:
   - name: rook-ceph-cluster
     namespace: rook-ceph

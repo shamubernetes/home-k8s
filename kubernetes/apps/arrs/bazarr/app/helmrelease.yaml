@@ -4,19 +4,10 @@ kind: HelmRelease
 metadata:
   name: &app bazarr
 spec:
-  interval: 10m
   timeout: 20m
   chartRef:
     kind: OCIRepository
     name: bazarr
-  install:
-    remediation:
-      retries: 3
-  upgrade:
-    cleanupOnFail: true
-    remediation:
-      strategy: rollback
-      retries: 3
   dependsOn:
   - name: rook-ceph-cluster
     namespace: rook-ceph

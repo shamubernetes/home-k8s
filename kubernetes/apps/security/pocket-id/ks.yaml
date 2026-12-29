@@ -28,6 +28,7 @@ spec:
       VOLSYNC_CAPACITY: 2Gi
       VOLSYNC_PUID: "1000"
       VOLSYNC_PGID: "1000"
+      ENVOY_SUBDOMAIN: sso
 ---
 # Dedicated prepared backends only. No app or capture activation.
 apiVersion: kustomize.toolkit.fluxcd.io/v1

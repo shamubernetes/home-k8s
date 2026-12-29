@@ -4,18 +4,9 @@ kind: HelmRelease
 metadata:
   name: &app searxng
 spec:
-  interval: 10m
   chartRef:
     kind: OCIRepository
     name: searxng
-  install:
-    remediation:
-      retries: 3
-  upgrade:
-    cleanupOnFail: true
-    remediation:
-      strategy: rollback
-      retries: 3
   values:
     controllers:
       searxng:

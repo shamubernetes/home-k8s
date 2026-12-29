@@ -4,20 +4,13 @@ kind: HelmRelease
 metadata:
   name: tuppr
 spec:
-  interval: 10m
   chartRef:
     kind: OCIRepository
     name: tuppr
   install:
     crds: CreateReplace
-    remediation:
-      retries: 3
   upgrade:
     crds: CreateReplace
-    cleanupOnFail: true
-    remediation:
-      strategy: rollback
-      retries: 3
   values:
     replicaCount: 2
     podAnnotations:

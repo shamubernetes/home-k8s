@@ -1,6 +1,26 @@
 # yaml-language-server: $schema=https://json.schemastore.org/kustomization
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
+components:
+- ../../../../components/helmrelease-defaults
+- ../../../../components/envoy-httproute-external
+patches:
+- target:
+    kind: HTTPRoute
+    name: .*ENVOY_ROUTE_NAME.*
+  patch: |-
+    apiVersion: gateway.networking.k8s.io/v1
+    kind: HTTPRoute
+    metadata:
+      name: not-used
+      annotations:
+        homepage.shamubernetes.com/enabled: "true"
+        homepage.shamubernetes.com/name: Pelican
+        homepage.shamubernetes.com/description: Game server hosting panel
+        homepage.shamubernetes.com/group: Games
+        homepage.shamubernetes.com/order: "10"
+        homepage.shamubernetes.com/favorite: "true"
+        homepage.shamubernetes.com/icon: "dashboard-icons:pelican-panel"
 configMapGenerator:
 - name: pelican-provisioning
   files:
@@ -15,5 +35,4 @@ resources:
 - ./ocirepository.yaml
 - ./externalsecret.yaml
 - ./helmrelease.yaml
-- ./httproute-envoy.yaml
 - ../../../../templates/gatus/external

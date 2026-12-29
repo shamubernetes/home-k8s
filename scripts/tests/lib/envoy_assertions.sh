@@ -159,3 +159,93 @@ assert_envoy_dns_service() {
     .spec.externalName == "envoy-internal.network.svc.cluster.local"
   ' "$file" >/dev/null
 }
+
+# Render an app kustomization and apply its ks.yaml postBuild.substitute values
+# while keeping cluster-level placeholders (such as ${HOME_DOMAIN}) literal.
+render_envoy_app_manifests() {
+  local ks_path=$1
+  local app_dir=$2
+  local out_file=$3
+  local raw_file="${out_file}.raw"
+  local subst_file="${out_file}.env"
+
+  kubectl kustomize "$app_dir" > "$raw_file"
+  APP_PATH="./${app_dir#./}" yq -r '
+    select(.kind == "Kustomization" and .spec.path == strenv(APP_PATH)) |
+    explode(.) |
+    .spec.postBuild.substitute // {} |
+    to_entries[] |
+    .key + "=" + (.value | tostring)
+  ' "$ks_path" > "$subst_file"
+
+  python3 - "$subst_file" "$raw_file" "$out_file" <<'PY'
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+env = os.environ.copy()
+managed = []
+for line in Path(sys.argv[1]).read_text().splitlines():
+    if "=" in line:
+        key, value = line.split("=", 1)
+        env[key] = value
+        managed.append(key)
+
+def render(text: str) -> str:
+    local_env = env.copy()
+    for name in re.findall(r"(?<!\$)\$\{([A-Za-z_][A-Za-z0-9_]*)\}", text):
+        local_env.setdefault(name, "${" + name + "}")
+    return subprocess.run(
+        ["flux", "envsubst"],
+        input=text,
+        text=True,
+        stdout=subprocess.PIPE,
+        env=local_env,
+        check=True,
+    ).stdout
+
+for _ in range(len(managed) + 1):
+    changed = False
+    for key in managed:
+        updated = render(env[key]).rstrip("\n")
+        if updated != env[key]:
+            env[key] = updated
+            changed = True
+    if not changed:
+        break
+
+source_text = Path(sys.argv[2]).read_text()
+documents = re.split(r"(?m)^---[ \t]*\n", source_text)
+rendered_docs = []
+for doc in documents:
+    if re.search(
+        r'(?m)^\s*kustomize\.toolkit\.fluxcd\.io/substitute:\s*(?:"disabled"|disabled)\s*$',
+        doc,
+    ):
+        rendered_docs.append(doc)
+    elif re.search(
+        r"(?m)^kind:\s*(?:ExternalSecret|HTTPRoute|SecurityPolicy|Service)\s*$",
+        doc,
+    ):
+        rendered_docs.append(render(doc))
+    else:
+        rendered_docs.append(doc)
+Path(sys.argv[3]).write_text("---\n".join(rendered_docs))
+PY
+}
+
+extract_rendered_resource() {
+  local rendered_file=$1
+  local kind=$2
+  local name=$3
+  local out_file=$4
+  local count
+
+  count=$(KIND="$kind" NAME="$name" yq ea -r '[.] | map(select(.kind == strenv(KIND) and .metadata.name == strenv(NAME))) | length' "$rendered_file")
+  if [[ $count != 1 ]]; then
+    return 1
+  fi
+  KIND="$kind" NAME="$name" yq -N 'select(.kind == strenv(KIND) and .metadata.name == strenv(NAME))' "$rendered_file" > "$out_file"
+}

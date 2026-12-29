@@ -4,7 +4,6 @@ kind: HelmRelease
 metadata:
   name: ghar-controller
 spec:
-  interval: 10m
   chartRef:
     kind: OCIRepository
     name: ghar-controller
@@ -12,14 +11,8 @@ spec:
     mode: enabled
   install:
     crds: CreateReplace
-    remediation:
-      retries: 3
   upgrade:
-    cleanupOnFail: true
     crds: CreateReplace
-    remediation:
-      strategy: rollback
-      retries: 3
   values:
     image:
       repository: ghcr.io/actions/gha-runner-scale-set-controller

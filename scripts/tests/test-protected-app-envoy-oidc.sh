@@ -8,6 +8,9 @@ cd "$repo_root"
 # shellcheck source=scripts/tests/lib/envoy_assertions.sh
 source "$repo_root/scripts/tests/lib/envoy_assertions.sh"
 
+tmpdir=$(mktemp -d)
+trap 'rm -rf "$tmpdir"' EXIT
+
 validate_split_app() {
   local app_dir=$1
   local resource_name=$2
@@ -15,25 +18,25 @@ validate_split_app() {
   local backend_name=$4
   local backend_port=$5
   local required=$6
+  local ks_path="kubernetes/apps/arrs/${app_dir}/ks.yaml"
   local app="kubernetes/apps/arrs/${app_dir}/app"
   local host="${host_name}.\${HOME_DOMAIN}"
   local oidc_item="${resource_name}-oidc"
   local oidc_secret="${resource_name}-oidc-secret"
   local browser_route="${resource_name}-envoy-browser"
   local api_route="${resource_name}-envoy-api"
-  local dns_resource="${app}/service-envoy-dns.yaml"
-  local resources=(
-    externalsecret-oidc.yaml
-    httproute-envoy-api.yaml
-    httproute-envoy-browser.yaml
-    securitypolicy-oidc.yaml
-  )
-  local present=0
-  local resource
+  local dns_service="${resource_name}-envoy-dns"
+  local work="${tmpdir}/${resource_name}"
+  local rendered="${work}/rendered.yaml"
+  mkdir -p "$work"
 
-  for resource in "${resources[@]}"; do
-    [[ -f "${app}/${resource}" ]] && ((present += 1))
-  done
+  render_envoy_app_manifests "$ks_path" "$app" "$rendered"
+
+  local present=0
+  extract_rendered_resource "$rendered" ExternalSecret "$oidc_item" "$work/es.yaml" && ((present += 1)) || true
+  extract_rendered_resource "$rendered" HTTPRoute "$api_route" "$work/api.yaml" && ((present += 1)) || true
+  extract_rendered_resource "$rendered" HTTPRoute "$browser_route" "$work/browser.yaml" && ((present += 1)) || true
+  extract_rendered_resource "$rendered" SecurityPolicy "$oidc_item" "$work/policy.yaml" && ((present += 1)) || true
 
   if ((present == 0)); then
     if [[ $required == true ]]; then
@@ -43,18 +46,14 @@ validate_split_app() {
     return 0
   fi
 
-  if ((present != ${#resources[@]})); then
-    printf 'partial protected-app contract for %s (%d/%d resources)\n' \
-      "$resource_name" "$present" "${#resources[@]}" >&2
+  if ((present != 4)); then
+    printf 'partial protected-app contract for %s (%d/4 resources)\n' \
+      "$resource_name" "$present" >&2
     return 1
   fi
 
-  for resource in "${resources[@]}"; do
-    grep -Fqx -- "- ./${resource}" "$app/kustomization.yaml"
-  done
-
   assert_envoy_internal_httproute \
-    "$app/httproute-envoy-api.yaml" \
+    "$work/api.yaml" \
     "$api_route" \
     "$host" \
     "/api" \
@@ -63,7 +62,7 @@ validate_split_app() {
     identity
 
   assert_envoy_internal_httproute \
-    "$app/httproute-envoy-browser.yaml" \
+    "$work/browser.yaml" \
     "$browser_route" \
     "$host" \
     "/" \
@@ -72,7 +71,7 @@ validate_split_app() {
     browser
 
   assert_envoy_oidc_securitypolicy \
-    "$app/securitypolicy-oidc.yaml" \
+    "$work/policy.yaml" \
     "$oidc_item" \
     "$browser_route" \
     "$oidc_secret" \
@@ -80,7 +79,7 @@ validate_split_app() {
     "$resource_name"
 
   assert_envoy_oidc_externalsecret \
-    "$app/externalsecret-oidc.yaml" \
+    "$work/es.yaml" \
     "$oidc_item" \
     "$oidc_secret"
 
@@ -90,9 +89,8 @@ validate_split_app() {
   app_ingress_present=$(yq -r '.spec.values.ingress.app != null' "$app/helmrelease.yaml")
   api_ingress_present=$(yq -r '.spec.values.ingress.api != null' "$app/helmrelease.yaml")
 
-  if [[ -f $dns_resource ]]; then
-    grep -Fqx -- '- ./service-envoy-dns.yaml' "$app/kustomization.yaml"
-    assert_envoy_dns_service "$dns_resource" "$resource_name" "$host"
+  if extract_rendered_resource "$rendered" Service "$dns_service" "$work/dns.yaml"; then
+    assert_envoy_dns_service "$work/dns.yaml" "$resource_name" "$host"
 
     if [[ $app_ingress_present == true || $api_ingress_present == true ]]; then
       [[ $app_ingress_present == true ]]
@@ -115,10 +113,6 @@ validate_split_app() {
     [[ $api_ingress_present == true ]]
     [[ -z $app_controller ]]
     [[ -z $api_controller ]]
-    if grep -Fqx -- '- ./service-envoy-dns.yaml' "$app/kustomization.yaml"; then
-      printf 'DNS service is listed without a manifest for %s\n' "$resource_name" >&2
-      return 1
-    fi
     state=staged
   fi
 

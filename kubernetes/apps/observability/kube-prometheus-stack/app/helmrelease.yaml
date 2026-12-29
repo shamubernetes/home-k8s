@@ -4,21 +4,14 @@ kind: HelmRelease
 metadata:
   name: kube-prometheus-stack
 spec:
-  interval: 10m
   timeout: 15m
   chartRef:
     kind: OCIRepository
     name: kube-prometheus-stack
   install:
     crds: Skip
-    remediation:
-      retries: 3
   upgrade:
-    cleanupOnFail: true
     crds: Skip
-    remediation:
-      strategy: rollback
-      retries: 3
   dependsOn:
   - name: prometheus-operator-crds
     namespace: observability

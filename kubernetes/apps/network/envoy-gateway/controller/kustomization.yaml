@@ -4,3 +4,12 @@ kind: Kustomization
 resources:
 - ocirepository.yaml
 - helmrelease.yaml
+components:
+- ../../../../components/helmrelease-defaults
+patches:
+- target:
+    kind: HelmRelease
+  patch: |-
+    - op: replace
+      path: /spec/interval
+      value: 1h

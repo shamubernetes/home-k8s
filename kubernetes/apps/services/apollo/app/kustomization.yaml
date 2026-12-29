@@ -5,4 +5,14 @@ resources:
 - ./externalsecret.yaml
 - ./ocirepository.yaml
 - ./helmrelease.yaml
-- ./httproute-envoy.yaml
+components:
+- ../../../../components/helmrelease-defaults
+- ../../../../components/envoy-httproute-external
+patches:
+- target:
+    kind: HTTPRoute
+    name: .*ENVOY_ROUTE_NAME.*
+  patch: |-
+    - op: replace
+      path: /spec/rules/0/backendRefs/0/port
+      value: 4000

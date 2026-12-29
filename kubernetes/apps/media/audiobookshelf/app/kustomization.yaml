@@ -6,9 +6,10 @@ resources:
 - ./kopiur-sqlite-originals.yaml
 - ./ocirepository.yaml
 - ./helmrelease.yaml
-- ./httproute-envoy.yaml
 - ../../../../templates/gatus/guarded
 components:
+- ../../../../components/helmrelease-defaults
+- ../../../../components/envoy-httproute-internal
 - ../../../../components/legacy-volsync-recovery-secrets
 - ../../../../components/kopiur-sqlite-originals
 - ../../../../components/kopiur-secrets
@@ -20,3 +21,25 @@ components:
 patches:
 - path: ./kopiur-repositories-patch.yaml
 - path: ./kopiur-policy.yaml
+- target:
+    kind: HTTPRoute
+    name: .*ENVOY_ROUTE_NAME.*
+  patch: |-
+    apiVersion: gateway.networking.k8s.io/v1
+    kind: HTTPRoute
+    metadata:
+      name: not-used
+      annotations:
+        homepage.shamubernetes.com/enabled: "true"
+        homepage.shamubernetes.com/name: Audiobookshelf
+        homepage.shamubernetes.com/description: Audiobooks and podcasts
+        homepage.shamubernetes.com/group: Media
+        homepage.shamubernetes.com/order: "30"
+        homepage.shamubernetes.com/favorite: "false"
+        homepage.shamubernetes.com/icon: "dashboard-icons:audiobookshelf"
+- target:
+    kind: HelmRelease
+  patch: |-
+    - op: replace
+      path: /spec/interval
+      value: 30m

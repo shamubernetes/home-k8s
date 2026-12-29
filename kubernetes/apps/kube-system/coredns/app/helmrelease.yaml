@@ -4,18 +4,9 @@ kind: HelmRelease
 metadata:
   name: coredns
 spec:
-  interval: 10m
   chartRef:
     kind: OCIRepository
     name: coredns
-  install:
-    remediation:
-      retries: 3
-  upgrade:
-    cleanupOnFail: true
-    remediation:
-      strategy: rollback
-      retries: 3
   valuesFrom:
   - kind: ConfigMap
     name: coredns-helm-values

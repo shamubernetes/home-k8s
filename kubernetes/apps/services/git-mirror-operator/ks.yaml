@@ -48,3 +48,6 @@ spec:
     substitute:
       APP: *app
       NAMESPACE: *namespace
+      ENVOY_ROUTE_NAME: gitmirror-envoy
+      ENVOY_SUBDOMAIN: gitmirror
+      ENVOY_BACKEND_NAME: git-mirror-operator-github-webhook-service

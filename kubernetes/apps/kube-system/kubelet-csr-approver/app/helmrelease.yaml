@@ -4,18 +4,9 @@ kind: HelmRelease
 metadata:
   name: kubelet-csr-approver
 spec:
-  interval: 10m
   chartRef:
     kind: OCIRepository
     name: kubelet-csr-approver
-  install:
-    remediation:
-      retries: 3
-  upgrade:
-    cleanupOnFail: true
-    remediation:
-      strategy: rollback
-      retries: 3
   valuesFrom:
   - kind: ConfigMap
     name: kubelet-csr-approver-helm-values

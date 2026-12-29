@@ -4,5 +4,7 @@ kind: Kustomization
 resources:
 - ./ocirepository.yaml
 - ./helmrelease.yaml
-- ./httproute-envoy.yaml
 - ../../../../templates/gatus/external
+components:
+- ../../../../components/helmrelease-defaults
+- ../../../../components/envoy-httproute-external

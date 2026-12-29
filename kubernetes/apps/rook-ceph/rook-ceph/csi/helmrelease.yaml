@@ -4,19 +4,10 @@ kind: HelmRelease
 metadata:
   name: ceph-csi-drivers
 spec:
-  interval: 30m
   timeout: 15m
   chartRef:
     kind: OCIRepository
     name: ceph-csi-drivers
-  install:
-    remediation:
-      retries: 3
-  upgrade:
-    cleanupOnFail: true
-    remediation:
-      strategy: rollback
-      retries: 3
   dependsOn:
   - name: rook-ceph-operator
     namespace: rook-ceph

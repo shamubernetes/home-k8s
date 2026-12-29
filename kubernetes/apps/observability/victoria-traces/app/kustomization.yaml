@@ -14,3 +14,12 @@ resources:
 - ./networkpolicy.yaml
 - ./prometheusrule.yaml
 - ./volsync.yaml
+components:
+- ../../../../components/helmrelease-defaults
+patches:
+- target:
+    kind: HelmRelease
+  patch: |-
+    - op: replace
+      path: /spec/interval
+      value: 30m

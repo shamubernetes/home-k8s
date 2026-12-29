@@ -12,13 +12,37 @@ resources:
 - ./pvc.yaml
 - ./externalsecret.yaml
 - ./helmrelease.yaml
-- ./httproute-envoy.yaml
 - ../../../../templates/gatus/guarded
 components:
+- ../../../../components/helmrelease-defaults
+- ../../../../components/envoy-httproute-internal
 - ../../../../components/legacy-volsync-recovery-secrets
 - ../../../../components/kopiur-policy-base
 patches:
 - path: ./kopiur-policy.yaml
+- target:
+    kind: HTTPRoute
+    name: .*ENVOY_ROUTE_NAME.*
+  patch: |-
+    apiVersion: gateway.networking.k8s.io/v1
+    kind: HTTPRoute
+    metadata:
+      name: not-used
+      annotations:
+        homepage.shamubernetes.com/enabled: "true"
+        homepage.shamubernetes.com/name: RomM
+        homepage.shamubernetes.com/description: Browse and play the retro game library
+        homepage.shamubernetes.com/group: Games
+        homepage.shamubernetes.com/order: "10"
+        homepage.shamubernetes.com/favorite: "false"
+        homepage.shamubernetes.com/icon: "dashboard-icons:romm"
+- target:
+    kind: HTTPRoute
+    name: .*ENVOY_ROUTE_NAME.*
+  patch: |-
+    - op: replace
+      path: /spec/rules/0/backendRefs/0/port
+      value: 8080
 configMapGenerator:
 - name: romm-kopiur-native
   files:

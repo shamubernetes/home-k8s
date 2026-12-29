@@ -24,3 +24,4 @@ spec:
     substitute:
       APP: *app
       NAMESPACE: *namespace
+      ENVOY_SUBDOMAIN: garage

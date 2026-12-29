@@ -5,3 +5,5 @@ resources:
 - ./ocirepository.yaml
 - ./crd.yaml
 - ./helmrelease.yaml
+components:
+- ../../../../components/helmrelease-defaults

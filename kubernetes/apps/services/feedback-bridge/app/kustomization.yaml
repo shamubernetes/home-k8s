@@ -8,6 +8,8 @@ resources:
 - ./networkpolicy.yaml
 - ./sanitizer.yaml
 # Keep the isolated Deployment on the same release as the watch controller.
+components:
+- ../../../../components/helmrelease-defaults
 replacements:
 - source:
     kind: HelmRelease

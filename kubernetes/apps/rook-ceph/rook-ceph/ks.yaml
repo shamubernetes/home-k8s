@@ -53,6 +53,9 @@ spec:
     substitute:
       APP: *app
       NAMESPACE: *namespace
+      ENVOY_ROUTE_NAME: rook-ceph-dashboard-envoy
+      ENVOY_SUBDOMAIN: rook
+      ENVOY_BACKEND_NAME: rook-ceph-mgr-dashboard
 
 ---
 # yaml-language-server: $schema=https://k8s-schemas.pages.dev/kustomize.toolkit.fluxcd.io/kustomization_v1.json
@@ -81,3 +84,59 @@ spec:
     substitute:
       APP: *app
       NAMESPACE: *namespace
+
+---
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/kustomize.toolkit.fluxcd.io/kustomization_v1.json
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: &app rook-ceph-gatus-dns
+  namespace: "${KS_NAMESPACE}"
+spec:
+  targetNamespace: rook-ceph
+  commonMetadata:
+    labels:
+      app.kubernetes.io/name: *app
+  path: ./kubernetes/templates/gatus/guarded-dns
+  prune: true
+  sourceRef:
+    kind: GitRepository
+    name: "${KS_GIT_REPO_NAME}"
+  wait: false
+  interval: "${KS_INTERVAL}"
+  retryInterval: "${KS_RETRY_INTERVAL}"
+  timeout: "${KS_TIMEOUT}"
+  postBuild:
+    substitute:
+      APP: rook-ceph
+      GATUS_DNS_CONFIGMAP_NAME: rook-gatus-ep
+      GATUS_DNS_ENDPOINT_NAME: rook-ceph
+      GATUS_SUBDOMAIN: rook
+
+---
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/kustomize.toolkit.fluxcd.io/kustomization_v1.json
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: &app rook-rwg-gatus-dns
+  namespace: "${KS_NAMESPACE}"
+spec:
+  targetNamespace: rook-ceph
+  commonMetadata:
+    labels:
+      app.kubernetes.io/name: *app
+  path: ./kubernetes/templates/gatus/guarded-dns
+  prune: true
+  sourceRef:
+    kind: GitRepository
+    name: "${KS_GIT_REPO_NAME}"
+  wait: false
+  interval: "${KS_INTERVAL}"
+  retryInterval: "${KS_RETRY_INTERVAL}"
+  timeout: "${KS_TIMEOUT}"
+  postBuild:
+    substitute:
+      APP: rook-rwg
+      GATUS_DNS_CONFIGMAP_NAME: rook-rwg-gatus-ep
+      GATUS_DNS_ENDPOINT_NAME: rook rwg
+      GATUS_SUBDOMAIN: rgw

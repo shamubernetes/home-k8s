@@ -27,3 +27,28 @@ spec:
       GATUS_INTERNAL_APP: kube-prometheus-stack-prometheus
       GATUS_INTERNAL_PORT: "9090"
       GATUS_SUBDOMAIN: prometheus
+---
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/kustomize.toolkit.fluxcd.io/kustomization_v1.json
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: &app alertmanager-gatus-dns
+  namespace: "${KS_NAMESPACE}"
+spec:
+  targetNamespace: observability
+  commonMetadata:
+    labels:
+      app.kubernetes.io/name: *app
+  path: ./kubernetes/templates/gatus/guarded-dns
+  prune: true
+  sourceRef:
+    kind: GitRepository
+    name: "${KS_GIT_REPO_NAME}"
+  wait: false
+  interval: "${KS_INTERVAL}"
+  retryInterval: "${KS_RETRY_INTERVAL}"
+  timeout: "${KS_TIMEOUT}"
+  postBuild:
+    substitute:
+      APP: alertmanager
+      GATUS_DNS_ENDPOINT_NAME: alertmanager

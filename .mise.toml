@@ -20,7 +20,7 @@ shellcheck = "0.12.0"
 zizmor = "1.33.1"
 "yq" = "4.55.1"
 crane = "0.22.1"
-kyverno = "1.19.1"
+kyverno = "1.19.2"
 
 [env]
 MISE_LOCKED = "1"

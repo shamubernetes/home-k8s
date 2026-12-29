@@ -10,19 +10,23 @@ on:
     paths:
     - ".github/actions/setup-schema-generator/**"
     - ".github/workflows/publish-schemas.yaml"
+    - ".github/workflows/resources/crd-extractor.sh"
+    - ".github/workflows/resources/openapi2jsonschema.py"
     - ".github/workflows/resources/k8s-schemas.sh"
     - ".github/workflows/resources/k8s-schema-hacks.sh"
     - ".github/workflows/resources/schema-hacks/**"
     - ".github/workflows/resources/schemas/**"
     - "kubernetes/apps/system-upgrade/tuppr/upgrades/kubernetesupgrade.yaml"
 
+permissions: {}
+
 concurrency:
   group: publish-schemas
   cancel-in-progress: false
 
 jobs:
-  publish-schemas:
-    name: Publish Schemas
+  build-schemas:
+    name: Build Schemas
     runs-on: ["ghar-set-zoo"]
     permissions:
       contents: read
@@ -37,7 +41,7 @@ jobs:
     - name: Setup workflow tools
       uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
       with:
-        install_args: kubectl yq jq node
+        install_args: kubectl yq jq
         cache: false
         fetch_from_github: false
         add_shims_to_path: false
@@ -46,23 +50,23 @@ jobs:
     - name: Setup schema generator
       uses: ./.github/actions/setup-schema-generator
 
-    - name: Write kubeconfig
-      id: kubeconfig
-      uses: timheuer/base64-to-file@dfa5a5dd38803cb4f5c3a081eeb28e8362d43e9c # v2.0.0
-      with:
-        encodedString: "${{ secrets.KUBECONFIG }}"
-        fileName: kubeconfig
-
-    - name: Download and run crd-extractor
+    - name: Extract cluster CRD schemas
       env:
-        KUBECONFIG: "${{ steps.kubeconfig.outputs.filePath }}"
+        KUBECONFIG_B64: "${{ secrets.KUBECONFIG }}"
       shell: bash
       run: |
-        curl -fsSL https://raw.githubusercontent.com/datreeio/CRDs-catalog/43e4407642d4c37683c88711f37caa6c9c20ca40/Utilities/crd-extractor.sh | bash
+        set -euo pipefail
+        kubeconfig_file="$(mktemp "${RUNNER_TEMP}/kubeconfig.XXXXXX")"
+        trap 'rm -f "${kubeconfig_file}"' EXIT
+        chmod 0600 "${kubeconfig_file}"
+        printf '%s' "${KUBECONFIG_B64}" | base64 --decode > "${kubeconfig_file}"
+        chmod 0600 "${kubeconfig_file}"
+        KUBECONFIG="${kubeconfig_file}" ./.github/workflows/resources/crd-extractor.sh
 
     - name: Run k8s-schemas
       shell: bash
       run: |
+        set -euo pipefail
         mkdir -p /home/runner/schemas/kubernetes
         mkdir -p /home/runner/schemas/hacks
         ./.github/workflows/resources/k8s-schemas.sh
@@ -70,10 +74,31 @@ jobs:
         mv /home/runner/.datree/crdSchemas/* /home/runner/schemas
         mv ./.github/workflows/resources/schemas/* /home/runner/schemas/hacks
 
+    - name: Upload schemas artifact
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: k8s-schemas
+        path: /home/runner/schemas
+        retention-days: 1
+        if-no-files-found: error
+
+  deploy-schemas:
+    name: Deploy Schemas
+    needs:
+    - build-schemas
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+    - name: Download schemas artifact
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        name: k8s-schemas
+        path: schemas
+
     - name: Deploy to Cloudflare Pages
       uses: cloudflare/wrangler-action@953926a2e2182532811c01a25e53647d93bf07c0 # v4.1.3
       with:
         apiToken: "${{ secrets.CLOUDFLARE_API_TOKEN }}"
         accountId: "${{ secrets.CLOUDFLARE_ACCOUNT_ID }}"
-        workingDirectory: /home/runner/schemas
+        workingDirectory: schemas
         command: pages deploy --project-name=k8s-schemas --branch main .

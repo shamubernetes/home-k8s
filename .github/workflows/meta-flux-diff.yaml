@@ -122,6 +122,7 @@ jobs:
         python3 - <<'PY'
         import json
         import os
+        import secrets
         from pathlib import Path
 
         rendered = Path("rendered.diff").read_text()
@@ -140,10 +141,13 @@ jobs:
         Path("flate-report.md").write_text(body)
         with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a") as summary:
             summary.write(body)
+        delimiter = f"FLATE_REPORT_EOF_{secrets.token_hex(16)}"
         with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
-            output.write("body<<FLATE_REPORT_EOF\n")
+            output.write(f"body<<{delimiter}\n")
             output.write(body)
-            output.write("FLATE_REPORT_EOF\n")
+            if not body.endswith("\n"):
+                output.write("\n")
+            output.write(f"{delimiter}\n")
         PY
 
     - name: Generate comment token

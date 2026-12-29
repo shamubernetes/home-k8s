@@ -1,6 +1,6 @@
 # yaml-language-server: $schema=https://json.schemastore.org/github-action.json
 name: Setup Schema Generator
-description: Install Python and the pinned openapi2jsonschema2 CLI.
+description: Install Python and the hash-pinned openapi2jsonschema2 CLI.
 
 runs:
   using: composite
@@ -12,9 +12,6 @@ runs:
 
   - name: Install schema generator
     shell: bash
-    env:
-      # renovate: datasource=pypi depName=openapi2jsonschema2
-      SCHEMA_GENERATOR_VERSION: 1.1.37
     run: |
       set -euo pipefail
-      python -m pip install "openapi2jsonschema2==${SCHEMA_GENERATOR_VERSION}"
+      python -m pip install --require-hashes -r "${GITHUB_ACTION_PATH}/requirements.txt"

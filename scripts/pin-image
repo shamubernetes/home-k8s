@@ -70,8 +70,12 @@ except urllib.error.HTTPError as exc:
     params = {}
     for key, value in re.findall(r'(\w+)="([^"]*)"', match.group(1)):
         params[key] = value
-    realm = params.pop('realm')
-    token_url = realm + '?' + urllib.parse.urlencode(params)
+    realm = params.pop('realm', '')
+    parsed_realm = urllib.parse.urlsplit(realm)
+    if parsed_realm.scheme != 'https' or not parsed_realm.netloc:
+        raise ValueError(f'refusing non-HTTPS Bearer auth realm: {realm!r}')
+    query = urllib.parse.urlencode(params)
+    token_url = f'{realm}{"&" if parsed_realm.query else "?"}{query}' if query else realm
     token = json.load(urllib.request.urlopen(token_url, timeout=30)).get('token')
     headers['Authorization'] = f'Bearer {token}'
     resp = request(headers)

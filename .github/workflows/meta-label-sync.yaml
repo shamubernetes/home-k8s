@@ -11,6 +11,8 @@ on:
   schedule:
   - cron: "0 0 * * *" # Every day at midnight
 
+permissions: {}
+
 concurrency:
   group: label-sync
   cancel-in-progress: false

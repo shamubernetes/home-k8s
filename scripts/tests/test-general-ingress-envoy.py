@@ -46,6 +46,7 @@ EXPECTED_ROUTE_NAMES = set([
     'pocket-id-envoy',
     'prometheus-envoy',
     'renovate-envoy',
+    'renovate-webhook-external',
     'romm-envoy',
     'rook-ceph-dashboard-envoy',
     'searxng-envoy',
@@ -92,7 +93,8 @@ EXPECTED = [
     ('plex-envoy', 'envoy-external,envoy-internal', 'plex.${HOME_DOMAIN}', 'PathPrefix', '/', 'plex', 32400, ''),
     ('pocket-id-envoy', 'envoy-internal', 'sso.${HOME_DOMAIN}', 'PathPrefix', '/', 'pocket-id', 1411, ''),
     ('prometheus-envoy', 'envoy-internal', 'prometheus.${HOME_DOMAIN}', 'PathPrefix', '/', 'kube-prometheus-stack-prometheus', 9090, ''),
-    ('renovate-envoy', 'envoy-external', 'renovate.${HOME_DOMAIN}', 'PathPrefix', '/', 'renovate', 8080, ''),
+    ('renovate-envoy', 'envoy-internal', 'renovate.${HOME_DOMAIN}', 'PathPrefix', '/', 'renovate', 8080, ''),
+    ('renovate-webhook-external', 'envoy-external', 'renovate.${HOME_DOMAIN}', 'Exact', '/webhook', 'renovate', 8080, ''),
     ('romm-envoy', 'envoy-internal', 'romm.${HOME_DOMAIN}', 'PathPrefix', '/', 'romm', 8080, ''),
     ('rook-ceph-dashboard-envoy', 'envoy-internal', 'rook.${HOME_DOMAIN}', 'PathPrefix', '/', 'rook-ceph-mgr-dashboard', 7000, ''),
     ('searxng-envoy', 'envoy-internal', 'searxng.${HOME_DOMAIN}', 'PathPrefix', '/', 'searxng', 8080, ''),
@@ -373,6 +375,60 @@ def validate_envoy_trust_boundaries() -> None:
     ] or (echo_sp_spec.get("authorization") or {}).get("defaultAction") != "Deny":
         raise AssertionError(
             f"SecurityPolicy/echo-server-block-metrics must deny HTTPRoute/echo-server sectionName block-metrics, got {echo_sp_spec}"
+        )
+
+    renovate_docs = _kustomize_docs("kubernetes/apps/renovate/renovate/app")
+    renovate_routes = {
+        doc["metadata"]["name"]: doc
+        for doc in renovate_docs
+        if doc.get("kind") == "HTTPRoute"
+    }
+    if set(renovate_routes) != {"renovate-envoy", "renovate-webhook-external"}:
+        raise AssertionError(
+            f"renovate/app must split HTTPRoutes into renovate-envoy and renovate-webhook-external, got {sorted(renovate_routes)}"
+        )
+    ext_rules = (renovate_routes["renovate-webhook-external"].get("spec") or {}).get("rules") or []
+    if len(ext_rules) != 2:
+        raise AssertionError(
+            f"HTTPRoute/renovate-webhook-external must define exactly webhook + 404 fallback rules, got {ext_rules}"
+        )
+    webhook_rule, fallback_rule = ext_rules
+    if webhook_rule.get("matches") != [
+        {"method": "POST", "path": {"type": "Exact", "value": "/webhook"}}
+    ] or webhook_rule.get("backendRefs") != [{"name": "renovate", "port": 8080}]:
+        raise AssertionError(
+            f"HTTPRoute/renovate-webhook-external rule 0 must forward only POST Exact /webhook to renovate:8080, got {webhook_rule}"
+        )
+    if fallback_rule.get("backendRefs") or fallback_rule.get("matches") != [
+        {"path": {"type": "PathPrefix", "value": "/"}}
+    ] or fallback_rule.get("filters") != [
+        {
+            "type": "ExtensionRef",
+            "extensionRef": {
+                "group": "gateway.envoyproxy.io",
+                "kind": "HTTPRouteFilter",
+                "name": "renovate-not-public",
+            },
+        }
+    ]:
+        raise AssertionError(
+            f"HTTPRoute/renovate-webhook-external fallback rule must return 404 via HTTPRouteFilter/renovate-not-public with no backendRefs, got {fallback_rule}"
+        )
+    renovate_filter = next(
+        (
+            doc
+            for doc in renovate_docs
+            if doc.get("kind") == "HTTPRouteFilter"
+            and doc.get("metadata", {}).get("name") == "renovate-not-public"
+        ),
+        None,
+    )
+    if renovate_filter is None:
+        raise AssertionError("renovate/app must include HTTPRouteFilter/renovate-not-public")
+    direct_response = (renovate_filter.get("spec") or {}).get("directResponse") or {}
+    if direct_response.get("statusCode") != 404:
+        raise AssertionError(
+            f"HTTPRouteFilter/renovate-not-public must return 404, got {direct_response}"
         )
 
 

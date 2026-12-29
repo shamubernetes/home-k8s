@@ -36,8 +36,8 @@ spec:
           securityContext:
             runAsNonRoot: true
             runAsUser: 12021
-            runAsGroup: 0
-            fsGroup: 0
+            runAsGroup: 12021
+            fsGroup: 12021
             seccompProfile: {type: RuntimeDefault}
           initContainers:
           - name: kubectl
@@ -48,6 +48,7 @@ spec:
             securityContext:
               runAsUser: 1001
               allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
               capabilities: {drop: [ALL]}
             resources:
               requests: {cpu: 10m, memory: 32Mi}
@@ -68,12 +69,17 @@ spec:
                 secretKeyRef: {name: renovate-secret, key: MEND_RNV_GITHUB_APP_KEY}
             - name: RENOVATE_BASE_DIR
               value: /tmp/renovate-fast
+            - name: HOME
+              value: /tmp/renovate-fast
+            - name: TMPDIR
+              value: /tmp/renovate-fast
             - name: KUBECTL_BIN
               value: /tools/kubectl
             - name: ALERTMANAGER_URLS
               value: http://alertmanager-kube-prometheus-stack-0.alertmanager-operated.observability.svc.cluster.local:9093,http://alertmanager-kube-prometheus-stack-1.alertmanager-operated.observability.svc.cluster.local:9093
             securityContext:
               allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
               capabilities: {drop: [ALL]}
             resources:
               requests: {cpu: 250m, memory: 512Mi}

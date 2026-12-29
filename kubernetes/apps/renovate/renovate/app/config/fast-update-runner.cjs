@@ -291,7 +291,16 @@ function maintenanceScope(target, kustomizations) {
 }
 
 function maintenance(helper, action, args = []) {
-  const env = { ...process.env, KUBECTL_BIN: kubectl, MAINTENANCE_STATE_FILE: path.join(WORK, 'maintenance.json') };
+  const kubeconfig = path.join(WORK, 'in-cluster-kubeconfig.json');
+  const env = {
+    PATH: process.env.PATH || '',
+    HOME: WORK,
+    TMPDIR: WORK,
+    KUBECTL_BIN: kubectl,
+    ...(process.env.ALERTMANAGER_URLS !== undefined ? { ALERTMANAGER_URLS: process.env.ALERTMANAGER_URLS } : {}),
+    ...(fs.existsSync(kubeconfig) ? { MAINTENANCE_KUBECONFIG: kubeconfig } : {}),
+    MAINTENANCE_STATE_FILE: path.join(WORK, 'maintenance.json')
+  };
   try {
     const raw = execFileSync('python3', [helper, action, ...args], { env, encoding: 'utf8', timeout: 120000, stdio: ['ignore', 'pipe', 'pipe'] });
     return JSON.parse(raw);
@@ -485,7 +494,7 @@ function refusal(error) {
   return line ? { refusal: line.slice(0, 500) } : {};
 }
 
-module.exports = { targetsFromPreset, buildConfig, pinOnlyPatch, imageOnlyChange, checksPass, REQUIRED_CHECKS, installationToken, maintenanceScope, stageMaintenanceHelper, verifyRollout, inClusterConfig, failureDetails, github, readyPull };
+module.exports = { targetsFromPreset, buildConfig, pinOnlyPatch, imageOnlyChange, checksPass, REQUIRED_CHECKS, installationToken, maintenanceScope, maintenance, stageMaintenanceHelper, verifyRollout, inClusterConfig, failureDetails, github, readyPull };
 if (require.main === module) main().catch(error => {
   // Error objects from HTTP clients or child processes can contain credentials.
   report({ phase: 'failed', ...failureDetails(error), message: 'Fast-update run failed; inspect operation and cause codes' });

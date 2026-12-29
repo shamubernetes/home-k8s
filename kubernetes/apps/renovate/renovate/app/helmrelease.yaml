@@ -50,6 +50,9 @@ spec:
                 path: /health
               readiness: *probe
               startup: *probe
+            securityContext:
+              allowPrivilegeEscalation: false
+              capabilities: {drop: [ALL]}
             resources:
               requests:
                 cpu: 500m
@@ -58,8 +61,8 @@ spec:
       securityContext:
         runAsNonRoot: true
         runAsUser: 12021
-        runAsGroup: 0
-        fsGroup: 0
+        runAsGroup: 12021
+        fsGroup: 12021
         fsGroupChangePolicy: OnRootMismatch
         supplementalGroups: [44, 10000]
         seccompProfile: {type: RuntimeDefault}

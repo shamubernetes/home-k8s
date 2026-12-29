@@ -1,4 +1,4 @@
-# yaml-language-server: $schema=https://k8s-schemas.pages.dev/comcast.github.io/khcheck_v1.json
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/comcast.github.io/kuberhealthycheck_v1.json
 apiVersion: comcast.github.io/v1
 kind: KuberhealthyCheck
 metadata:

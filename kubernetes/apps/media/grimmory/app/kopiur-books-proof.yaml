@@ -1,4 +1,4 @@
-# yaml-language-server: $schema=https://k8s-schemas.pages.dev/kubernetes/master/job-v1.json
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/kubernetes/master/job-batch-v1.json
 # Read only the two completed controller restores. No production PVC or runtime Secret.
 apiVersion: batch/v1
 kind: Job
@@ -148,7 +148,7 @@ spec:
           claimName: grimmory-k8s92-books-original-r2
           readOnly: true
 ---
-# yaml-language-server: $schema=https://k8s-schemas.pages.dev/kubernetes/master/networkpolicy-v1.json
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/kubernetes/master/networkpolicy-networking-v1.json
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:

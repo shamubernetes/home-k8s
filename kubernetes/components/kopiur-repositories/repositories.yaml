@@ -1,0 +1,94 @@
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/kopiur.home-operations.com/repository_v1alpha1.json
+apiVersion: kopiur.home-operations.com/v1alpha1
+kind: Repository
+metadata:
+  name: ${APP}-nas-smb
+spec:
+  backend:
+    rclone:
+      remotePath: mnemosyne:kopiur-${APP}
+      configSecretRef:
+        name: ${APP}-kopiur-nas
+      startupTimeout: 2m
+  bootstrap:
+    failurePolicy:
+      activeDeadlineSeconds: 300
+  encryption:
+    passwordSecretRef:
+      name: ${APP}-kopiur-nas
+      key: KOPIA_PASSWORD
+  create:
+    enabled: true
+  scheduleDefaults:
+    timezone: "${TIMEZONE}"
+  deletionProtection:
+    threshold: 10
+  health:
+    probe:
+      enabled: true
+      interval: 5m
+      failureThreshold: 3
+      onFailure: Degrade
+  maintenance:
+    enabled: false
+  moverDefaults:
+    podSecurityContext:
+      runAsUser: 568
+      runAsGroup: 568
+      fsGroup: 568
+      fsGroupChangePolicy: OnRootMismatch
+    resources:
+      requests:
+        cpu: 25m
+        memory: 128Mi
+      limits:
+        memory: 2Gi
+---
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/kopiur.home-operations.com/repository_v1alpha1.json
+apiVersion: kopiur.home-operations.com/v1alpha1
+kind: Repository
+metadata:
+  name: ${APP}-r2
+spec:
+  backend:
+    s3:
+      bucket: kopiur-${APP}
+      prefix: kopiur/${APP}/r2/
+      endpoint: "${KOPIUR_R2_ENDPOINT}"
+      region: auto
+      auth:
+        secretRef:
+          name: ${APP}-kopiur-r2
+  bootstrap:
+    failurePolicy:
+      activeDeadlineSeconds: 300
+  encryption:
+    passwordSecretRef:
+      name: ${APP}-kopiur-r2
+      key: KOPIA_PASSWORD
+  create:
+    enabled: true
+  scheduleDefaults:
+    timezone: "${TIMEZONE}"
+  deletionProtection:
+    threshold: 10
+  health:
+    probe:
+      enabled: true
+      interval: 5m
+      failureThreshold: 3
+      onFailure: Degrade
+  maintenance:
+    enabled: false
+  moverDefaults:
+    podSecurityContext:
+      runAsUser: 568
+      runAsGroup: 568
+      fsGroup: 568
+      fsGroupChangePolicy: OnRootMismatch
+    resources:
+      requests:
+        cpu: 25m
+        memory: 128Mi
+      limits:
+        memory: 2Gi

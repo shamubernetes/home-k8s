@@ -2,8 +2,6 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
-- ./externalsecret.yaml
-- ./repositories.yaml
 - ./source.yaml
 - ./snapshotpolicy.yaml
 - ./snapshotschedule.yaml
@@ -14,3 +12,100 @@ resources:
 - ./renovate-6568-snapshot.yaml
 - ./renovate-6592-snapshot.yaml
 - ./rq6929-kopiur-canary.yaml
+- ./kopiur-repository-nas-ro.yaml
+components:
+- ../../../../components/kopiur-secrets
+- ../../../../components/kopiur-secrets-legacy-shared
+- ../../../../components/kopiur-repositories
+- ../../../../components/kopiur-repositories-legacy-shared
+patches:
+- target:
+    group: external-secrets.io
+    version: v1
+    kind: ExternalSecret
+    name: ^\$\{APP\}-kopiur-nas$
+  patch: |
+    - op: replace
+      path: /metadata/name
+      value: kopiur-nas-repository
+    - op: replace
+      path: /spec/target/name
+      value: kopiur-nas-repository
+    - op: replace
+      path: /spec/dataFrom/0/extract/key
+      value: kopiur-canary
+- target:
+    group: external-secrets.io
+    version: v1
+    kind: ExternalSecret
+    name: ^\$\{APP\}-kopiur-r2$
+  patch: |
+    - op: replace
+      path: /metadata/name
+      value: kopiur-r2-repository
+    - op: replace
+      path: /spec/target/name
+      value: kopiur-r2-repository
+    - op: replace
+      path: /spec/dataFrom/1/extract/key
+      value: kopiur-canary
+- target:
+    group: kopiur.home-operations.com
+    version: v1alpha1
+    kind: Repository
+    name: ^\$\{APP\}-nas-smb$
+  patch: |
+    - op: replace
+      path: /metadata/name
+      value: nas-smb-primary
+    - op: replace
+      path: /spec/backend/rclone/remotePath
+      value: mnemosyne:Backups/kopiur/canary-smb
+    - op: replace
+      path: /spec/backend/rclone/configSecretRef/name
+      value: kopiur-nas-repository
+    - op: replace
+      path: /spec/encryption/passwordSecretRef/name
+      value: kopiur-nas-repository
+    - op: replace
+      path: /spec/moverDefaults/resources/limits/memory
+      value: 512Mi
+    - op: add
+      path: /spec/maintenance/schedule
+      value:
+        quick:
+          cron: 15 */6 * * *
+          jitter: 30m
+        full:
+          cron: 15 3 * * *
+          jitter: 1h
+- target:
+    group: kopiur.home-operations.com
+    version: v1alpha1
+    kind: Repository
+    name: ^\$\{APP\}-r2$
+  patch: |
+    - op: replace
+      path: /metadata/name
+      value: r2-offsite
+    - op: replace
+      path: /spec/backend/s3/prefix
+      value: kopiur/canary/r2/
+    - op: replace
+      path: /spec/backend/s3/auth/secretRef/name
+      value: kopiur-r2-repository
+    - op: replace
+      path: /spec/encryption/passwordSecretRef/name
+      value: kopiur-r2-repository
+    - op: replace
+      path: /spec/moverDefaults/resources/limits/memory
+      value: 512Mi
+    - op: add
+      path: /spec/maintenance/schedule
+      value:
+        quick:
+          cron: 30 */6 * * *
+          jitter: 30m
+        full:
+          cron: 30 4 * * *
+          jitter: 1h

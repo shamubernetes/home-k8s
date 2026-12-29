@@ -6,6 +6,7 @@ metadata:
   namespace: flux-system
 data:
   TIMEZONE: "America/New_York"
+  KOPIUR_R2_ENDPOINT: "0834f4848c703f1fcf5b524bdf5f1722.r2.cloudflarestorage.com"
   KS_NAMESPACE: "flux-system"
   KS_INTERVAL: "30m"
   KS_RETRY_INTERVAL: "1m"

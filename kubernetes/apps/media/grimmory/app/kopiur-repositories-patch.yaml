@@ -1,0 +1,55 @@
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/kopiur.home-operations.com/repository_v1alpha1.json
+apiVersion: kopiur.home-operations.com/v1alpha1
+kind: Repository
+metadata:
+  name: ${APP}-nas-smb
+spec:
+  backend:
+    rclone:
+      remotePath: mnemosyne:kopiur-grimmory/production/
+  maintenance:
+    schedule:
+      quick:
+        cron: 15 */6 * * *
+        jitter: 30m
+      full:
+        cron: 15 3 * * *
+        jitter: 1h
+  moverDefaults:
+    securityContext:
+      allowPrivilegeEscalation: false
+      capabilities:
+        drop:
+          - ALL
+    podSecurityContext:
+      runAsNonRoot: true
+      seccompProfile:
+        type: RuntimeDefault
+---
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/kopiur.home-operations.com/repository_v1alpha1.json
+apiVersion: kopiur.home-operations.com/v1alpha1
+kind: Repository
+metadata:
+  name: ${APP}-r2
+spec:
+  backend:
+    s3:
+      prefix: production/
+  maintenance:
+    schedule:
+      quick:
+        cron: 30 */6 * * *
+        jitter: 30m
+      full:
+        cron: 30 4 * * *
+        jitter: 1h
+  moverDefaults:
+    securityContext:
+      allowPrivilegeEscalation: false
+      capabilities:
+        drop:
+          - ALL
+    podSecurityContext:
+      runAsNonRoot: true
+      seccompProfile:
+        type: RuntimeDefault

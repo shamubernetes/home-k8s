@@ -1,62 +1,55 @@
-# Validated against the installed Kopiur CRD by scripts/validate-app.
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/kopiur.home-operations.com/snapshotpolicy_v1alpha1.json
 apiVersion: kopiur.home-operations.com/v1alpha1
 kind: SnapshotPolicy
 metadata:
-  name: atproto-pds
+  name: ${APP}
   annotations:
-    # Format-1 stopped-bundle qualification does not qualify this online contract.
     kopiur.home.arpa/capture-contract: online-csi-crash-consistent-pds-volume
 spec:
-  # Independent format-2 originals passed native DB/API/admin/key recovery.
   suspend: false
-  repository:
-    kind: Repository
-    name: atproto-pds-nas-smb
-  identity:
-    username: atproto-pds
-    hostname: services
-  sources:
-  - pvc:
-      name: atproto-pds
-    sourcePathOverride: /pvc/atproto-pds
-  copyMethod: Snapshot
-  volumeSnapshotClassName: csi-ceph-blockpool
-  staging:
-    timeout: 10m
-    storageClassName: ceph-block
-    accessModes: [ReadWriteOnce]
   defaultDeletionPolicy: Retain
   files:
     ignoreRules:
-    - /lost+found
-    - System Volume Information
-    - $RECYCLE.BIN
-    - '@eaDir'
-    - .snapshot
-    - /.kopiur-pds/previous
-    - /.kopiur-pds/pending
-    - /.kopiur-pds/coordination
-    - /.kopiur-pds/capture.lock
+      - /lost+found
+      - System Volume Information
+      - $RECYCLE.BIN
+      - '@eaDir'
+      - .snapshot
+      - /.kopiur-pds/previous
+      - /.kopiur-pds/pending
+      - /.kopiur-pds/coordination
+      - /.kopiur-pds/capture.lock
   hooks:
     beforeSnapshot:
-    - workloadExec:
-        podSelector:
-          matchLabels:
-            app.kubernetes.io/name: atproto-pds
-            app.kubernetes.io/controller: atproto-pds
-        container: app
-        command:
-        - sh
-        - -c
-        - >-
-          set -eu; node /kopiur/capture.cjs prepare;
-          lock=/pds/.kopiur-pds/capture.lock;
-          exec timeout 720 flock -n "$lock" node /kopiur/capture.cjs capture
-        timeout: 13m
-        continueOnFailure: false
+      - workloadExec:
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: atproto-pds
+              app.kubernetes.io/controller: atproto-pds
+          container: app
+          command:
+            - sh
+            - -c
+            - set -eu; node /kopiur/capture.cjs prepare; lock=/pds/.kopiur-pds/capture.lock; exec timeout 720 flock -n "$lock" node /kopiur/capture.cjs capture
+          timeout: 13m
+          continueOnFailure: false
   mover:
     podSecurityContext:
       runAsUser: 1000
       runAsGroup: 1000
       fsGroup: 1000
-      fsGroupChangePolicy: OnRootMismatch
+  verification: null
+---
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/kopiur.home-operations.com/snapshotschedule_v1alpha1.json
+apiVersion: kopiur.home-operations.com/v1alpha1
+kind: SnapshotSchedule
+metadata:
+  name: ${APP}-daily
+$patch: delete
+---
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/kopiur.home-operations.com/snapshotreplication_v1alpha1.json
+apiVersion: kopiur.home-operations.com/v1alpha1
+kind: SnapshotReplication
+metadata:
+  name: ${APP}-nas-to-r2
+$patch: delete

@@ -2,22 +2,16 @@
 apiVersion: kopiur.home-operations.com/v1alpha1
 kind: SnapshotPolicy
 metadata:
-  name: stash
+  name: ${APP}
   annotations:
     kopiur.home.arpa/actual-native-original-recovery: stash-k92-native-originals-v5
 spec:
   suspend: false
-  repository:
-    kind: Repository
-    name: stash-nas-smb
   errorHandling:
     failFast: true
     ignoreDirErrors: false
     ignoreFileErrors: false
     ignoreUnknownTypes: false
-  identity:
-    username: stash
-    hostname: media
   sources:
     - pvc:
         name: stash
@@ -25,13 +19,6 @@ spec:
     - pvc:
         name: stash-data
       sourcePathOverride: /pvc/stash-data
-  copyMethod: Snapshot
-  volumeSnapshotClassName: csi-ceph-blockpool
-  staging:
-    timeout: 10m
-    storageClassName: ceph-block
-    accessModes:
-      - ReadWriteOnce
   defaultDeletionPolicy: Retain
   retention:
     keepDaily: 7
@@ -134,58 +121,41 @@ spec:
       seccompProfile:
         type: RuntimeDefault
       fsGroup: 1000
-      fsGroupChangePolicy: OnRootMismatch
   verification:
     quick:
       schedule:
         cron: 0 10 * * *
-        jitter: 30m
       parallel: 2
-      maxErrors: 0
+      fileParallelism: null
     deep:
       schedule:
         cron: 0 11 * * 0
-        jitter: 1h
       capacity: 200Gi
-      storageClassName: ceph-block
-      parallel: 2
     successExpr: stats.errors == 0 && stats.files > 0
-    verifyFilesPercent: 100
   groupBy: None
-
 ---
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/kopiur.home-operations.com/snapshotschedule_v1alpha1.json
 apiVersion: kopiur.home-operations.com/v1alpha1
 kind: SnapshotSchedule
 metadata:
-  name: stash-daily
+  name: ${APP}-daily
 spec:
-  policyRef:
-    name: stash
   schedule:
     cron: 20 0 * * *
     timezone: UTC
     jitter: 5m
-    runOnCreate: false
-    concurrencyPolicy: Forbid
     startingDeadlineSeconds: 3600
     suspend: false
   failedJobsHistoryLimit: 3
-
 ---
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/kopiur.home-operations.com/snapshotreplication_v1alpha1.json
 apiVersion: kopiur.home-operations.com/v1alpha1
 kind: SnapshotReplication
 metadata:
-  name: stash-nas-to-r2
+  name: ${APP}-nas-to-r2
   annotations:
     kopiur.home-operations.com/run-requested: "2026-10-21T00:43:00Z"
 spec:
-  suspend: false
-  sourceRef:
-    kind: Repository
-    name: stash-nas-smb
-  destinationRef:
-    kind: Repository
-    name: stash-r2
   schedule:
     cron: 0 1 * * *
     timezone: UTC
@@ -199,10 +169,6 @@ spec:
         - username: stash
           hostname: media
           sourcePath: /pvc/stash-data
-    latestOnly: false
-  migrate:
-    parallel: 2
-    policies: none
   pruning:
     retention:
       keepDaily: 7

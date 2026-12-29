@@ -8,7 +8,6 @@ resources:
 - ./kopiur-online-original.yaml
 - ./ocirepository.yaml
 - ./pvc.yaml
-- ./legacy-recovery-secrets.yaml
 - ./helmrelease.yaml
 - ./httproute-envoy.yaml
 - ../../../../templates/gatus/guarded
@@ -34,3 +33,5 @@ generatorOptions:
   disableNameSuffixHash: true
   annotations:
     kustomize.toolkit.fluxcd.io/substitute: disabled
+components:
+- ../../../../components/legacy-volsync-recovery-secrets

@@ -1,0 +1,33 @@
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/external-secrets.io/externalsecret_v1.json
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: ${APP}-kopiur-nas
+spec:
+  target:
+    template:
+      data:
+        KOPIA_RCLONE_CONFIG: |
+          [mnemosyne]
+          type = smb
+          host = ${IPAM_IP_NFS}
+          user = guest
+          pass =
+          domain = WORKGROUP
+---
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/external-secrets.io/externalsecret_v1.json
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: ${APP}-kopiur-r2
+spec:
+  target:
+    template:
+      data:
+        AWS_ACCESS_KEY_ID: "{{ .VOLSYNC_R2_ACCESS_KEY_ID }}"
+        AWS_SECRET_ACCESS_KEY: "{{ .VOLSYNC_R2_SECRET_ACCESS_KEY }}"
+  dataFrom:
+    - extract:
+        key: volsync-template
+    - extract:
+        key: kopiur-${APP}

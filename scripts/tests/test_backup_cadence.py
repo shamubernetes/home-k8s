@@ -6,7 +6,7 @@ from pathlib import Path
 import re
 import unittest
 
-from lib.test_helpers import REPO_ROOT as ROOT, load_yaml_docs
+from lib.test_helpers import REPO_ROOT as ROOT, load_yaml_docs, render_kustomize_docs
 
 VARIABLE = re.compile(r'^\$\{([A-Z][A-Z0-9_]*)(?::-([^}]*))?\}$')
 
@@ -71,7 +71,8 @@ class CadenceTests(unittest.TestCase):
         self.assertFalse(owner['spec']['prune'])
         self.assertEqual(owner['spec']['deletionPolicy'], 'Orphan')
         root, = yaml_json('.', [app / 'backups/kustomization.yaml'])
-        self.assertEqual(set(root['resources']), {'./legacy-recovery-secrets.yaml', './kopiur-rollback-original.yaml', './kopiur-original-nas-restore.yaml', './kopiur-original-r2-restore.yaml', './kopiur-native-consumers.yaml'})
+        self.assertEqual(set(root['resources']), {'./kopiur-rollback-original.yaml', './kopiur-original-nas-restore.yaml', './kopiur-original-r2-restore.yaml', './kopiur-native-consumers.yaml'})
+        self.assertEqual(set(root['components']), {'../../../../components/legacy-volsync-recovery-secrets'})
         for entry in root['resources']:
             self.assertTrue((app / 'backups' / entry).resolve().is_relative_to(app / 'backups'))
         native = yaml_json('.', [app / 'backups/kopiur-rollback-original.yaml'])
@@ -103,8 +104,8 @@ class CadenceTests(unittest.TestCase):
             self.assertTrue(original['persistentVolumeClaim']['readOnly'])
             self.assertNotEqual(original['persistentVolumeClaim']['claimName'], 'tunarr')
         self.assertFalse((app / 'backups/replicationsource.yaml').exists())
-        access = yaml_json('.', [app / 'backups/legacy-recovery-secrets.yaml'])
-        self.assertEqual({d['kind'] for d in access}, {'ExternalSecret'})
+        rendered = render_kustomize_docs(app / 'backups', ks_path=app / 'backups-ks.yaml')
+        access = [d for d in rendered if d['kind'] == 'ExternalSecret']
         self.assertEqual({d['spec']['target']['name'] for d in access},
                          {'tunarr-volsync-secret', 'tunarr-volsync-r2-secret'})
 

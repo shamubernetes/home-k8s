@@ -10,47 +10,13 @@ spec:
   onScheduleDelete: Retain
   policyRef:
     name: tautulli
-
 ---
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/kopiur.home-operations.com/restore_v1alpha1.json
 apiVersion: kopiur.home-operations.com/v1alpha1
 kind: Restore
 metadata:
   name: tautulli-k92-existing-nas-v2
 spec:
-  credentialProjection:
-    enabled: false
-  failurePolicy:
-    activeDeadlineSeconds: 3600
-    backoffLimit: 0
-    podStartupDeadlineSeconds: 300
-  mover:
-    podSecurityContext:
-      runAsNonRoot: false
-      runAsUser: 0
-      runAsGroup: 0
-      fsGroup: 0
-    securityContext:
-      allowPrivilegeEscalation: false
-      readOnlyRootFilesystem: false
-      capabilities:
-        drop:
-          - ALL
-        add:
-          - CHOWN
-          - FOWNER
-          - DAC_OVERRIDE
-  options:
-    enableFileDeletion: false
-    ignoreErrors: false
-    ignorePermissionErrors: false
-    parallel: 8
-    skipOwners: false
-    skipPermissions: false
-    skipTimes: false
-    writeFilesAtomically: true
-  policy:
-    onMissingSnapshot: Fail
-    waitTimeout: 1m
   repository:
     kind: Repository
     name: tautulli-nas-smb
@@ -63,47 +29,13 @@ spec:
   target:
     pvcRef:
       name: tautulli-k92-existing-nas
-
 ---
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/kopiur.home-operations.com/restore_v1alpha1.json
 apiVersion: kopiur.home-operations.com/v1alpha1
 kind: Restore
 metadata:
   name: tautulli-k92-existing-r2-v2
 spec:
-  credentialProjection:
-    enabled: false
-  failurePolicy:
-    activeDeadlineSeconds: 3600
-    backoffLimit: 0
-    podStartupDeadlineSeconds: 300
-  mover:
-    podSecurityContext:
-      runAsNonRoot: false
-      runAsUser: 0
-      runAsGroup: 0
-      fsGroup: 0
-    securityContext:
-      allowPrivilegeEscalation: false
-      readOnlyRootFilesystem: false
-      capabilities:
-        drop:
-          - ALL
-        add:
-          - CHOWN
-          - FOWNER
-          - DAC_OVERRIDE
-  options:
-    enableFileDeletion: false
-    ignoreErrors: false
-    ignorePermissionErrors: false
-    parallel: 8
-    skipOwners: false
-    skipPermissions: false
-    skipTimes: false
-    writeFilesAtomically: true
-  policy:
-    onMissingSnapshot: Fail
-    waitTimeout: 1m
   repository:
     kind: Repository
     name: tautulli-r2

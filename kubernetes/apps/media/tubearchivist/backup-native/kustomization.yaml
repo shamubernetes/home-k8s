@@ -6,12 +6,13 @@ resources:
   - original-r2-restore.yaml
   - original-nas-restore.yaml
   - original-v2.yaml
-  - externalsecret.yaml
-  - repositories.yaml
   - native-credentials.yaml
   - policy.yaml
   - schedule.yaml
   - replication.yaml
+  - ./backends
+components:
+  - ../../../../components/kopiur-restore-defaults
 configMapGenerator:
   - name: tubearchivist-native-capture
     files:

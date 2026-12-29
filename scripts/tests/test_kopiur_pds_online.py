@@ -10,7 +10,7 @@ import sys
 import tempfile
 import unittest
 
-from lib.test_helpers import REPO_ROOT as REPO, load_yaml_docs
+from lib.test_helpers import REPO_ROOT as REPO, load_yaml_docs, render_kustomize_docs
 
 APP = REPO / 'kubernetes/apps/services/atproto-pds/app'
 SCRIPT = APP / 'kopiur-runtime/capture.cjs'
@@ -252,7 +252,8 @@ for(const name of ['fsyncSync','renameSync']) {
         self.assertIn('disableNameSuffixHash: true', generator)
         self.assertIn('reloader.stakater.com/ignore: "true"', generator)
 
-        policy = load_yaml_docs(APP / 'kopiur-policy.yaml', timeout=15)[0]
+        rendered = render_kustomize_docs(APP)
+        policy = next(d for d in rendered if d['kind'] == 'SnapshotPolicy' and d['metadata']['name'] == 'atproto-pds')
         policy_spec = policy['spec']
         self.assertEqual(policy_spec['copyMethod'], 'Snapshot')
         self.assertEqual(policy_spec['defaultDeletionPolicy'], 'Retain')

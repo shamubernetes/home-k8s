@@ -1,0 +1,17 @@
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/kopiur.home-operations.com/snapshotschedule_v1alpha1.json
+apiVersion: kopiur.home-operations.com/v1alpha1
+kind: SnapshotSchedule
+metadata:
+  name: whisparr-primary
+spec:
+  policyRef:
+    name: whisparr
+  schedule:
+    suspend: false
+    timezone: UTC
+    cron: 50 22 * * *
+    jitter: 10m
+    runOnCreate: true
+    concurrencyPolicy: Forbid
+    startingDeadlineSeconds: 3600
+  failedJobsHistoryLimit: 3

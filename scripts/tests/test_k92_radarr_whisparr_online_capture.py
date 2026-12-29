@@ -16,7 +16,7 @@ import time
 import unittest
 import uuid
 
-from lib.test_helpers import REPO_ROOT as ROOT, load_yaml_docs
+from lib.test_helpers import REPO_ROOT as ROOT, load_yaml_docs, render_kustomize_docs
 
 IMAGE = "docker.io/library/postgres:17@sha256:2d2b8998d31037bf721cfdf764d76ba74171b4fab3431b7f72c27c56ddbdf9e3"
 APPS = {"radarr": ["radarr_main"], "whisparr": ["whisparrv3_main", "whisparrv3_logs"]}
@@ -32,9 +32,7 @@ def appdir(app):
 
 class RenderTests(unittest.TestCase):
     def test_whisparr_full_retry_budget(self):
-        rendered = run("kubectl", "kustomize", str(appdir("whisparr")))
-        self.assertEqual(rendered.returncode, 0, rendered.stderr)
-        docs = load_yaml_docs(text=rendered.stdout)
+        docs = render_kustomize_docs(appdir("whisparr"))
         policy = next(d for d in docs if d.get("kind") == "SnapshotPolicy" and d["metadata"]["name"] == "whisparr")
         hook = policy["spec"]["hooks"]["beforeSnapshot"][0]["workloadExec"]
         self.assertEqual(hook["command"][:5], ["timeout", "--kill-after=30", "2400", "sh", "-c"])
@@ -47,9 +45,7 @@ class RenderTests(unittest.TestCase):
 
     def test_inline_delivery_and_unchanged_helmrelease(self):
         for app in APPS:
-            rendered = run("kubectl", "kustomize", str(appdir(app)))
-            self.assertEqual(rendered.returncode, 0, rendered.stderr)
-            docs = load_yaml_docs(text=rendered.stdout)
+            docs = render_kustomize_docs(appdir(app))
             policy = next(d for d in docs if d.get("kind") == "SnapshotPolicy" and d["metadata"]["name"] == app)
             command = policy["spec"]["hooks"]["beforeSnapshot"][0]["workloadExec"]["command"]
             self.assertEqual(command[:2], ["timeout", "--kill-after=30"])

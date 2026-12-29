@@ -4,14 +4,20 @@ kind: Kustomization
 resources:
 - ./ocirepository.yaml
 - ./pvc.yaml
-- ./legacy-recovery-secrets.yaml
-- ./externalsecret-kopiur.yaml
 - ./helmrelease.yaml
 - ./httproute-envoy.yaml
-- ./kopiur-policy.yaml
 - ./kopiur-existing-originals.yaml
 - ./kopiur-sqlite-originals.yaml
-- ./kopiur-repositories.yaml
 - ../../../../templates/gatus/external
 components:
+- ../../../../components/legacy-volsync-recovery-secrets
 - ../../../../components/kopiur-sqlite-originals
+- ../../../../components/kopiur-secrets
+- ../../../../components/kopiur-secrets-legacy-shared
+- ../../../../components/kopiur-repositories
+- ../../../../components/kopiur-repositories-legacy-shared
+- ../../../../components/kopiur-policy-base
+- ../../../../components/kopiur-restore-defaults
+patches:
+- path: ./kopiur-repositories-patch.yaml
+- path: ./kopiur-policy.yaml

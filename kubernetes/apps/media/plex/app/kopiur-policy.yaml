@@ -2,7 +2,7 @@
 apiVersion: kopiur.home-operations.com/v1alpha1
 kind: SnapshotPolicy
 metadata:
-  name: plex
+  name: ${APP}
 spec:
   suspend: false
   files:
@@ -23,28 +23,11 @@ spec:
       - /Plug-in Support/Databases/com.plexapp.plugins.library.blobs.db-wal
       - /Plug-in Support/Databases/com.plexapp.plugins.library.blobs.db-shm
       - /Plug-in Support/Databases/com.plexapp.plugins.library.blobs.db-journal
-  repository:
-    kind: Repository
-    name: plex-nas-smb
   errorHandling:
     failFast: true
     ignoreDirErrors: false
     ignoreFileErrors: false
     ignoreUnknownTypes: false
-  identity:
-    username: plex
-    hostname: media
-  sources:
-    - pvc:
-        name: plex
-      sourcePathOverride: /pvc/plex
-  copyMethod: Snapshot
-  volumeSnapshotClassName: csi-ceph-blockpool
-  staging:
-    timeout: 10m
-    storageClassName: ceph-block
-    accessModes:
-      - ReadWriteOnce
   defaultDeletionPolicy: Retain
   retention:
     keepDaily: 7
@@ -125,77 +108,48 @@ spec:
           - ALL
     podSecurityContext:
       runAsNonRoot: true
-      runAsUser: 568
-      runAsGroup: 568
       seccompProfile:
         type: RuntimeDefault
-      fsGroup: 568
-      fsGroupChangePolicy: OnRootMismatch
   verification:
     quick:
       schedule:
-        # The full-history scan takes up to about 2.5 hours before jitter.
         cron: 45 14 * * *
         timezone: America/New_York
-        jitter: 30m
       parallel: 2
-      maxErrors: 0
+      fileParallelism: null
     deep:
       schedule:
         cron: 0 11 * * 0
-        jitter: 1h
       capacity: 150Gi
-      storageClassName: ceph-block
-      parallel: 2
     successExpr: stats.errors == 0 && stats.files > 0
-    verifyFilesPercent: 100
-
 ---
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/kopiur.home-operations.com/snapshotschedule_v1alpha1.json
 apiVersion: kopiur.home-operations.com/v1alpha1
 kind: SnapshotSchedule
 metadata:
-  name: plex-daily
+  name: ${APP}-daily
 spec:
-  policyRef:
-    name: plex
   schedule:
     cron: 0 18 * * *
     suspend: false
     timezone: America/New_York
     jitter: 5m
-    runOnCreate: false
-    concurrencyPolicy: Forbid
     startingDeadlineSeconds: 3600
   failedJobsHistoryLimit: 3
-
 ---
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/kopiur.home-operations.com/snapshotreplication_v1alpha1.json
 apiVersion: kopiur.home-operations.com/v1alpha1
 kind: SnapshotReplication
 metadata:
-  name: plex-nas-to-r2
+  name: ${APP}-nas-to-r2
   annotations:
     kopiur.home-operations.com/run-requested: "2026-10-21T04:53:35.449764+00:00"
 spec:
-  suspend: false
-  sourceRef:
-    kind: Repository
-    name: plex-nas-smb
-  destinationRef:
-    kind: Repository
-    name: plex-r2
   schedule:
     cron: 0 19 * * *
     timezone: America/New_York
     jitter: 5m
   selection:
-    identities:
-      include:
-        - username: plex
-          hostname: media
-          sourcePath: /pvc/plex
     latestOnly: true
-  migrate:
-    parallel: 2
-    policies: none
   pruning:
     none: {}

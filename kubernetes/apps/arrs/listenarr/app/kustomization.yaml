@@ -2,15 +2,21 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
-- ./externalsecret-kopiur.yaml
-- ./kopiur-repositories.yaml
-- ./kopiur-policy.yaml
 - ./kopiur-shared-originals.yaml
 - ./ocirepository.yaml
 - ./externalsecret-oidc.yaml
-- ./legacy-recovery-secrets.yaml
 - ./helmrelease.yaml
 - ./httproute-envoy-browser.yaml
 - ./securitypolicy-oidc.yaml
 - ./service-envoy-dns.yaml
 - ../../../../templates/gatus/guarded
+components:
+- ../../../../components/legacy-volsync-recovery-secrets
+- ../../../../components/kopiur-secrets
+- ../../../../components/kopiur-secrets-legacy-shared
+- ../../../../components/kopiur-repositories
+- ../../../../components/kopiur-repositories-legacy-shared
+- ../../../../components/kopiur-policy-base
+patches:
+- path: ./kopiur-repositories-patch.yaml
+- path: ./kopiur-policy.yaml

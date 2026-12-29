@@ -1007,7 +1007,7 @@ spec:
             secretKeyRef:
               key: SIDECAR_IMAGE
               name: plugin-barman-cloud-52ggkcd52d
-        image: ghcr.io/cloudnative-pg/plugin-barman-cloud:v0.11.0
+        image: ghcr.io/cloudnative-pg/plugin-barman-cloud:v0.11.0@sha256:c2788d1560118926302a21159b4b0452fc133df1a3f957c1b2ed6b41834ee571
         name: barman-cloud
         ports:
         - containerPort: 9090

@@ -5,7 +5,7 @@ metadata:
   name: timescaledb18
 spec:
   instances: 3
-  imageName: ghcr.io/cloudnative-pg/postgresql:18-system-trixie@sha256:4b384608950050622a7ee9cd5057b45c67a96ada3859fc9b7d839f54c11b9425
+  imageName: ghcr.io/cloudnative-pg/postgresql:18-system-trixie@sha256:0da7b865df2a9fdc1f62db9c919c9ba3598aa817e76f45d4eff7b5f457e6bb61
   primaryUpdateStrategy: unsupervised
   primaryUpdateMethod: switchover
   switchoverDelay: 60

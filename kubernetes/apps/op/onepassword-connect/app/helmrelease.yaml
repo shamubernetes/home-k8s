@@ -23,9 +23,13 @@ spec:
   - kustomize:
       images:
       - name: docker.io/1password/connect-api
-        digest: sha256:656e4b10df83ca258d8a75b2a051f7c06dd608212f8ae5ba4722e3fe164099d3
+        newName: docker.io/1password/connect-api
+        # renovate: datasource=docker depName=docker.io/1password/connect-api
+        newTag: 1.8.5@sha256:9b653c5e6dc66e7cf61f247a27044b8bb2abecc7a55911eb32916d4fbfb3be12
       - name: docker.io/1password/connect-sync
-        digest: sha256:a760350c941a3e7c98dd66394e9fc3c7e68b6a0a2246a837c74084e534f75f6b
+        newName: docker.io/1password/connect-sync
+        # renovate: datasource=docker depName=docker.io/1password/connect-sync
+        newTag: 1.8.5@sha256:3e4210b2fd11871782d4aaf9c46c132787c97456f2c857986b38dd0465527020
   values:
     connect:
       podAnnotations:

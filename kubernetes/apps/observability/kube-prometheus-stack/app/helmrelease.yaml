@@ -27,15 +27,22 @@ spec:
       - --web.cert-file=/cert/cert
       - --web.key-file=/cert/key
       image:
-        sha: 9c2490af910d58ec2abd77642d340e30bd5e2de5c80fd19ab4b49e28dc7bbb83
+        registry: quay.io
+        repository: prometheus-operator/prometheus-operator
+        tag: v0.96.0@sha256:a723905fc35f36f63aad2cfbf2487d284fc0f5250ab64995581798a4750aabb0
       admissionWebhooks:
         patch:
           image:
-            sha: d0e80b2f62fe43bb5e1b96adc692132fb4522e802f4cf673c09b1f94722b8cb6
+            registry: ghcr.io
+            repository: jkroepke/kube-webhook-certgen
+            tag: 1.11.4@sha256:47ee819f8729d47e80fb1b030e1e28e751b78e77422192bbc929dc87ab01136d
     alertmanager:
       alertmanagerSpec:
+        version: v0.35.1-distroless
         image:
-          sha: 9e082985f56f4c8c9f724e18f2288c6708f472e56a5286b8863d080434ea065d
+          registry: quay.io
+          repository: prometheus/alertmanager
+          tag: v0.35.1-distroless@sha256:5d57a25a99ac084a36319709404298a93cfe6f04b676724828457059aeb82983
         replicas: 2
         resources:
           requests:
@@ -122,7 +129,10 @@ spec:
             sourceLabels: [__name__]
     prometheus-node-exporter:
       image:
-        digest: sha256:8c9bac11973b94b59be88d6e11fee4429aa743c8846cdc75d65b18db33f6a106
+        registry: quay.io
+        repository: prometheus/node-exporter
+        tag: v1.13.1-distroless@sha256:dbc46b5381ae47c5634a6ad16d7b4862191979b0ba4f4cfbdee85e5aa2fcd1e3
+        distroless: false
       fullnameOverride: node-exporter
       resources:
         requests:
@@ -140,7 +150,9 @@ spec:
     kube-state-metrics:
       fullnameOverride: kube-state-metrics
       image:
-        sha: sha256:42cfe3723a5f058171c627537fb57a3ea0f26e4380fa18555a95cb1a1b4cfc5b
+        registry: registry.k8s.io
+        repository: kube-state-metrics/kube-state-metrics
+        tag: v2.21.0@sha256:f087de8d12aa88c73469aaec9e72371c299bab95ee662144ba7a31ce848b0b47
       metricLabelsAllowlist:
       - pods=[*]
       - deployments=[*]

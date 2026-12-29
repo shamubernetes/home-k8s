@@ -770,6 +770,7 @@ downloads/
 eggs/
 .eggs/
 lib/
+!/scripts/tests/lib/
 lib64/
 parts/
 sdist/

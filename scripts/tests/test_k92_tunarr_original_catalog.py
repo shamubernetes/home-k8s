@@ -3,7 +3,8 @@ import ast
 from pathlib import Path
 import unittest
 
-ROOT = Path(__file__).resolve().parents[2]
+from lib.test_helpers import REPO_ROOT as ROOT
+
 SOURCE = ROOT / 'kubernetes/apps/media/tunarr/backups/original-native.py'
 
 

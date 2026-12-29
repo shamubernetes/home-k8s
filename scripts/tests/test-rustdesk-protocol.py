@@ -1,16 +1,12 @@
 #!/usr/bin/env python3
 """Offline round-trip checks for RustDesk protobuf and length-prefix formats."""
-import importlib.util
-from pathlib import Path
 import socket
 import threading
 import unittest
 
-path = Path(__file__).resolve().parents[1] / 'rustdesk-protocol-probe.py'
-spec = importlib.util.spec_from_file_location('probe', path)
-assert spec is not None and spec.loader is not None
-probe = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(probe)
+from lib.test_helpers import REPO_ROOT, load_script_module
+
+probe = load_script_module('probe', REPO_ROOT / 'scripts' / 'rustdesk-protocol-probe.py')
 
 
 class WireCodecTests(unittest.TestCase):

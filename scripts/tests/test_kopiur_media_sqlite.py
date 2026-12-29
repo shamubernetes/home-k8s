@@ -12,7 +12,7 @@ import time
 import unittest
 import uuid
 
-from test_kopiur_sqlite_cohort import load_documents, REPO
+from lib.test_helpers import REPO_ROOT as REPO, load_yaml_docs as load_documents
 
 APPS = {'kometa': 'config.cache', 'audiobookshelf': 'absdatabase.sqlite'}
 

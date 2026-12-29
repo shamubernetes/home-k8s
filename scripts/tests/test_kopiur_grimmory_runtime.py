@@ -7,7 +7,8 @@ import subprocess
 import tempfile
 import unittest
 
-ROOT = Path(__file__).resolve().parents[2]
+from lib.test_helpers import REPO_ROOT as ROOT
+
 HELPERS = ROOT / 'kubernetes/apps/media/grimmory/app'
 GENERATION = '11111111-1111-4111-8111-111111111111'
 FILES = ('application.env0', 'application.argv0', 'app-data.tar',

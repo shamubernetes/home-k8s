@@ -6,7 +6,8 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-ROOT = Path(__file__).resolve().parents[2]
+from lib.test_helpers import REPO_ROOT as ROOT, load_yaml
+
 CLUSTER = ROOT / 'kubernetes/apps/rook-ceph/rook-ceph/cluster'
 OBSERVABILITY = ROOT / 'kubernetes/apps/observability/kube-prometheus-stack/app'
 ALERTS = ('CephOSDDownHigh', 'CephOSDDown', 'CephOSDHostDown', 'CephPGUnavailableBlockingIO')
@@ -19,7 +20,7 @@ def cmd(*args, data=None):
 
 
 def yaml_obj(path):
-    return json.loads(cmd('yq', '-o=json', str(path)))
+    return load_yaml(path)
 
 
 def fixture(name, *, marker=True, first='1 0+0x90', other='1+0x91', active='8+0x91',
@@ -74,7 +75,10 @@ def main():
         (tmp / 'values.json').write_text(json.dumps(values))
         rendered = cmd('helm', 'template', 'rook-ceph-cluster', source['url'], '--version', source['ref']['tag'],
                        '-n', 'rook-ceph', '-f', str(tmp / 'values.json'))
-        upstream = json.loads(cmd('yq', '-o=json', '-I=0', 'select(.kind == "PrometheusRule" and .metadata.name == "prometheus-ceph-rules")', '-', data=rendered))
+        upstream = load_yaml(
+            text=rendered,
+            expression='select(.kind == "PrometheusRule" and .metadata.name == "prometheus-ceph-rules")',
+        )
         target_rules = {r['alert']: r for g in upstream['spec']['groups'] for r in g['rules'] if r.get('alert') in ALERTS}
         assert set(target_rules) == set(ALERTS)
         assert all('ceph:tuppr_expected_osd_down' in target_rules[n]['expr'] for n in ALERTS[:3])

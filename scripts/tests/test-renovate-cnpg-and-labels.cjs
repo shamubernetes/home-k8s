@@ -4,25 +4,7 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const { execFileSync } = require("node:child_process");
-const { createRequire } = require("node:module");
-const { pathToFileURL } = require("node:url");
-
-async function loadRenovate() {
-  const install = execFileSync("mise", ["where", "npm:renovate"], {
-    encoding: "utf8",
-    stdio: ["ignore", "pipe", "ignore"],
-  }).trim();
-  const root = fs.realpathSync(path.join(install, "node_modules", "renovate"));
-  const load = (name) => import(pathToFileURL(path.join(root, "dist", name)).href);
-  await (await load("logger/index.js")).init();
-  const repo = path.resolve(__dirname, "../..");
-  (await load("config/global.js")).GlobalConfig.set({ localDir: repo });
-  const json5 = createRequire(path.join(root, "package.json"))("json5");
-  const parseJson5 = (relPath) =>
-    json5.parse(fs.readFileSync(path.join(repo, relPath), "utf8"));
-  return { load, repo, parseJson5 };
-}
+const { loadRenovate } = require("./lib/renovate_loader.cjs");
 
 async function main() {
   const { load, repo, parseJson5 } = await loadRenovate();

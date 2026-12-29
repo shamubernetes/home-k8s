@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-import pathlib
 import re
 import tomllib
 import unittest
 
-ROOT = pathlib.Path(__file__).parents[2]
+from lib.test_helpers import REPO_ROOT as ROOT
+
 WORKFLOWS = ROOT / ".github" / "workflows"
 
 

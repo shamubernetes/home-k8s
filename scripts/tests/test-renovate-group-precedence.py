@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
 from __future__ import annotations
 
-import json
-import re
 import unittest
-from pathlib import Path
+
+from lib.test_helpers import REPO_ROOT, load_json5
 
 COMMIT_MESSAGES_PRESET = (
     "github>shamubernetes/home-k8s//.github/renovate/commitmessages.json5"
@@ -14,24 +13,10 @@ PACKAGE_RULES_PRESET = (
 )
 
 
-def load_json5(path: Path) -> dict:
-    """Parse the limited JSON5 syntax used by Renovate with stdlib only."""
-    text = path.read_text()
-    text = re.sub(r"/\*.*?\*/", "", text, flags=re.DOTALL)
-    text = re.sub(r"(^|\s)//.*$", r"\1", text, flags=re.MULTILINE)
-    text = re.sub(
-        r'(?m)([,{]\s*)([A-Za-z_$][A-Za-z0-9_$]*)(\s*:)',
-        r'\1"\2"\3',
-        text,
-    )
-    text = re.sub(r",(\s*[}\]])", r"\1", text)
-    return json.loads(text)
-
-
 class RenovateGroupPrecedenceTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        cls.repo_root = Path(__file__).resolve().parents[2]
+        cls.repo_root = REPO_ROOT
         cls.config = load_json5(cls.repo_root / ".github" / "renovate.json5")
         cls.rules = load_json5(
             cls.repo_root / ".github" / "renovate" / "packageRules.json5"

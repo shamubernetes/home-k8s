@@ -3,19 +3,11 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const { execFileSync } = require("node:child_process");
-const { createRequire } = require("node:module");
-const { pathToFileURL } = require("node:url");
+const { loadRenovate } = require("./lib/renovate_loader.cjs");
 
 async function main() {
-  const install = execFileSync("mise", ["where", "npm:renovate"], { encoding: "utf8" }).trim();
-  const root = fs.realpathSync(path.join(install, "node_modules", "renovate"));
-  const load = (name) => import(pathToFileURL(path.join(root, "dist", name)).href);
-  await (await load("logger/index.js")).init();
-  const repo = path.resolve(__dirname, "../..");
-  (await load("config/global.js")).GlobalConfig.set({ localDir: repo });
-  const json5 = createRequire(path.join(root, "package.json"))("json5");
-  const config = json5.parse(fs.readFileSync(path.join(repo, ".github/renovate.json5"), "utf8"));
+  const { load, repo, parseJson5 } = await loadRenovate();
+  const config = parseJson5(".github/renovate.json5");
   const { extractPackageFile } = await load("modules/manager/helm-values/index.js");
   const filename = "kubernetes/apps/rook-ceph/rook-ceph/app/helmrelease.yaml";
   const extracted = await extractPackageFile(fs.readFileSync(path.join(repo, filename), "utf8"), filename, {});

@@ -11,7 +11,8 @@ import subprocess
 import tempfile
 import unittest
 
-ROOT = Path(__file__).resolve().parents[2]
+from lib.test_helpers import REPO_ROOT as ROOT, load_yaml, load_yaml_docs
+
 RELEASE = ROOT / 'kubernetes/apps/kopiur-system/kopiur/app/helmrelease.yaml'
 NAMESPACE = 'home-assistant'
 LEGACY = 'home-assistant-native'
@@ -61,12 +62,13 @@ class KopiurStaleSelectorTests(unittest.TestCase):
         sample = functools.partial(globals()['sample'], namespace=namespace)
 
         # Read the actual postRenderer expression so selector regressions fail.
-        expression = json.loads(subprocess.check_output([
-            'yq', '-o=json',
-            '.spec.postRenderers[].kustomize.patches[].patch | from_yaml | .[] | '
-            'select(.op == "replace" and .path == "/spec/groups/0/rules/1/expr") | .value',
-            str(RELEASE),
-        ], text=True))
+        expression = load_yaml(
+            RELEASE,
+            expression=(
+                '.spec.postRenderers[].kustomize.patches[].patch | from_yaml | .[] | '
+                'select(.op == "replace" and .path == "/spec/groups/0/rules/1/expr") | .value'
+            ),
+        )
         legacy = [timestamp(LEGACY, THRESHOLD + 1), series(SUCCESS, LEGACY, 1)]
         stale_legacy = sample(LEGACY, THRESHOLD + 1)
         fresh = [timestamp(policy) for policy in REPLACEMENTS]
@@ -169,27 +171,30 @@ class KopiurStaleSelectorTests(unittest.TestCase):
 
 class KopiurSnapshotFailureTests(unittest.TestCase):
     def test_retained_failures_do_not_replay_when_latest_backup_fails(self):
-        patched = subprocess.check_output([
-            'yq', '-o=json',
-            '.spec.postRenderers[].kustomize.patches[].patch | from_yaml | .[] | '
-            'select(.op == "replace" and .path == "/spec/groups/0/rules/4/expr") | .value',
-            str(RELEASE),
-        ], text=True).strip()
+        patched = load_yaml_docs(
+            RELEASE,
+            expression=(
+                '.spec.postRenderers[].kustomize.patches[].patch | from_yaml | .[] | '
+                'select(.op == "replace" and .path == "/spec/groups/0/rules/4/expr") | .value'
+            ),
+        )
         # On the pre-fix tree, exercise the actual upstream expression.
         if patched:
-            detail = json.loads(patched)
+            detail = patched[0]
         else:
-            chart = RELEASE.with_name('ocirepository.yaml')
-            url, version = (subprocess.check_output(['yq', field, str(chart)], text=True).strip()
-                            for field in ('.spec.url', '.spec.ref.tag'))
+            chart = load_yaml(RELEASE.with_name('ocirepository.yaml'))['spec']
+            url, version = chart['url'], chart['ref']['tag']
             rendered = subprocess.check_output([
                 'helm', 'template', 'kopiur-controller', url, '--version', version,
                 '--set', 'monitoring.prometheusRule.enabled=true',
             ], text=True)
-            detail = json.loads(subprocess.check_output([
-                'yq', '-o=json', 'select(.kind == "PrometheusRule") | '
-                '.spec.groups[].rules[] | select(.alert == "KopiurSnapshotFailed") | .expr', '-',
-            ], input=rendered, text=True))
+            detail = load_yaml(
+                text=rendered,
+                expression=(
+                    'select(.kind == "PrometheusRule") | '
+                    '.spec.groups[].rules[] | select(.alert == "KopiurSnapshotFailed") | .expr'
+                ),
+            )
 
         def snapshot(name, namespace=NAMESPACE):
             return series('kopiur_resource_phase', 'app', 1, namespace,

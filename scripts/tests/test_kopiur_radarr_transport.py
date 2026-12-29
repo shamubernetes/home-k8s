@@ -3,7 +3,8 @@ from pathlib import Path
 import unittest
 from unittest.mock import patch
 
-ROOT = Path(__file__).resolve().parents[2]
+from lib.test_helpers import REPO_ROOT as ROOT
+
 M = runpy.run_path(str(ROOT / "scripts/kopiur-radarr-transport.py"))
 
 class TransportTests(unittest.TestCase):

@@ -3,18 +3,10 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const { execFileSync } = require("node:child_process");
-const { createRequire } = require("node:module");
-const { pathToFileURL } = require("node:url");
+const { loadRenovate } = require("./lib/renovate_loader.cjs");
 async function main() {
-  const install = execFileSync("mise", ["where", "npm:renovate"], { encoding: "utf8" }).trim();
-  const root = fs.realpathSync(path.join(install, "node_modules", "renovate"));
-  const load = (name) => import(pathToFileURL(path.join(root, "dist", name)).href);
-  await (await load("logger/index.js")).init();
-  const repo = path.resolve(__dirname, "../..");
-  (await load("config/global.js")).GlobalConfig.set({ localDir: repo });
-  const json5 = createRequire(path.join(root, "package.json"))("json5");
-  const rules = json5.parse(fs.readFileSync(path.join(repo, ".github/renovate/packageRules.json5"), "utf8")).packageRules.filter((r) => r.description === "Preserve the qualified Homarr original-recovery image");
+  const { load, repo, parseJson5 } = await loadRenovate();
+  const rules = parseJson5(".github/renovate/packageRules.json5").packageRules.filter((r) => r.description === "Preserve the qualified Homarr original-recovery image");
   assert.equal(rules.length, 1);
   const { applyPackageRules } = await load("util/package-rules/index.js");
   const file = "kubernetes/apps/services/homarr/app/kopiur-native-originals.yaml";

@@ -9,7 +9,8 @@ from pathlib import Path
 import runpy
 import unittest
 
-ROOT = Path(__file__).resolve().parents[2]
+from lib.test_helpers import REPO_ROOT as ROOT
+
 SCRIPT = ROOT / "scripts/kopiur-bazarr-original.py"
 M = runpy.run_path(str(SCRIPT))
 

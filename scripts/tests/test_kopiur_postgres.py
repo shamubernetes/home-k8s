@@ -12,7 +12,7 @@ import time
 import unittest
 from unittest import mock
 
-from test_kopiur_sqlite_cohort import load_documents, REPO
+from lib.test_helpers import REPO_ROOT as REPO, load_yaml, load_yaml_docs as load_documents
 
 MODULE = runpy.run_path(str(REPO / "scripts/kopiur-postgres-drill"))
 APPS = ("bazarr", "radarr", "radarr-3d", "sonarr")
@@ -312,8 +312,7 @@ class ManifestTests(unittest.TestCase):
             with self.subTest(app=app):
                 directory = REPO / "kubernetes/apps/arrs" / app / "app"
                 rendered = subprocess.run(["kustomize", "build", str(directory)], capture_output=True, check=True).stdout
-                result = subprocess.run(["yq", "-o=json", "-I=0", "."], input=rendered, capture_output=True, check=True)
-                docs = [json.loads(line) for line in result.stdout.splitlines() if line.strip()]
+                docs = load_documents(text=rendered)
                 hr = next(d for d in docs if d["kind"] == "HelmRelease")
                 values = hr["spec"]["values"]
                 self.assertEqual(len(values["controllers"]), 1)
@@ -565,8 +564,7 @@ class ConfigTests(unittest.TestCase):
     def test_bazarr_db_url_cleared(self):
         drill = MODULE["DockerDrill"]("bazarr")
         result = drill.isolated_config(b'postgresql:\n  host: source\n  url: old\nauth:\n  apikey: old\n')
-        decoded = subprocess.run(["yq", "-o=json", "."], input=result, capture_output=True, check=True)
-        data = json.loads(decoded.stdout)
+        data = load_yaml(text=result)
         self.assertEqual(data["postgresql"]["host"], "127.0.0.1")
         self.assertEqual(data["postgresql"]["url"], "")
         self.assertEqual(data["postgresql"]["password"], drill.password)

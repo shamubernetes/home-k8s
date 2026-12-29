@@ -1,5 +1,4 @@
 """Unit tests for VM's native snapshot API and same-volume export."""
-import importlib.util
 import io
 import os
 from pathlib import Path
@@ -7,11 +6,10 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-MODULE = Path(__file__).resolve().parents[2] / 'kubernetes/apps/observability/victoria-metrics-ha/app/capture-native.py'
-spec = importlib.util.spec_from_file_location('vm_native_capture', MODULE)
-assert spec is not None and spec.loader is not None
-capture = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(capture)
+from lib.test_helpers import REPO_ROOT, load_script_module
+
+MODULE = REPO_ROOT / 'kubernetes/apps/observability/victoria-metrics-ha/app/capture-native.py'
+capture = load_script_module('vm_native_capture', MODULE)
 
 
 class OKResponse(io.BytesIO):

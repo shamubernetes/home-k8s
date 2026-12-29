@@ -14,14 +14,9 @@ import sys
 import tempfile
 import unittest
 
-REPO = Path(__file__).resolve().parents[2]
+from lib.test_helpers import REPO_ROOT as REPO, load_yaml_docs as load_documents
+
 APPS = ("cwa-bdl", "sabnzbd", "listenarr")
-
-
-def load_documents(path):
-    result = subprocess.run(["yq", "-o=json", "-I=0", ".", str(path)],
-                            capture_output=True, text=True, check=True)
-    return [json.loads(line) for line in result.stdout.splitlines() if line.strip()]
 
 
 class CohortTests(unittest.TestCase):

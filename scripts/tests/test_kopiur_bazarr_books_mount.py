@@ -1,4 +1,3 @@
-import importlib.util
 import json
 import os
 from pathlib import Path
@@ -7,12 +6,9 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-ROOT = Path(__file__).resolve().parents[2]
-spec = importlib.util.spec_from_file_location('bazarr_mount', ROOT / 'scripts/kopiur-bazarr-books-mount-native.py')
-if spec is None or spec.loader is None:
-    raise RuntimeError('native fixture module unavailable')
-module = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(module)
+from lib.test_helpers import REPO_ROOT as ROOT, load_script_module
+
+module = load_script_module('bazarr_mount', ROOT / 'scripts/kopiur-bazarr-books-mount-native.py')
 
 
 class BooksMountTests(unittest.TestCase):

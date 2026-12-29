@@ -16,7 +16,8 @@ import time
 import unittest
 import uuid
 
-ROOT = Path(__file__).resolve().parents[2]
+from lib.test_helpers import REPO_ROOT as ROOT, load_yaml_docs
+
 IMAGE = "docker.io/library/postgres:17@sha256:2d2b8998d31037bf721cfdf764d76ba74171b4fab3431b7f72c27c56ddbdf9e3"
 APPS = {"radarr": ["radarr_main"], "whisparr": ["whisparrv3_main", "whisparrv3_logs"]}
 
@@ -33,7 +34,7 @@ class RenderTests(unittest.TestCase):
     def test_whisparr_full_retry_budget(self):
         rendered = run("kubectl", "kustomize", str(appdir("whisparr")))
         self.assertEqual(rendered.returncode, 0, rendered.stderr)
-        docs = json.loads(run("yq", "ea", "-o=json", "-I=0", "[.]", input=rendered.stdout).stdout)
+        docs = load_yaml_docs(text=rendered.stdout)
         policy = next(d for d in docs if d.get("kind") == "SnapshotPolicy" and d["metadata"]["name"] == "whisparr")
         hook = policy["spec"]["hooks"]["beforeSnapshot"][0]["workloadExec"]
         self.assertEqual(hook["command"][:5], ["timeout", "--kill-after=30", "2400", "sh", "-c"])
@@ -48,8 +49,7 @@ class RenderTests(unittest.TestCase):
         for app in APPS:
             rendered = run("kubectl", "kustomize", str(appdir(app)))
             self.assertEqual(rendered.returncode, 0, rendered.stderr)
-            # yq emits one JSON object per document; slurp with its eval-all mode.
-            docs = json.loads(run("yq", "ea", "-o=json", "-I=0", "[.]", input=rendered.stdout).stdout)
+            docs = load_yaml_docs(text=rendered.stdout)
             policy = next(d for d in docs if d.get("kind") == "SnapshotPolicy" and d["metadata"]["name"] == app)
             command = policy["spec"]["hooks"]["beforeSnapshot"][0]["workloadExec"]["command"]
             self.assertEqual(command[:2], ["timeout", "--kill-after=30"])

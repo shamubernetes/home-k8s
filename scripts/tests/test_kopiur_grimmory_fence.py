@@ -7,7 +7,8 @@ import tempfile
 import time
 import unittest
 
-ROOT = Path(__file__).resolve().parents[2]
+from lib.test_helpers import REPO_ROOT as ROOT
+
 FENCE = ROOT / 'scripts/kopiur-grimmory-fence.sh'
 NATIVE = ROOT / 'scripts/kopiur-grimmory-fence-native.py'
 

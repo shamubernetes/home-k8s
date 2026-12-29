@@ -10,11 +10,13 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from lib.test_helpers import REPO_ROOT
+
 
 class DeploymentToolingTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        cls.repo = Path(__file__).resolve().parents[2]
+        cls.repo = REPO_ROOT
 
     def executable(self, path: Path, content: str) -> Path:
         path.write_text(content)

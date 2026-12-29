@@ -4,6 +4,8 @@ import tempfile
 from pathlib import Path
 import unittest
 
+from lib.test_helpers import REPO_ROOT
+
 
 class WalReadSnapshotTest(unittest.TestCase):
     def test_pinned_reader_restores_its_point_while_writers_commit(self):
@@ -33,8 +35,7 @@ class WalReadSnapshotTest(unittest.TestCase):
             self.assertEqual(writer.execute('SELECT value FROM state').fetchone(), ('new live value',))
 
     def test_producer_uses_native_readonly_wal_snapshot_without_db_quiescence_gate(self):
-        repo = Path(__file__).resolve().parents[2]
-        text = (repo / 'kubernetes/apps/media/plex/app/capture.sh').read_text()
+        text = (REPO_ROOT / 'kubernetes/apps/media/plex/app/capture.sh').read_text()
         self.assertIn("-cmd 'PRAGMA query_only=ON;' -cmd 'BEGIN;'", text)
         self.assertIn("-cmd 'SELECT 1 FROM sqlite_schema LIMIT 1;'", text)
         self.assertIn("'PRAGMA journal_mode;')\" = wal", text)

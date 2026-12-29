@@ -1,17 +1,16 @@
 #!/usr/bin/env python3
 """Native proof safety and real SQLite equality regression checks."""
 import hashlib
-import importlib.util
 from pathlib import Path
 import sqlite3
 import tempfile
 import unittest
 
-ROOT = Path(__file__).resolve().parents[2]
+from lib.test_helpers import REPO_ROOT, load_script_module
+
+ROOT = REPO_ROOT
 APP = ROOT / 'kubernetes/apps/arrs/sabnzbd/qualification'
-spec = importlib.util.spec_from_file_location('native', APP / 'native-proof.py')
-native = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(native)
+native = load_script_module('native', APP / 'native-proof.py')
 
 
 class NativeProofTests(unittest.TestCase):

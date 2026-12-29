@@ -401,11 +401,6 @@
     },
     {
       "description": "Never auto-merge high-blast-radius infrastructure",
-      "matchPackageNames": [
-        "!docker.io/rook/ceph",
-        "!quay.io/cephcsi/ceph-csi-operator",
-        "!quay.io/ceph/ceph",
-      ],
       "matchFileNames": [
         "talos/**",
         "kubernetes/apps/actions-runner-system/**",
@@ -432,11 +427,6 @@
     {
       "description": "Never auto-merge application images",
       "matchDatasources": ["docker"],
-      "matchPackageNames": [
-        "!docker.io/rook/ceph",
-        "!quay.io/cephcsi/ceph-csi-operator",
-        "!quay.io/ceph/ceph",
-      ],
       "automerge": false,
     },
     {

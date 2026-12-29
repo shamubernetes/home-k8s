@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import datetime as dt
-import importlib.machinery
 import io
 import json
 import os
@@ -17,6 +16,8 @@ from contextlib import redirect_stderr
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
+
+from lib.test_helpers import REPO_ROOT, load_script_module
 
 UTC = dt.timezone.utc
 MANAGED_BY = "home-k8s cluster-maintenance"
@@ -316,13 +317,9 @@ class FakeStatusApi:
 class ClusterMaintenanceTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.repo_root = Path(__file__).resolve().parents[2]
+        cls.repo_root = REPO_ROOT
         cls.command = cls.repo_root / "scripts" / "cluster-maintenance"
-        loader = importlib.machinery.SourceFileLoader(
-            "cluster_maintenance_under_test", str(cls.command)
-        )
-        cls.module = types.ModuleType(loader.name)
-        loader.exec_module(cls.module)
+        cls.module = load_script_module("cluster_maintenance_under_test", cls.command)
 
     def setUp(self):
         self.alertmanager = FakeAlertmanager()

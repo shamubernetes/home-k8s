@@ -8,7 +8,8 @@ import sys
 import tempfile
 import unittest
 
-ROOT = Path(__file__).resolve().parents[2]
+from lib.test_helpers import REPO_ROOT as ROOT
+
 IMAGE = 'ghcr.io/example/app:v1@sha256:' + 'a' * 64
 FAKE = '''#!/usr/bin/env python3
 import json, os, sys, time

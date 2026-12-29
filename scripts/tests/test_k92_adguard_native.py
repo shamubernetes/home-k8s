@@ -1,5 +1,4 @@
 """Credential-free unit checks, not native original recovery acceptance."""
-import importlib.util
 from pathlib import Path
 import socket
 import struct
@@ -7,11 +6,12 @@ import tempfile
 import threading
 import unittest
 
-SPEC = importlib.util.spec_from_file_location(
-    "adguard_native", Path(__file__).parents[2] / "kubernetes/apps/adguard-home/adguard-home/backup-candidate/native-proof.py")
-assert SPEC and SPEC.loader
-PROOF = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(PROOF)
+from lib.test_helpers import REPO_ROOT, load_script_module
+
+PROOF = load_script_module(
+    "adguard_native",
+    REPO_ROOT / "kubernetes/apps/adguard-home/adguard-home/backup-candidate/native-proof.py",
+)
 
 
 class OriginalSafety(unittest.TestCase):

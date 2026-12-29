@@ -2,13 +2,12 @@
 
 Run: python3 scripts/tests/test_backup_cadence.py (requires repo tool yq).
 """
-import json
 from pathlib import Path
 import re
-import subprocess
 import unittest
 
-ROOT = Path(__file__).resolve().parents[2]
+from lib.test_helpers import REPO_ROOT as ROOT, load_yaml_docs
+
 VARIABLE = re.compile(r'^\$\{([A-Z][A-Z0-9_]*)(?::-([^}]*))?\}$')
 
 
@@ -34,9 +33,7 @@ def at_most_daily(cron):
 
 
 def yaml_json(expression, paths):
-    result = subprocess.run(['yq', '-o=json', '-I=0', expression, *map(str, paths)],
-                            check=True, capture_output=True, text=True)
-    return [json.loads(line) for line in result.stdout.splitlines() if line.strip()]
+    return load_yaml_docs(*paths, expression=expression)
 
 
 class CadenceTests(unittest.TestCase):

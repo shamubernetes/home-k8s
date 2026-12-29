@@ -1,18 +1,15 @@
 #!/usr/bin/env python3
 """CWA startup-only Books hold regression tests, no production writes."""
-import importlib.util
 import json
 from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
 
-ROOT = Path(__file__).resolve().parents[2]
+from lib.test_helpers import REPO_ROOT as ROOT, load_script_module
+
 SOURCE = ROOT / 'kubernetes/apps/media/calibre-web-automated/app/kopiur-startup-hold.py'
-spec = importlib.util.spec_from_file_location('cwa_hold', SOURCE)
-assert spec is not None and spec.loader is not None
-hold = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(hold)
+hold = load_script_module('cwa_hold', SOURCE)
 IDENTITY = {'pod_uid': '12345678-1234-1234-1234-123456789abc', 'boot_id': 'boot',
             'pid1_start': 123, 'command_sha256': 'a'*64}
 
@@ -132,10 +129,7 @@ class StartupHoldTest(unittest.TestCase):
 class NativeProofTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        native_spec = importlib.util.spec_from_file_location('cwa_native', ROOT / 'scripts/kopiur-cwa-startup-hold-native.py')
-        assert native_spec is not None and native_spec.loader is not None
-        cls.native = importlib.util.module_from_spec(native_spec)
-        native_spec.loader.exec_module(cls.native)
+        cls.native = load_script_module('cwa_native', ROOT / 'scripts/kopiur-cwa-startup-hold-native.py')
 
     def test_create_timeout_still_attempts_owned_cleanup(self):
         import subprocess

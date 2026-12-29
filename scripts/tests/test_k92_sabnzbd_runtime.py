@@ -1,7 +1,6 @@
 """Execute the SAB hook with real WAL databases and a loopback native-API fixture."""
 import hashlib
 import http.server
-import importlib.util
 import json
 import os
 from pathlib import Path
@@ -13,12 +12,11 @@ import tempfile
 import threading
 import unittest
 
-ROOT = Path(__file__).resolve().parents[2]
+from lib.test_helpers import REPO_ROOT, load_script_module, load_yaml_docs
+
+ROOT = REPO_ROOT
 APP = ROOT / 'kubernetes/apps/arrs/sabnzbd'
-SPEC = importlib.util.spec_from_file_location('sab_original', APP / 'qualification/verify-original.py')
-assert SPEC is not None and SPEC.loader is not None
-VERIFY = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(VERIFY)
+VERIFY = load_script_module('sab_original', APP / 'qualification/verify-original.py')
 
 
 class RuntimeAPI:
@@ -58,9 +56,7 @@ class RuntimeAPI:
 
 
 def hook_code():
-    result = subprocess.run(['yq', '-o=json', '-I=0', '.', str(APP / 'app/kopiur-policy.yaml')],
-                            capture_output=True, text=True, check=True)
-    policy = json.loads(result.stdout.splitlines()[0])
+    policy = load_yaml_docs(APP / 'app/kopiur-policy.yaml')[0]
     return policy['spec']['hooks']['beforeSnapshot'][0]['workloadExec']['command'][2]
 
 

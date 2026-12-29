@@ -16,7 +16,8 @@ import tempfile
 import unittest
 from typing import Any
 
-ROOT = pathlib.Path(__file__).resolve().parents[2]
+from lib.test_helpers import REPO_ROOT as ROOT, load_json5, load_yaml
+
 SYNC_SCRIPT = ROOT / "scripts" / "sync-github-labels"
 LABELS_JSON = ROOT / ".github" / "labels.json"
 WORKFLOWS_DIR = ROOT / ".github" / "workflows"
@@ -217,61 +218,6 @@ def main():
 if __name__ == "__main__":
     raise SystemExit(main())
 """
-
-
-def load_yaml(path: pathlib.Path) -> Any:
-    result = subprocess.run(
-        ["yq", "-o=json", "-I=0", ".", str(path)],
-        check=True,
-        capture_output=True,
-        text=True,
-    )
-    return json.loads(result.stdout)
-
-
-def load_json5(path: pathlib.Path) -> Any:
-    text = path.read_text()
-    # Strip /* ... */ and // comments outside double-quoted strings.
-    out: list[str] = []
-    i = 0
-    n = len(text)
-    in_string = False
-    while i < n:
-        ch = text[i]
-        if in_string:
-            out.append(ch)
-            if ch == "\\" and i + 1 < n:
-                out.append(text[i + 1])
-                i += 2
-                continue
-            if ch == '"':
-                in_string = False
-            i += 1
-        else:
-            if ch == '"':
-                in_string = True
-                out.append(ch)
-                i += 1
-            elif ch == "/" and i + 1 < n and text[i + 1] == "/":
-                i += 2
-                while i < n and text[i] != "\n":
-                    i += 1
-            elif ch == "/" and i + 1 < n and text[i + 1] == "*":
-                i += 2
-                while i + 1 < n and not (text[i] == "*" and text[i + 1] == "/"):
-                    i += 1
-                i += 2
-            else:
-                out.append(ch)
-                i += 1
-    cleaned = "".join(out)
-    cleaned = re.sub(
-        r'(?m)([,{]\s*)([A-Za-z_$][A-Za-z0-9_$]*)(\s*:)',
-        r'\1"\2"\3',
-        cleaned,
-    )
-    cleaned = re.sub(r",(\s*[}\]])", r"\1", cleaned)
-    return json.loads(cleaned)
 
 
 def collect_renovate_labels(node: Any) -> set[str]:

@@ -5,6 +5,20 @@ vars:
   TALOS_DIR: "{{.ROOT_DIR}}/talos"
 
 tasks:
+  check-config-target:
+    internal: true
+    requires:
+      vars: [node, config]
+    preconditions:
+    - sh: 'test -z "{{.check_mode}}" || case "{{.mode}}" in no-reboot|try|staged) exit 0;; *) exit 1;; esac'
+      msg: mode must be no-reboot, try, or staged
+    - sh: test -f "{{.config}}"
+      msg: Rendered config not found; run task talos:render first
+    - sh: test -f "$TALOSCONFIG"
+      msg: TALOSCONFIG must point to a valid Talos client config
+    - sh: '"{{.ROOT_DIR}}/scripts/require-talos-config-version" --node "{{.node}}" --target-version "$(yq ''.talosVersion'' "{{.TALOS_DIR}}/talconfig.yaml")"'
+      msg: Upgrade this node to the target Talos version before previewing or applying its config
+
   validate:
     desc: Render and strictly validate every Talos machine config with ephemeral secrets
     cmds:
@@ -30,23 +44,11 @@ tasks:
 
       talhelper validate talconfig "$tmp/talos/talconfig.yaml"
       talhelper gensecret > "$tmp/talsecret.yaml"
-      talhelper genconfig \
-        --config-file "$tmp/talos/talconfig.yaml" \
+      "{{.ROOT_DIR}}/scripts/talos-render-configs" \
+        --talos-dir "$tmp/talos" \
         --secret-file "$tmp/talsecret.yaml" \
         --out-dir "$tmp/clusterconfig" \
         --no-gitignore
-      "{{.ROOT_DIR}}/scripts/append-talos-config-documents" \
-        "$tmp/clusterconfig" \
-        "$tmp/talos/patches/global/containerd.yaml" \
-        "$tmp/talos/patches/global/nfs.yaml"
-
-      found=false
-      for config in "$tmp"/clusterconfig/*.yaml; do
-        test -e "$config" || continue
-        talosctl validate --mode metal --strict --config "$config"
-        found=true
-      done
-      test "$found" = true
 
   render:
     desc: Render the real Talos machine configs into the ignored clusterconfig directory
@@ -57,19 +59,10 @@ tasks:
       trap 'rm -f "$secret"' EXIT
 
       sops --decrypt "{{.TALOS_DIR}}/talsecret.sops.yaml" > "$secret"
-      talhelper genconfig \
-        --config-file "{{.TALOS_DIR}}/talconfig.yaml" \
+      "{{.ROOT_DIR}}/scripts/talos-render-configs" \
+        --talos-dir "{{.TALOS_DIR}}" \
         --secret-file "$secret" \
         --out-dir "{{.TALOS_DIR}}/clusterconfig"
-      "{{.ROOT_DIR}}/scripts/append-talos-config-documents" \
-        "{{.TALOS_DIR}}/clusterconfig" \
-        "{{.TALOS_DIR}}/patches/global/containerd.yaml" \
-        "{{.TALOS_DIR}}/patches/global/nfs.yaml"
-
-      for config in "{{.TALOS_DIR}}"/clusterconfig/*.yaml; do
-        test -e "$config" || continue
-        talosctl validate --mode metal --strict --config "$config"
-      done
     preconditions:
     - sh: test -f "$SOPS_AGE_KEY_FILE"
       msg: SOPS_AGE_KEY_FILE must point to the local age identity
@@ -78,14 +71,12 @@ tasks:
     desc: Preview one rendered machine config against one Talos node
     requires:
       vars: [node, config]
+    deps:
+    - task: check-config-target
+      vars:
+        node: "{{.node}}"
+        config: "{{.config}}"
     cmd: talosctl apply-config --nodes "{{.node}}" --file "{{.config}}" --dry-run
-    preconditions:
-    - sh: '"{{.ROOT_DIR}}/scripts/require-talos-config-version" --node "{{.node}}" --target-version "$(yq ''.talosVersion'' "{{.TALOS_DIR}}/talconfig.yaml")"'
-      msg: Upgrade this node to the target Talos version before previewing or applying its config
-    - sh: test -f "{{.config}}"
-      msg: Rendered config not found; run task talos:render first
-    - sh: test -f "$TALOSCONFIG"
-      msg: TALOSCONFIG must point to a valid Talos client config
 
   apply:
     desc: Validate and apply one rendered machine config to one explicit node
@@ -94,21 +85,19 @@ tasks:
       mode: '{{.mode | default "no-reboot"}}'
     requires:
       vars: [node, config]
+    deps:
+    - task: check-config-target
+      vars:
+        node: "{{.node}}"
+        config: "{{.config}}"
+        check_mode: "true"
+        mode: "{{.mode}}"
     cmds:
     - talosctl validate --mode metal --strict --config "{{.config}}"
     - talosctl apply-config --nodes "{{.node}}" --file "{{.config}}" --mode "{{.mode}}"
     - task: health
       vars:
         node: "{{.node}}"
-    preconditions:
-    - sh: '"{{.ROOT_DIR}}/scripts/require-talos-config-version" --node "{{.node}}" --target-version "$(yq ''.talosVersion'' "{{.TALOS_DIR}}/talconfig.yaml")"'
-      msg: Upgrade this node to the target Talos version before previewing or applying its config
-    - sh: test -f "{{.config}}"
-      msg: Rendered config not found; run task talos:render first
-    - sh: test -f "$TALOSCONFIG"
-      msg: TALOSCONFIG must point to a valid Talos client config
-    - sh: case "{{.mode}}" in no-reboot|try|staged) exit 0;; *) exit 1;; esac
-      msg: mode must be no-reboot, try, or staged
 
   health:
     desc: Verify Talos, Kubernetes, Cilium, and Ceph health after a node change

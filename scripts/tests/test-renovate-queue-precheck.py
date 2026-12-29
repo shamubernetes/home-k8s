@@ -25,17 +25,22 @@ class RenovateQueuePrecheckTests(unittest.TestCase):
 
     @classmethod
     def successful_check_runs(
-        cls, *, app_id: int | None = None, head_sha: str = "a" * 40
+        cls,
+        *,
+        app_id: int | None = None,
+        head_sha: str = "a" * 40,
+        start_id: int = 1,
     ) -> dict[str, Any]:
         runs = [
             {
+                "id": start_id + idx,
                 "name": name,
                 "status": "completed",
                 "conclusion": "success",
                 "app": {"id": cls.APP_ID if app_id is None else app_id},
                 "head_sha": head_sha,
             }
-            for name in cls.REQUIRED_CHECK_NAMES
+            for idx, name in enumerate(sorted(cls.REQUIRED_CHECK_NAMES))
         ]
         return {"total_count": len(runs), "check_runs": runs}
 
@@ -49,6 +54,7 @@ class RenovateQueuePrecheckTests(unittest.TestCase):
         older_active_runs: int = 0,
         configured_app_id: int | None = 15368,
         check_runs: dict[str, Any] | None = None,
+        check_run_pages: list[dict[str, Any]] | None = None,
         recent_snapshot: object | None = None,
         older_snapshot: object | None = None,
         older_snapshots: dict[str, object] | None = None,
@@ -96,7 +102,10 @@ class RenovateQueuePrecheckTests(unittest.TestCase):
             ],
         ]
         if configured_app_id is not None and configured_app_id > 0:
-            responses.append(check_runs or self.successful_check_runs())
+            if check_run_pages is not None:
+                responses.extend(check_run_pages)
+            else:
+                responses.append(check_runs or self.successful_check_runs())
         responses.append(
             {
                 "resources": {
@@ -183,7 +192,8 @@ class RenovateQueuePrecheckTests(unittest.TestCase):
         )
         expected_call_count = pr_call_index + 2
         if configured_app_id is not None and configured_app_id > 0:
-            expected_call_count += 1
+            page_count = len(check_run_pages) if check_run_pages is not None else 1
+            expected_call_count += page_count
             self.assertEqual(
                 calls[pr_call_index + 1],
                 mock.call(
@@ -191,6 +201,14 @@ class RenovateQueuePrecheckTests(unittest.TestCase):
                     f"repos/{MODULE.REPOSITORY}/commits/{'a' * 40}/check-runs?per_page=100",
                 ),
             )
+            for page_index in range(2, page_count + 1):
+                self.assertEqual(
+                    calls[pr_call_index + page_index],
+                    mock.call(
+                        "api",
+                        f"repos/{MODULE.REPOSITORY}/commits/{'a' * 40}/check-runs?per_page=100&page={page_index}",
+                    ),
+                )
         self.assertEqual(len(calls), expected_call_count)
         self.assertEqual(calls[-1], mock.call("api", "rate_limit"))
         return json.loads(output.call_args.args[0])
@@ -378,6 +396,7 @@ class RenovateQueuePrecheckTests(unittest.TestCase):
         payload = self.successful_check_runs()
         payload["check_runs"].append(
             {
+                "id": 999,
                 "name": "optional",
                 "status": 123,
                 "conclusion": None,
@@ -392,6 +411,7 @@ class RenovateQueuePrecheckTests(unittest.TestCase):
         payload = self.successful_check_runs()
         payload["check_runs"].append(
             {
+                "id": 999,
                 "name": "optional",
                 "status": "completed",
                 "conclusion": {},
@@ -406,6 +426,7 @@ class RenovateQueuePrecheckTests(unittest.TestCase):
         payload = self.successful_check_runs()
         payload["check_runs"].append(
             {
+                "id": 999,
                 "name": "optional",
                 "status": "in_progress",
                 "conclusion": "success",
@@ -416,19 +437,126 @@ class RenovateQueuePrecheckTests(unittest.TestCase):
         payload["total_count"] += 1
         self.assertFalse(MODULE.checks_green(payload, self.REQUIRED_CHECKS, "a" * 40))
 
-    def test_check_suite_only_conclusion_is_not_a_valid_check_run(self) -> None:
+    def test_unknown_check_run_conclusion_is_not_green(self) -> None:
         payload = self.successful_check_runs()
         payload["check_runs"].append(
             {
+                "id": 999,
                 "name": "optional",
                 "status": "completed",
-                "conclusion": "startup_failure",
+                "conclusion": "unknown_conclusion",
                 "app": {"id": self.APP_ID},
                 "head_sha": "a" * 40,
             }
         )
         payload["total_count"] += 1
         self.assertFalse(MODULE.checks_green(payload, self.REQUIRED_CHECKS, "a" * 40))
+
+    def test_older_success_does_not_mask_newer_rerun_failure_or_in_progress(self) -> None:
+        for newer_status, newer_conclusion in (
+            ("completed", "failure"),
+            ("completed", "startup_failure"),
+            ("in_progress", None),
+        ):
+            with self.subTest(status=newer_status, conclusion=newer_conclusion):
+                payload = self.successful_check_runs(start_id=10)
+                payload["check_runs"].append(
+                    {
+                        "id": 100,
+                        "name": "Flate - Success",
+                        "status": newer_status,
+                        "conclusion": newer_conclusion,
+                        "app": {"id": self.APP_ID},
+                        "head_sha": "a" * 40,
+                    }
+                )
+                payload["total_count"] += 1
+                self.assertFalse(
+                    MODULE.checks_green(payload, self.REQUIRED_CHECKS, "a" * 40)
+                )
+
+    def test_newer_success_overrides_older_failure(self) -> None:
+        payload = self.successful_check_runs(start_id=200)
+        payload["check_runs"].append(
+            {
+                "id": 50,
+                "name": "Flate - Success",
+                "status": "completed",
+                "conclusion": "failure",
+                "app": {"id": self.APP_ID},
+                "head_sha": "a" * 40,
+            }
+        )
+        payload["total_count"] += 1
+        self.assertTrue(MODULE.checks_green(payload, self.REQUIRED_CHECKS, "a" * 40))
+
+    def test_non_required_null_app_and_startup_failure_do_not_fail_close(self) -> None:
+        payload = self.successful_check_runs(start_id=10)
+        payload["check_runs"].extend(
+            [
+                {
+                    "id": 200,
+                    "name": "external-null-app-check",
+                    "status": "completed",
+                    "conclusion": "success",
+                    "app": None,
+                    "head_sha": "a" * 40,
+                },
+                {
+                    "id": 201,
+                    "name": "unrelated-workflow",
+                    "status": "completed",
+                    "conclusion": "startup_failure",
+                    "app": {"id": self.APP_ID},
+                    "head_sha": "a" * 40,
+                },
+            ]
+        )
+        payload["total_count"] += 2
+        self.assertTrue(MODULE.checks_green(payload, self.REQUIRED_CHECKS, "a" * 40))
+
+    def test_paginates_check_runs_past_100(self) -> None:
+        page1_runs = [
+            {
+                "id": idx,
+                "name": f"extra-{idx}",
+                "status": "completed",
+                "conclusion": "success",
+                "app": {"id": self.APP_ID},
+                "head_sha": "a" * 40,
+            }
+            for idx in range(1, 101)
+        ]
+        page2_runs = self.successful_check_runs(start_id=101)["check_runs"]
+        total = len(page1_runs) + len(page2_runs)
+        result = self.run_main(
+            core_remaining=5000,
+            active_runs=0,
+            check_run_pages=[
+                {"total_count": total, "check_runs": page1_runs},
+                {"total_count": total, "check_runs": page2_runs},
+            ],
+        )
+        self.assertEqual(
+            [pr["number"] for pr in result["context"]["green_precheck_candidates"]],
+            [42],
+        )
+
+    def test_malformed_snapshot_without_database_id_emits_blocker_without_crashing(
+        self,
+    ) -> None:
+        for case_name, kwargs in (
+            ("recent_missing_id", {"recent_snapshot": [{"status": "in_progress"}]}),
+            ("older_missing_id", {"older_snapshot": [{"status": "in_progress"}]}),
+            ("older_non_dict", {"older_snapshot": ["not-a-dict"]}),
+        ):
+            with self.subTest(case=case_name):
+                result = self.run_main(core_remaining=5000, active_runs=0, **kwargs)
+                self.assertFalse(result["context"]["mutation_allowed"])
+                self.assertIn(
+                    "workflow-run-snapshot-malformed",
+                    result["context"]["mutation_blockers"],
+                )
 
     def test_check_runs_from_other_head_are_not_green(self) -> None:
         self.assertFalse(

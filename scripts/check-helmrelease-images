@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+# shellcheck source=scripts/lib/common.sh
+source "${script_dir}/lib/common.sh"
+
 repo_root=$(git rev-parse --show-toplevel)
 cd "$repo_root"
 
@@ -15,50 +19,13 @@ done
 
 tmpdir=$(mktemp -d)
 trap 'rm -rf "$tmpdir"' EXIT
-yaml_files="${tmpdir}/yaml-files"
-apps_unsorted="${tmpdir}/apps-unsorted"
 all_apps="${tmpdir}/all-apps"
 apps="${tmpdir}/apps"
 actual="${tmpdir}/actual"
 expected="${tmpdir}/expected"
-: > "$apps_unsorted"
 : > "$actual"
 
-if git grep -l -E \
-  '^[[:space:]]*kind:[[:space:]]*HelmRelease[[:space:]]*$' -- \
-  'kubernetes/apps/**/*.yaml' 'kubernetes/apps/**/*.yml' > "$yaml_files"; then
-  :
-else
-  grep_rc=$?
-  if (( grep_rc != 1 )); then
-    echo 'failed to discover tracked HelmRelease candidate files' >&2
-    exit 1
-  fi
-fi
-if [[ ! -s $yaml_files ]]; then
-  echo 'no tracked HelmRelease candidate files found' >&2
-  exit 1
-fi
-
-# Prefilter by an exact kind line so Helm template source containing unrelated
-# templating is not parsed as Kubernetes YAML. Candidate resources themselves
-# are then parsed by kind, independent of their filename.
-while IFS= read -r file; do
-  if ! yq '.' "$file" >/dev/null; then
-    printf 'failed to parse tracked Kubernetes YAML while discovering HelmReleases: %s\n' "$file" >&2
-    exit 1
-  fi
-  names="${tmpdir}/names"
-  yq -r -N 'select(.kind == "HelmRelease") | .metadata.name' "$file" > "$names"
-  if [[ -s $names ]]; then
-    dirname "$file" >> "$apps_unsorted"
-  fi
-done < "$yaml_files"
-sort -u "$apps_unsorted" | sed 's#^kubernetes/apps/##' > "$all_apps"
-if [[ ! -s $all_apps ]]; then
-  echo 'no tracked HelmRelease resources found' >&2
-  exit 1
-fi
+discover_helmrelease_app_dirs "$repo_root" "$all_apps" "$tmpdir"
 
 shard_count=${HELM_IMAGE_SHARD_COUNT:-1}
 shard_index=${HELM_IMAGE_SHARD_INDEX:-0}
@@ -206,6 +173,17 @@ while IFS=$'\t' read -r skipped_app expected_failure reason; do
     status=1
   fi
 done < "$skips"
+
+while IFS=$'\t' read -r baseline_app baseline_image extra; do
+  [[ -n $baseline_app && ${baseline_app:0:1} != '#' ]] || continue
+  if [[ -z $baseline_image || -n ${extra:-} ]]; then
+    printf 'invalid Helm image pin baseline entry: %s\n' "$baseline_app" >&2
+    status=1
+  elif ! grep -Fxq "$baseline_app" "$all_apps"; then
+    printf 'stale Helm image pin baseline entry no longer matches a tracked release directory: %s\n' "$baseline_app" >&2
+    status=1
+  fi
+done < "$baseline"
 
 awk -F '\t' '
   NR == FNR { selected[$1] = 1; next }

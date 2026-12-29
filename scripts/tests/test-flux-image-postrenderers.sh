@@ -13,6 +13,13 @@ kind: HelmRelease
 metadata:
   name: test
 spec:
+  values:
+    # Unrelated - name: entry outside spec.postRenderers[].kustomize.images must be ignored.
+    ignoredList:
+    - name: quay.io/example/unmapped
+      newName: quay.io/example/unmapped
+      newTag: latest
+      digest: sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
   postRenderers:
   - kustomize:
       images:
@@ -23,9 +30,13 @@ spec:
         newName: registry.k8s.io/example/separate
         newTag: v3
         digest: sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+      - digest: "sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff" # inline comment
+        newTag: '1.36' # quoted tag before name
+        name: "busybox"
 YAML
 cat > "$tmpdir/inventory.json" <<'JSON'
 [
+  "busybox:1.36",
   "ghcr.io/example/combined:v2",
   "ghcr.io/example/combined:v1@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
   "quay.io/example/unmapped:latest",
@@ -39,6 +50,7 @@ scripts/apply-flux-image-postrenderers \
   --output "$tmpdir/output.json"
 
 jq -e '. == [
+  "docker.io/library/busybox:1.36@sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
   "ghcr.io/example/combined:v1@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
   "ghcr.io/example/combined:v2@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
   "quay.io/example/unmapped:latest",

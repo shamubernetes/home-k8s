@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-script_dir=$(cd "$(dirname "$0")" && pwd -P)
+script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+# shellcheck source=scripts/lib/common.sh
+source "${script_dir}/lib/common.sh"
 
 usage() {
   echo "usage: $0 --checkout DIR --registry-config FILE --output FILE" >&2
@@ -24,25 +26,10 @@ done
 [[ -n $registry_config && -f $registry_config ]] || usage
 [[ -n $output ]] || usage
 
-attempts=${FLATE_IMAGE_INVENTORY_ATTEMPTS:-3}
-delay=${FLATE_IMAGE_INVENTORY_RETRY_DELAY_SECONDS:-10}
-[[ $attempts =~ ^[1-9][0-9]*$ ]] || {
-  echo "FLATE_IMAGE_INVENTORY_ATTEMPTS must be a positive integer" >&2
-  exit 2
-}
-[[ $delay =~ ^[0-9]+$ ]] || {
-  echo "FLATE_IMAGE_INVENTORY_RETRY_DELAY_SECONDS must be a non-negative integer" >&2
-  exit 2
-}
-
 registry_config=$(cd "$(dirname "$registry_config")" && pwd -P)/$(basename "$registry_config")
-output=$(cd "$(dirname "$output")" && pwd -P)/$(basename "$output")
-tmp=$(mktemp "${output}.tmp.XXXXXX")
-trap 'rm -f "$tmp"' EXIT
 
-for ((attempt = 1; attempt <= attempts; attempt++)); do
-  : > "$tmp"
-  if (
+run_flate_inventory() {
+  (
     cd "$checkout"
     flate --no-progress get images \
       --allow-missing-kinds Secret \
@@ -50,26 +37,25 @@ for ((attempt = 1; attempt <= attempts; attempt++)); do
       --registry-config "$registry_config" \
       --path kubernetes \
       --output json
-  ) > "$tmp"; then
-    jq -e 'type == "array"' "$tmp" >/dev/null || {
-      echo "Flate image inventory is not a JSON array" >&2
-      exit 1
-    }
-    "$script_dir/apply-flux-image-postrenderers" \
-      --checkout "$checkout" \
-      --inventory "$tmp" \
-      --output "$output"
-    rm -f "$tmp"
-    trap - EXIT
-    exit 0
-  else
-    status=$?
-  fi
+  )
+}
 
-  if ((attempt == attempts)); then
-    echo "Flate image inventory failed after ${attempts} attempts" >&2
-    exit "$status"
-  fi
-  echo "Flate image inventory attempt ${attempt}/${attempts} failed; retrying" >&2
-  sleep "$delay"
-done
+finalize_flate_inventory() {
+  local tmp_file=$1 final_output=$2
+  jq -e 'type == "array"' "$tmp_file" >/dev/null || {
+    echo "Flate image inventory is not a JSON array" >&2
+    exit 1
+  }
+  "$script_dir/apply-flux-image-postrenderers" \
+    --checkout "$checkout" \
+    --inventory "$tmp_file" \
+    --output "$final_output"
+}
+
+retry_atomic_output \
+  "Flate image inventory" \
+  "$output" \
+  FLATE_IMAGE_INVENTORY_ATTEMPTS 3 \
+  FLATE_IMAGE_INVENTORY_RETRY_DELAY_SECONDS 10 \
+  finalize_flate_inventory \
+  run_flate_inventory

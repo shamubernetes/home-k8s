@@ -11,20 +11,17 @@ import sys
 import tempfile
 from pathlib import Path
 
+_REPO_ROOT = str(Path(__file__).resolve().parents[1])
+if _REPO_ROOT not in sys.path:
+    sys.path.insert(0, _REPO_ROOT)
+
+from scripts.lib.images import normalize_image
+
 DIGEST_RE = re.compile(r"sha256:[0-9a-f]{64}$")
 IMAGE_ITEM_RE = re.compile(r"^(?P<indent>[ \t]*)-\s+name:\s*(?P<value>\S+)\s*$")
 IMAGE_FIELD_RE = re.compile(
     r"^[ \t]+(?P<key>newName|newTag|digest):\s*(?P<value>\S+)\s*$"
 )
-
-
-def normalize_image(image: str) -> str:
-    if not image or any(char.isspace() for char in image):
-        raise ValueError(f"invalid image reference: {image!r}")
-    first = image.split("/", 1)[0]
-    if "/" not in image or not ("." in first or ":" in first or first == "localhost"):
-        return f"docker.io/{image}"
-    return image
 
 
 def image_name(image: str) -> str:

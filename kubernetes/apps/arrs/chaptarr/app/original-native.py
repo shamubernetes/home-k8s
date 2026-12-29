@@ -9,7 +9,7 @@ import shutil
 import sys
 import xml.etree.ElementTree as ET
 
-from original_sqlite import inventory, require
+from original_sqlite import digest, inventory, require
 
 
 def main():
@@ -55,8 +55,7 @@ def main():
         for filename, checksum in checksums.items():
             artifact = folder / filename
             require(artifact.is_file() and not artifact.is_symlink())
-            with artifact.open('rb') as stream:
-                require(hashlib.file_digest(stream, 'sha256').hexdigest() == checksum)
+            require(digest(artifact) == checksum)
         (Path('/work') / (backend + '-generation')).write_text(generation)
         require(inventory(source) == before[backend])
     receipt = {'app': 'chaptarr', 'original_points': json.loads(os.environ['ORIGINAL_POINTS']),

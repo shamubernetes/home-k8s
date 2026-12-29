@@ -214,7 +214,7 @@ jobs:
       if: ${{ inputs.suite == 'radarr-transport' }}
       run: |
         python3 -m unittest discover -s scripts/tests -p test_kopiur_radarr_transport.py -v
-        python3 scripts/kopiur-radarr-transport.py --serve
+        python3 scripts/kopiur-identity-transport.py --app radarr --serve
 
     - name: PostgreSQL manifest and unit regressions
       if: ${{ startsWith(inputs.suite, 'postgres-') }}

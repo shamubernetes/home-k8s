@@ -16,6 +16,7 @@ components:
 - ../../../../components/kopiur-repositories
 - ../../../../components/kopiur-repositories-legacy-shared
 - ../../../../components/kopiur-policy-base
+- ../../../../components/kopiur-original-sqlite-lib
 patches:
 - path: ./externalsecret-kopiur-patch.yaml
 - path: ./kopiur-repositories-patch.yaml

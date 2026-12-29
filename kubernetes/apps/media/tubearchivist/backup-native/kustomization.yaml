@@ -13,6 +13,7 @@ resources:
   - ./backends
 components:
   - ../../../../components/kopiur-restore-defaults
+  - ../../../../components/kopiur-original-sqlite-lib
 configMapGenerator:
   - name: tubearchivist-native-capture
     files:

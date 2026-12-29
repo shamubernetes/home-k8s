@@ -1,0 +1,26 @@
+# yaml-language-server: $schema=https://json.schemastore.org/kustomization
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+components:
+- ../kopiur-sqlite-originals
+patches:
+- target:
+    kind: ConfigMap
+    name: .*-k92-sqlite-original
+  patch: |-
+    - op: add
+      path: /metadata/annotations/config.kubernetes.io~1local-config
+      value: "true"
+replacements:
+- source:
+    kind: ConfigMap
+    name: ${APP}-k92-sqlite-original
+    fieldPath: data.[original-sqlite.py]
+  targets:
+  - select:
+      kind: ConfigMap
+      name: .*(original-native|native-capture|kopiur-native)$
+    fieldPaths:
+    - data.[original_sqlite.py]
+    options:
+      create: true

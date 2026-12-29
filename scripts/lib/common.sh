@@ -1,0 +1,143 @@
+#!/usr/bin/env bash
+# Shared shell helpers for cluster validation and GitOps tooling scripts.
+
+need() {
+  local cmd
+  for cmd in "$@"; do
+    command -v "$cmd" >/dev/null 2>&1 || {
+      printf 'missing required command: %s\n' "$cmd" >&2
+      exit 1
+    }
+  done
+}
+
+_RETRY_ATOMIC_TMP=""
+_cleanup_retry_atomic_tmp() {
+  if [[ -n ${_RETRY_ATOMIC_TMP:-} ]]; then
+    rm -f "$_RETRY_ATOMIC_TMP"
+  fi
+}
+
+retry_atomic_output() {
+  local label=$1
+  local output=$2
+  local attempts_var=$3
+  local default_attempts=$4
+  local delay_var=$5
+  local default_delay=$6
+  local finalize_fn=${7:-}
+  shift 7
+
+  local attempts=${!attempts_var:-$default_attempts}
+  local delay=${!delay_var:-$default_delay}
+  [[ $attempts =~ ^[1-9][0-9]*$ ]] || {
+    printf '%s must be a positive integer\n' "$attempts_var" >&2
+    exit 2
+  }
+  [[ $delay =~ ^[0-9]+$ ]] || {
+    printf '%s must be a non-negative integer\n' "$delay_var" >&2
+    exit 2
+  }
+
+  output=$(cd "$(dirname "$output")" && pwd -P)/$(basename "$output")
+  _RETRY_ATOMIC_TMP=$(mktemp "${output}.tmp.XXXXXX")
+  trap _cleanup_retry_atomic_tmp EXIT
+  rm -f "$output"
+
+  local attempt status
+  for ((attempt = 1; attempt <= attempts; attempt++)); do
+    : > "$_RETRY_ATOMIC_TMP"
+    if "$@" > "$_RETRY_ATOMIC_TMP"; then
+      if [[ -n $finalize_fn ]]; then
+        "$finalize_fn" "$_RETRY_ATOMIC_TMP" "$output"
+        rm -f "$_RETRY_ATOMIC_TMP"
+      else
+        mv "$_RETRY_ATOMIC_TMP" "$output"
+      fi
+      _RETRY_ATOMIC_TMP=""
+      trap - EXIT
+      return 0
+    else
+      status=$?
+    fi
+    if ((attempt == attempts)); then
+      printf '%s failed after %s attempts\n' "$label" "$attempts" >&2
+      exit "$status"
+    fi
+    printf '%s attempt %s/%s failed; retrying\n' "$label" "$attempt" "$attempts" >&2
+    sleep "$delay"
+  done
+}
+
+render_flux_helm_repos() {
+  local repo_root=$1
+  local output=$2
+  kubectl kustomize "${repo_root}/kubernetes/flux/repositories/helm" > "$output"
+}
+
+resolve_flux_git_source_identity() {
+  local repo_root=$1
+  local settings="${repo_root}/kubernetes/flux/vars/cluster-settings.yaml"
+  local name namespace
+  name=$(yq -er '.data.KS_GIT_REPO_NAME' "$settings")
+  namespace=$(yq -er '.data.KS_NAMESPACE' "$settings")
+  printf '%s\t%s\n' "$name" "$namespace"
+}
+
+resolve_flux_helm_repo() {
+  local source=$1
+  local repo_name=$2
+  local repo_namespace=$3
+  local release_label=${4:-HelmRelease}
+  local docs_file=$source
+  local default_namespace=$repo_namespace
+  local temp_yaml="" temp_json="" source_count url
+
+  if [[ -d $source ]]; then
+    default_namespace=flux-system
+    temp_yaml=$(mktemp)
+    temp_json=$(mktemp)
+    if ! render_flux_helm_repos "$source" "$temp_yaml" || \
+       ! yq -o=json -I=0 '.' "$temp_yaml" | jq -s '.' > "$temp_json"; then
+      rm -f "$temp_yaml" "$temp_json"
+      return 1
+    fi
+    rm -f "$temp_yaml"
+    docs_file=$temp_json
+  elif [[ -f $source && $source != *.json ]]; then
+    default_namespace=flux-system
+    temp_json=$(mktemp)
+    if ! yq -o=json -I=0 '.' "$source" | jq -s '.' > "$temp_json"; then
+      rm -f "$temp_json"
+      return 1
+    fi
+    docs_file=$temp_json
+  fi
+
+  if ! source_count=$(jq \
+    --arg name "$repo_name" \
+    --arg namespace "$repo_namespace" \
+    --arg default_ns "$default_namespace" \
+    '[.[] | select(.kind == "HelmRepository" and .metadata.name == $name and (.metadata.namespace // $default_ns) == $namespace)] | length' \
+    "$docs_file"); then
+    [[ -z $temp_json ]] || rm -f "$temp_json"
+    return 1
+  fi
+  if [[ $source_count != 1 ]]; then
+    [[ -z $temp_json ]] || rm -f "$temp_json"
+    printf 'expected one HelmRepository %s/%s for %s, found %s\n' \
+      "$repo_namespace" "$repo_name" "$release_label" "$source_count" >&2
+    return 1
+  fi
+  if ! url=$(jq -r \
+    --arg name "$repo_name" \
+    --arg namespace "$repo_namespace" \
+    --arg default_ns "$default_namespace" \
+    '.[] | select(.kind == "HelmRepository" and .metadata.name == $name and (.metadata.namespace // $default_ns) == $namespace) | .spec.url // empty' \
+    "$docs_file"); then
+    [[ -z $temp_json ]] || rm -f "$temp_json"
+    return 1
+  fi
+  [[ -z $temp_json ]] || rm -f "$temp_json"
+  printf '%s\n' "$url"
+}

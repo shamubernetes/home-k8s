@@ -9,6 +9,12 @@ import re
 import sys
 from pathlib import Path
 
+_REPO_ROOT = str(Path(__file__).resolve().parents[1])
+if _REPO_ROOT not in sys.path:
+    sys.path.insert(0, _REPO_ROOT)
+
+from scripts.lib.images import normalize_image
+
 DIGEST_RE = re.compile(r"@sha256:[0-9a-f]{64}$")
 SHA_RE = re.compile(r"[0-9a-f]{40}$")
 TRIGGER_RE = re.compile(r"[A-Za-z0-9_.:@+-]{1,200}$")
@@ -21,15 +27,6 @@ ALLOWED_REGISTRIES = {
     "registry.k8s.io",
 }
 MAX_IMAGES = 20
-
-
-def normalize_image(image: str) -> str:
-    if not image or any(char.isspace() for char in image):
-        raise ValueError(f"invalid image reference: {image!r}")
-    first = image.split("/", 1)[0]
-    if "/" not in image or not ("." in first or ":" in first or first == "localhost"):
-        return f"docker.io/{image}"
-    return image
 
 
 def validate_images(images: list[object]) -> list[str]:

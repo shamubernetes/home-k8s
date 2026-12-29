@@ -47,8 +47,16 @@ class ChaptarrStartup(unittest.TestCase):
     def test_fixture_errors_are_not_empty_tree_or_cleanup_success(self):
         text = NATIVE.read_text()
         self.assertIn('found=$(find /config /media /ebooks -mindepth 1 -print -quit) || exit 1', text)
-        self.assertIn('owned cleanup inspection failed', text)
-        self.assertIn("docker('container', 'ls'", text)
+        module = load_script_module('chaptarr_native', NATIVE)
+        kd = module.kopiur_docker
+        failed_inspect = subprocess.CompletedProcess([], 1, '', 'daemon unreachable')
+        with self.assertRaisesRegex(RuntimeError, 'inspection'):
+            kd.inspect_owned('container', 'owned', module.LABEL, 'owner', docker_fn=lambda *a, **k: failed_inspect)
+        still_present = subprocess.CompletedProcess(
+            [], 0, '[{"Config":{"Labels":{"k92.chaptarr-owner":"owner"}}}]', ''
+        )
+        with self.assertRaisesRegex(RuntimeError, 'cleanup incomplete'):
+            kd.cleanup(containers=['owned'], label_key=module.LABEL, owner='owner', docker_fn=lambda *a, **k: still_present)
 
 if __name__ == '__main__':
     unittest.main()

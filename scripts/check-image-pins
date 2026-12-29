@@ -17,14 +17,11 @@ if [[ ${1:-} == '-h' || ${1:-} == '--help' ]]; then
   exit 0
 fi
 
-need() {
-  command -v "$1" >/dev/null 2>&1 || {
-    echo "missing required command: $1" >&2
-    exit 1
-  }
-}
-need kubectl
-need yq
+script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+# shellcheck source=scripts/lib/common.sh
+source "${script_dir}/lib/common.sh"
+
+need kubectl yq
 
 if (( $# == 0 )); then
   set -- kubernetes/apps

@@ -23,15 +23,11 @@ if (( $# < 2 )); then
   exit 1
 fi
 
-need() {
-  command -v "$1" >/dev/null 2>&1 || {
-    echo "missing required command: $1" >&2
-    exit 1
-  }
-}
-need jq
-need yq
-need git
+script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+# shellcheck source=scripts/lib/common.sh
+source "${script_dir}/lib/common.sh"
+
+need jq yq git
 
 manifest=$1
 release_name=$2
@@ -101,22 +97,7 @@ else
 
   case "$source_kind" in
     HelmRepository)
-      source_count=$(jq \
-        --arg name "$source_name" \
-        --arg namespace "$source_namespace" \
-        '[.[] | select(.kind == "HelmRepository" and .metadata.name == $name and (.metadata.namespace // $namespace) == $namespace)] | length' \
-        "$docs")
-      if [[ $source_count != 1 ]]; then
-        printf 'expected one HelmRepository %s/%s for HelmRelease %s, found %s\n' \
-          "$source_namespace" "$source_name" "$release_name" "$source_count" >&2
-        exit 1
-      fi
-
-      repository_url=$(jq -r \
-        --arg name "$source_name" \
-        --arg namespace "$source_namespace" \
-        '.[] | select(.kind == "HelmRepository" and .metadata.name == $name and (.metadata.namespace // $namespace) == $namespace) | .spec.url // empty' \
-        "$docs")
+      repository_url=$(resolve_flux_helm_repo "$docs" "$source_name" "$source_namespace" "HelmRelease ${release_name}")
       if [[ $repository_url == oci://* ]]; then
         chart="${repository_url%/}/${chart#./}"
         repository_url=''
@@ -132,9 +113,9 @@ else
       fi
 
       repo_root=$(git rev-parse --show-toplevel)
-      settings="${repo_root}/kubernetes/flux/vars/cluster-settings.yaml"
-      expected_source_name=$(yq -er '.data.KS_GIT_REPO_NAME' "$settings")
-      expected_source_namespace=$(yq -er '.data.KS_NAMESPACE' "$settings")
+      IFS=$'\t' read -r expected_source_name expected_source_namespace < <(
+        resolve_flux_git_source_identity "$repo_root"
+      )
       if [[ $source_name != "$expected_source_name" || $source_namespace != "$expected_source_namespace" ]]; then
         printf 'GitRepository chart for HelmRelease %s must use the current checkout source %s/%s, got %s/%s\n' \
           "$release_name" "$expected_source_namespace" "$expected_source_name" \

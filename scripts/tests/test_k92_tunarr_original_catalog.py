@@ -3,9 +3,10 @@ import ast
 from pathlib import Path
 import unittest
 
-from lib.test_helpers import REPO_ROOT as ROOT
+from lib.test_helpers import REPO_ROOT as ROOT, load_script_module
 
 SOURCE = ROOT / 'kubernetes/apps/media/tunarr/backups/original-native.py'
+SHARED = ROOT / 'kubernetes/components/kopiur-sqlite-originals/original-sqlite.py'
 
 
 class OriginalCatalog(unittest.TestCase):
@@ -18,10 +19,10 @@ class OriginalCatalog(unittest.TestCase):
         last = next(i for i in range(first, len(prepare.body))
                     if isinstance(prepare.body[i], ast.Expr)
                     and ast.unparse(prepare.body[i]).startswith('require(databases'))
-        require = next(n for n in module.body if isinstance(n, ast.FunctionDef) and n.name == 'require')
+        shared = load_script_module('original_sqlite_shared', SHARED)
         namespace = {'databases': databases, 'native_root': Path('/work/data/stable-1.3'),
-                     'target': Path('/work/data')}
-        exec(compile(ast.Module(body=[require, *prepare.body[first:last + 1]], type_ignores=[]),
+                     'target': Path('/work/data'), 'require': shared.require}
+        exec(compile(ast.Module(body=prepare.body[first:last + 1], type_ignores=[]),
                      str(SOURCE), 'exec'), namespace)
         return namespace['channel_ids']
 

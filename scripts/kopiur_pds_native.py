@@ -8,9 +8,11 @@ The Docker copy establishes the non-production point, not a CSI claim.
 import base64
 import contextvars
 import json
+import os
 from typing import Any
 from pathlib import Path
 import subprocess
+import sys
 import time
 import uuid
 import hashlib
@@ -18,6 +20,10 @@ import re
 import secrets
 
 ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from scripts.lib import kopiur_docker
 CAPTURE_SCRIPT = ROOT / 'kubernetes/apps/services/atproto-pds/app/kopiur-runtime/capture.cjs'
 RECURRING_SHIM = ROOT / 'kubernetes/components/kopiur-recurring-shim/recurring.sh'
 PYTHON = 'python:3.13-alpine@sha256:399babc8b49529dabfd9c922f2b5eea81d611e4512e3ed250d75bd2e7683f4b0'
@@ -28,21 +34,25 @@ COMMAND_DEADLINE: contextvars.ContextVar[float | None] = contextvars.ContextVar(
 
 
 def docker(*args, data=None, timeout=120, environ=None):
-    deadline = COMMAND_DEADLINE.get()
-    if deadline is not None:
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            raise TimeoutError('PDS absolute command deadline exceeded')
-        timeout = min(timeout, remaining)
-    result = subprocess.run(['docker', *args], input=data, capture_output=True, text=True, timeout=timeout,
-                            env=None if environ is None else __import__('os').environ | environ)
-    if result.returncode:
+    def _on_error(result):
         # Test-only container errors may contain generated auth material. Keep it
         # out of the parent transcript. Report the command class, not its payload.
-        import re
         status = re.search(r'DRILL_HTTP_STATUS ([0-9]{3})', result.stderr)
         detail = ' HTTP ' + status.group(1) if status else ''
         raise RuntimeError('Docker ' + args[0] + ' failed' + detail + '; output withheld to protect fixture credentials')
+
+    result = kopiur_docker.docker(
+        *args,
+        data=data,
+        timeout=timeout,
+        text=True,
+        env=None if environ is None else os.environ | environ,
+        deadline=COMMAND_DEADLINE.get(),
+        timeout_message='PDS absolute command deadline exceeded',
+        on_error=_on_error,
+        runner=subprocess.run,
+        monotonic=time.monotonic,
+    )
     return result.stdout.strip()
 
 
@@ -52,9 +62,13 @@ class Drill:
         self.containers, self.volumes = [], []
 
     def volume(self, suffix):
-        name = self.prefix + '-' + suffix
-        docker('volume', 'create', '--label', 'k8s92.pds='+self.prefix, name)
-        self.volumes.append(name)
+        name = kopiur_docker.volume(
+            self.prefix + '-' + suffix,
+            label_key='k8s92.pds',
+            label_value=self.prefix,
+            tracker=self.volumes,
+            docker_fn=docker,
+        )
         docker('run','--rm','--network=none','-v',name+':/data',PYTHON,
                'python3','-c','import os;os.chown("/data",1000,1000)')
         return name
@@ -193,18 +207,27 @@ for path in [root,*sorted(root.rglob('*'))]:
     result.append([str(path.relative_to(root)),info.st_mode,info.st_uid,info.st_gid,digest])
 print(json.dumps(result))''',subdirectory))
     def clean(self):
-        failures=[]
-        for kind,names in (('container',self.containers),('volume',self.volumes)):
-            for name in reversed(names):
-                try:
-                    label=docker(kind,'inspect','--format','{{ index .Labels "k8s92.pds" }}' if kind=='volume'
-                                 else '{{ index .Config.Labels "k8s92.pds" }}',name)
-                    assert label==self.prefix,'native fixture ownership changed'
-                    docker('rm','-f',name) if kind=='container' else docker('volume','rm',name)
-                except Exception:
-                    failures.append(kind+'-cleanup')
-        if failures:
-            raise RuntimeError('owned PDS fixture cleanup failed: '+','.join(failures))
+        def _clean_docker(*args, check=True, timeout=120):
+            return kopiur_docker.docker(
+                *args,
+                check=check,
+                timeout=timeout,
+                text=True,
+                deadline=COMMAND_DEADLINE.get(),
+                timeout_message='PDS absolute command deadline exceeded',
+                runner=subprocess.run,
+                monotonic=time.monotonic,
+            )
+
+        kopiur_docker.cleanup(
+            containers=self.containers,
+            volumes=self.volumes,
+            label_key='k8s92.pds',
+            owner=self.prefix,
+            docker_fn=_clean_docker,
+            verify_absent=False,
+            error_message='owned PDS fixture cleanup failed',
+        )
 
     def pds(self):
         source, restored = self.volume('pds'), self.volume('pds-copy')

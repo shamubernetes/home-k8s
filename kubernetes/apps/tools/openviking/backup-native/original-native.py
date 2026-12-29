@@ -8,25 +8,11 @@ import subprocess
 import sys
 import zipfile
 
+_HELPER_DIR = str(Path(__file__).resolve().parent)
+if _HELPER_DIR not in sys.path:
+    sys.path.insert(0, _HELPER_DIR)
 
-def digest(path):
-    with path.open('rb') as stream:
-        return hashlib.file_digest(stream, 'sha256').hexdigest()
-
-
-def tree(root):
-    entries = {}
-    for path in sorted(root.rglob('*')):
-        name = str(path.relative_to(root))
-        if path.is_symlink():
-            entries[name] = ['link', os.readlink(path)]
-        elif path.is_file():
-            entries[name] = ['file', digest(path)]
-        elif path.is_dir():
-            entries[name] = ['dir']
-        else:
-            raise ValueError('unsupported original file kind')
-    return entries
+from original_sqlite import digest, tree
 
 
 def pack(path):

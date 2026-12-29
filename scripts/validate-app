@@ -33,19 +33,11 @@ if [[ ${1:-} == '-h' || ${1:-} == '--help' || $# -lt 1 ]]; then
   exit 0
 fi
 
-need() {
-  command -v "$1" >/dev/null 2>&1 || {
-    echo "missing required command: $1" >&2
-    exit 1
-  }
-}
+script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+# shellcheck source=scripts/lib/common.sh
+source "${script_dir}/lib/common.sh"
 
-need kubectl
-need helm
-need jq
-need yq
-need python3
-need flux
+need kubectl helm jq yq python3 flux
 
 repo_root=$(git rev-parse --show-toplevel)
 input=${1#kubernetes/apps/}
@@ -223,11 +215,11 @@ if [[ $offline == false ]]; then
 fi
 "${repo_root}/scripts/check-image-pins" "$app_substituted"
 
-kubectl kustomize "${repo_root}/kubernetes/flux/repositories/helm" > "$helm_sources"
+render_flux_helm_repos "$repo_root" "$helm_sources"
 
-settings="${repo_root}/kubernetes/flux/vars/cluster-settings.yaml"
-git_source_name=$(yq -er '.data.KS_GIT_REPO_NAME' "$settings")
-git_source_namespace=$(yq -er '.data.KS_NAMESPACE' "$settings")
+IFS=$'\t' read -r git_source_name git_source_namespace < <(
+  resolve_flux_git_source_identity "$repo_root"
+)
 if [[ $offline == false ]]; then
   kubectl -n "$git_source_namespace" get gitrepository "$git_source_name" -o yaml > "$current_git_source"
 else

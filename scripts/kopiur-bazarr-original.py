@@ -22,11 +22,15 @@ import time
 import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+from scripts.lib import kopiur_docker
+
 NATIVE = runpy.run_path(str(ROOT / "scripts/kopiur-postgres-drill"))
 run = NATIVE["run"]
 MOVER = "ghcr.io/home-operations/kopiur-mover@sha256:49d3c4cb6fce429bad8ec9f694f1f8bb5d00b791654d79429928e95db54f4b22"
 TOOLS = "docker.io/library/busybox:1.37.0-musl@sha256:5cec3fc171c87218698e85a52af7087de727372aae264a787b8112901a5b0092"
-ACCOUNT = "0834f4848c703f1fcf5b524bdf5f1722"
+ACCOUNT = kopiur_docker.r2_account_id()
 ORIGINALS = {"nas": "9a623d4c77684a42b970984ce9df7076", "r2": "c889e51bdf7ce94ee2f6b555e546842d"}
 # One coherent production generation, matched through the copiedFrom source manifest.
 RADARR_ORIGINALS = {"nas": "485dc5199b9575fa03551f0e6ffc1030", "r2": "2662d4ed229fd7b7751cebe634a390b1"}

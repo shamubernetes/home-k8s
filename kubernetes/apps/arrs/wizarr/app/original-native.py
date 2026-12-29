@@ -1,49 +1,25 @@
 #!/usr/bin/env python3
 """Boot Wizarr from both independently restored originals, never production."""
-import contextlib
-import hashlib
 import json
 import os
 from pathlib import Path
 import shutil
-import sqlite3
-import stat
 import subprocess
 import sys
 
+_HELPER_DIR = str(Path(__file__).resolve().parent)
+if _HELPER_DIR not in sys.path:
+    sys.path.insert(0, _HELPER_DIR)
 
-def require(value):
-    if not value:
-        raise ValueError('original Wizarr recovery acceptance failed')
+from original_sqlite import database as _shared_database, inventory as _shared_inventory, require
 
 
 def inventory(root):
-    result = {}
-    for base, dirs, files in os.walk(root, followlinks=False,
-                                     onerror=lambda error: (_ for _ in ()).throw(error)):
-        for name in sorted(dirs + files):
-            path = Path(base) / name
-            info = path.lstat()
-            require(stat.S_ISREG(info.st_mode) or stat.S_ISDIR(info.st_mode))
-            digest = None
-            if path.is_file():
-                with path.open('rb') as stream:
-                    digest = hashlib.file_digest(stream, 'sha256').hexdigest()
-            result[str(path.relative_to(root))] = [info.st_mode, info.st_uid, info.st_gid,
-                                                 info.st_mtime_ns if path.is_file() else None,
-                                                 info.st_size if path.is_file() else None, digest]
-    return result
+    return _shared_inventory(root, include_size=True)
 
 
 def database(path):
-    with contextlib.closing(sqlite3.connect(path.as_uri() + '?mode=ro', uri=True)) as db:
-        require(db.execute('PRAGMA integrity_check').fetchall() == [('ok',)])
-        tables = [r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")]
-        rows = sum(db.execute('SELECT count(*) FROM "' + t.replace('"', '""') + '"').fetchone()[0] for t in tables)
-        digest = hashlib.sha256()
-        for line in db.iterdump():
-            digest.update(line.encode() + b'\n')
-        return {'tables': len(tables), 'rows': rows, 'sha256': digest.hexdigest()}
+    return _shared_database(path, digest_key='sha256', include_integrity=False, require_nonempty=False)
 
 
 def native_child():

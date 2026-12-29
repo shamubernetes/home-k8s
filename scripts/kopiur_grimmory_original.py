@@ -13,8 +13,14 @@ import re
 import secrets
 import shlex
 import subprocess
+import sys
 import time
 
+_REPO_ROOT = str(Path(__file__).resolve().parents[1])
+if _REPO_ROOT not in sys.path:
+    sys.path.insert(0, _REPO_ROOT)
+
+from scripts.lib import kopiur_docker
 import kopiur_pds_native as native
 from kopiur_pds_original import Original
 
@@ -24,30 +30,28 @@ HELPERS = Path(__file__).resolve().parent.parent / 'kubernetes/apps/media/grimmo
 
 
 def validate_original(payload):
-    original = payload['original']
-    required = {'snapshots', 'generation', 'sql_sha256', 'runtime_sha256', 'data_sha256'}
-    if set(original) not in (required, required | {'books_sha256'}):
-        raise ValueError('unexpected Grimmory original contract')
-    points = original['snapshots']
-    if set(points) != {'nas', 'r2'} or points['nas'] == points['r2'] or not all(
-            isinstance(x, str) and re.fullmatch(r'[0-9a-f]{32}', x) for x in points.values()):
-        raise ValueError('exact distinct original IDs required')
-    for key in ('sql_sha256', 'runtime_sha256', 'data_sha256', *(['books_sha256'] if 'books_sha256' in original else [])):
-        if not re.fullmatch(r'[0-9a-f]{64}', original[key]):
-            raise ValueError('exact original digest required')
-    if not re.fullmatch(r'[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}', original['generation']):
-        raise ValueError('exact original generation required')
-    return original
+    return kopiur_docker.validate_original(
+        payload,
+        required_fields={'snapshots', 'generation', 'sql_sha256', 'runtime_sha256', 'data_sha256'},
+        optional_fields={'books_sha256'},
+        digest_fields=('sql_sha256', 'runtime_sha256', 'data_sha256', 'books_sha256'),
+        generation_field='generation',
+        contract_error='unexpected Grimmory original contract',
+    )
 
 
 class Restore(Original):
     def volume(self, suffix):
         # Disposable proof capacity, not a production retention or recovery policy.
-        name = self.prefix + '-' + suffix
-        native.docker('volume', 'create', '--label', 'k8s92.pds='+self.prefix,
-                      '--driver', 'local', '--opt', 'type=tmpfs', '--opt', 'device=tmpfs',
-                      '--opt', 'o=size=512m,uid=568,gid=568,mode=0700', name)
-        self.volumes.append(name)
+        name = kopiur_docker.volume(
+            self.prefix + '-' + suffix,
+            label_key='k8s92.pds',
+            label_value=self.prefix,
+            driver='local',
+            opts=('type=tmpfs', 'device=tmpfs', 'o=size=512m,uid=568,gid=568,mode=0700'),
+            tracker=self.volumes,
+            docker_fn=native.docker,
+        )
         self.start('keep-'+suffix, native.PYTHON, {name:'/memory'},
                    command=['python3','-c','import time;time.sleep(1800)'], user='568:568')
         return name
@@ -189,14 +193,17 @@ def data_digest(database):
 def wait(check):
     deadline = native.COMMAND_DEADLINE.get()
     assert deadline is not None
-    end = min(deadline, time.monotonic()+300)
-    while time.monotonic() < end:
-        try:
-            if check():return
-        except RuntimeError:
-            pass
-        time.sleep(2)
-    raise TimeoutError('original native readiness expired')
+    kopiur_docker.wait(
+        check,
+        seconds=300,
+        interval=2,
+        deadline=deadline,
+        error_message='original native readiness expired',
+        ignore_errors=(RuntimeError,),
+        timeout_exc=TimeoutError,
+        monotonic=time.monotonic,
+        sleep=time.sleep,
+    )
 
 
 def verify_consumer_books(app, expected):

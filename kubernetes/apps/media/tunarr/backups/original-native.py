@@ -11,45 +11,23 @@ import sys
 import time
 import urllib.request
 
+_HELPER_DIR = str(Path(__file__).resolve().parent)
+if _HELPER_DIR not in sys.path:
+    sys.path.insert(0, _HELPER_DIR)
 
-def require(value):
-    if not value:
-        raise ValueError('actual frozen original recovery failed')
-
-
-def original_tree(root):
-    result = {}
-    for base, dirs, files in os.walk(root, followlinks=False,
-                                     onerror=lambda error: (_ for _ in ()).throw(error)):
-        for name in sorted(dirs + files):
-            file = Path(base) / name
-            require(not file.is_symlink() and (file.is_file() or file.is_dir()))
-            info = file.stat()
-            if file.is_file():
-                with file.open('rb') as stream:
-                    digest = hashlib.file_digest(stream, 'sha256').hexdigest()
-            else:
-                digest = None
-            result[str(file.relative_to(root))] = [info.st_mode, info.st_uid, info.st_gid,
-                                                  info.st_mtime_ns if file.is_file() else None, digest]
-    return result
+from original_sqlite import database, inventory as original_tree, require
 
 
 def _inspect_active_database(file, target, databases):
+    entry = database(file, include_integrity=False, require_nonempty=False)
     with contextlib.closing(sqlite3.connect(file.as_uri() + '?mode=ro', uri=True)) as db:
-        require(db.execute('PRAGMA integrity_check').fetchall() == [('ok',)])
         tables = [r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")]
-        rows = sum(db.execute('SELECT count(*) FROM "'+t.replace('"','""')+'"').fetchone()[0] for t in tables)
-        digest = hashlib.sha256()
-        for line in db.iterdump():
-            digest.update(line.encode() + b'\n')
-        entry = {'tables': len(tables), 'rows': rows, 'logical_sha256': digest.hexdigest()}
         for table in ('channel', 'channels'):
             if table in tables:
                 columns = [r[1] for r in db.execute('PRAGMA table_info("'+table+'")')]
                 require('uuid' in columns)
                 entry['channel_ids'] = sorted(r[0] for r in db.execute('SELECT uuid FROM "'+table+'"'))
-        databases[str(file.relative_to(target))] = entry
+    databases[str(file.relative_to(target))] = entry
 
 
 def prepare():

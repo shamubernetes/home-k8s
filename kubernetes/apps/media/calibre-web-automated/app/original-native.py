@@ -8,38 +8,17 @@ from pathlib import Path
 import re
 import shutil
 import sqlite3
-import stat
+import sys
 from calibre.db.backend import Connection
+
+_HELPER_DIR = str(Path(__file__).resolve().parent)
+if _HELPER_DIR not in sys.path:
+    sys.path.insert(0, _HELPER_DIR)
+
+from original_sqlite import digest, inventory as tree, require
 
 DATABASES = ('app.db', 'cwa.db', 'gdrive.db', 'calibre-library/metadata.db',
              'calibre-library/.calnotes/notes.db')
-
-
-def require(value):
-    if not value:
-        raise ValueError('CWA original replay contract failed')
-
-
-def digest(path):
-    result = hashlib.sha256()
-    with path.open('rb') as handle:
-        for data in iter(lambda: handle.read(1024 * 1024), b''):
-            result.update(data)
-    return result.hexdigest()
-
-
-def tree(root):
-    result = {}
-    def fail(error):
-        raise error
-    for base, dirs, files in os.walk(root, followlinks=False, onerror=fail):
-        for name in sorted(dirs + files):
-            file = Path(base) / name
-            info = file.lstat()
-            require(stat.S_ISREG(info.st_mode) or stat.S_ISDIR(info.st_mode))
-            result[str(file.relative_to(root))] = [info.st_mode, info.st_uid, info.st_gid,
-                info.st_mtime_ns if file.is_file() else None, digest(file) if file.is_file() else None]
-    return result
 
 
 def database(path):

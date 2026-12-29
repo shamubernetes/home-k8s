@@ -19,6 +19,7 @@ components:
 - ../../../../components/kopiur-repositories-legacy-shared
 - ../../../../components/kopiur-policy-base
 - ../../../../components/kopiur-restore-defaults
+- ../../../../components/kopiur-original-sqlite-lib
 patches:
 - path: ./kopiur-repositories-patch.yaml
 - path: ./kopiur-policy.yaml

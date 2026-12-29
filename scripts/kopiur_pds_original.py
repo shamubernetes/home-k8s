@@ -9,27 +9,26 @@ import json
 import os
 import re
 import shlex
+import sys
 import time
 from pathlib import Path
 
+_REPO_ROOT = str(Path(__file__).resolve().parents[1])
+if _REPO_ROOT not in sys.path:
+    sys.path.insert(0, _REPO_ROOT)
+
+from scripts.lib import kopiur_docker
 import kopiur_pds_native as native
 
 
 def validate_original(payload):
-    original = payload['original']
-    if set(original) != {'snapshots', 'bundle_sha256', 'runtime_sha256'}:
-        raise ValueError('unexpected original contract')
-    snapshots = original['snapshots']
-    if set(snapshots) != {'nas', 'r2'} or not all(
-            isinstance(x, str) and re.fullmatch(r'[0-9a-f]{32}', x)
-            for x in snapshots.values()) or snapshots['nas'] == snapshots['r2']:
-        raise ValueError('exact distinct original IDs required')
-    files = original['bundle_sha256']
-    if set(files) != {'application-state.tar', 'runtime.json', 'metadata.json'} or not all(
-            isinstance(x, str) and re.fullmatch(r'[0-9a-f]{64}', x)
-            for x in [*files.values(), original['runtime_sha256']]):
-        raise ValueError('original hashes required')
-    return original
+    return kopiur_docker.validate_original(
+        payload,
+        required_fields={'snapshots', 'bundle_sha256', 'runtime_sha256'},
+        digest_fields=('runtime_sha256',),
+        nested_digests={'bundle_sha256': {'application-state.tar', 'runtime.json', 'metadata.json'}},
+        contract_error='unexpected original contract',
+    )
 
 
 class Original(native.Drill):
@@ -43,11 +42,15 @@ class Original(native.Drill):
         return super().start(*args, **kwargs)
 
     def volume(self, suffix):
-        name = self.prefix + '-' + suffix
-        native.docker('volume', 'create', '--label', 'k8s92.pds='+self.prefix,
-                      '--driver', 'local', '--opt', 'type=tmpfs', '--opt', 'device=tmpfs',
-                      '--opt', 'o=size=192m,uid=1000,gid=1000,mode=0700', name)
-        self.volumes.append(name)
+        name = kopiur_docker.volume(
+            self.prefix + '-' + suffix,
+            label_key='k8s92.pds',
+            label_value=self.prefix,
+            driver='local',
+            opts=('type=tmpfs', 'device=tmpfs', 'o=size=192m,uid=1000,gid=1000,mode=0700'),
+            tracker=self.volumes,
+            docker_fn=native.docker,
+        )
         # A local tmpfs volume loses its bytes when its last mount closes.
         # Keep one network-none mount alive through reader/checker/native handoff.
         self.start('keep-'+suffix, native.PYTHON, {name:'/memory'},

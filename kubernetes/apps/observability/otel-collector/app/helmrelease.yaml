@@ -134,8 +134,9 @@ spec:
         prometheus:
           endpoint: 0.0.0.0:8889
           metric_expiration: 5m
-          resource_to_telemetry_conversion:
-            enabled: true
+          resource_constant_labels:
+            included:
+            - "*"
         otlp_http/victorialogs:
           logs_endpoint: http://victoria-logs.observability.svc.cluster.local:9428/insert/opentelemetry/v1/logs
           compression: gzip

@@ -81,11 +81,42 @@ async function main() {
       packageRules: combinedPackageRules,
     });
 
-  // 1. CNPG custom regex extraction for cluster17.yaml and timescaledb18.yaml
+  // 1. CNPG custom regex extraction for synthetic fixtures and live cluster manifests
   await check("CNPG customManager extracts separate currentValue and currentDigest", async () => {
-    for (const [file, expectedTag] of [
-      [cluster17File, "17.11"],
-      [timescale18File, "18-system-trixie"],
+    const syntheticCases = [
+      {
+        file: cluster17File,
+        content:
+          "spec:\n  imageName: ghcr.io/cloudnative-pg/postgresql:17.11@sha256:" +
+          "a".repeat(64) +
+          "\n",
+        expectedTag: "17.11",
+        expectedDigest: `sha256:${"a".repeat(64)}`,
+      },
+      {
+        file: timescale18File,
+        content:
+          "spec:\n  imageName: ghcr.io/cloudnative-pg/postgresql:18-system-trixie@sha256:" +
+          "b".repeat(64) +
+          "\n",
+        expectedTag: "18-system-trixie",
+        expectedDigest: `sha256:${"b".repeat(64)}`,
+      },
+    ];
+    for (const { file, content, expectedTag, expectedDigest } of syntheticCases) {
+      const extracted = extractPackageFile(content, file, cnpgManager);
+      assert.ok(extracted && extracted.deps.length === 1, `extract 1 CNPG dep from fixture ${file}`);
+      const dep = extracted.deps[0];
+      assert.equal(dep.depName, "ghcr.io/cloudnative-pg/postgresql");
+      assert.equal(dep.datasource, "docker");
+      assert.equal(dep.versioning, "redhat");
+      assert.equal(dep.currentValue, expectedTag);
+      assert.equal(dep.currentDigest, expectedDigest);
+    }
+
+    for (const [file, majorPrefix] of [
+      [cluster17File, /^17(?:\.\d+)?(?:-[a-z0-9-]+)?$/],
+      [timescale18File, /^18(?:\.\d+)?(?:-[a-z0-9-]+)?$/],
     ]) {
       assert.equal(
         matchRegexOrGlobList(file, cnpgManager.managerFilePatterns),
@@ -99,15 +130,19 @@ async function main() {
       assert.equal(dep.depName, "ghcr.io/cloudnative-pg/postgresql");
       assert.equal(dep.datasource, "docker");
       assert.equal(dep.versioning, "redhat");
-      assert.equal(
-        dep.currentValue,
-        expectedTag,
-        `${file}: currentValue must be tag only without @sha256 digest`,
+      assert.match(
+        dep.currentValue ?? "",
+        majorPrefix,
+        `${file}: currentValue must be a tag without @sha256 digest`,
       );
       assert.match(
         dep.currentDigest ?? "",
         /^sha256:[a-f0-9]{64}$/,
         `${file}: currentDigest must hold the immutable sha256 digest`,
+      );
+      assert.ok(
+        content.includes(`imageName: ${dep.depName}:${dep.currentValue}@${dep.currentDigest}`),
+        `${file}: extracted parts must reassemble to the live imageName reference`,
       );
     }
   });

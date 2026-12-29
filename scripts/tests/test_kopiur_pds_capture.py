@@ -9,8 +9,9 @@ import sqlite3
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
 
-from lib.test_helpers import REPO_ROOT as REPO
+from lib.test_helpers import REPO_ROOT as REPO, load_script_module
 
 SCRIPT = REPO / 'kubernetes/apps/services/atproto-pds/app/kopiur-runtime/capture.cjs'
 
@@ -123,6 +124,37 @@ class CaptureTests(unittest.TestCase):
         source = next(n.value for n in ast.walk(tree) if isinstance(n, ast.Constant)
                       and isinstance(n.value, str) and "COMPLETE" in n.value)
         self.assertIn('online-csi-crash-consistent-pds-volume', source)
+
+    def test_native_drill_stops_producer_before_staging_volume(self):
+        native = load_script_module('kopiur_pds_native_test', REPO / 'scripts/kopiur_pds_native.py')
+        drill = native.Drill()
+        drill.containers = ['fixture-pds']
+        drill.volumes = ['source-vol', 'nas-vol']
+        drill.transport = mock.Mock()
+        drill.transport.capture.side_effect = ['nas-cap', 'r2-cap']
+        drill.transport.restore.side_effect = lambda _cap, _vol: {}
+        events = []
+
+        def fake_docker(*args, **kwargs):
+            events.append(args)
+            return ''
+
+        with mock.patch.object(native, 'docker', side_effect=fake_docker), \
+             mock.patch.object(drill, 'volume', side_effect=['point-vol', 'r2-vol']), \
+             mock.patch.object(drill, 'ready', side_effect=lambda *a, **kw: events.append(('ready', *a))), \
+             mock.patch.object(drill, 'manifest', return_value=[['account.sqlite', 0o100600, 1000, 1000, 'a' * 64]]):
+            drill.volumes.append('point-vol')
+            drill.quiesce_copy_resume('fixture-pds', [('source-vol', 'nas-vol')])
+
+        stop_idx = events.index(('stop', '--time=15', 'fixture-pds'))
+        rm_idx = events.index(('rm', '-f', 'fixture-pds'))
+        ready_idx = events.index(('ready', 'fixture-pds', '/xrpc/_health'))
+        copy_idx = next(i for i, args in enumerate(events)
+                        if args[:2] == ('run', '--rm') and any('cp -a /source/.' in str(a) for a in args))
+        self.assertLess(ready_idx, stop_idx)
+        self.assertLess(stop_idx, rm_idx)
+        self.assertLess(rm_idx, copy_idx)
+        self.assertNotIn('fixture-pds', drill.containers)
 
 
 if __name__ == '__main__':

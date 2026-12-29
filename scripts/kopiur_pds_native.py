@@ -156,14 +156,18 @@ print(json.dumps({'entries':len(before),'manifestSHA256':hashlib.sha256(json.dum
         docker('exec', container, 'node', '/kopiur/capture.cjs', 'verify', timeout=60)
         self.quiesce_seconds = round(time.monotonic()-started, 3)
         self.ready(container, '/xrpc/_health')
+        # Stop and remove the isolated fixture producer before copying the volume
+        # so SQLite databases, WAL files, and blobs are staged at one consistent point.
+        docker('stop', '--time=15', container)
+        docker('rm', '-f', container)
+        self.containers.remove(container)
         # Verify the live format-2 online escrow and stage the volume copy.
         docker('run', '--rm', '--network=none', '-v', source+':/source:ro', '-v', point+':/point',
                PYTHON, 'python3', '-c', "import json,pathlib,subprocess; p=pathlib.Path('/source/.kopiur-pds'); marker=json.loads((p/'COMPLETE').read_text()); assert marker['format']==2 and marker['contract']=='online-csi-crash-consistent-pds-volume'; subprocess.run(['sha256sum','-c','SHA256SUMS'],cwd=p/'current',check=True,stdout=subprocess.DEVNULL); subprocess.run(['sh','-ec','cp -a /source/. /point/ && rm -rf /point/.kopiur-pds'],check=True); subprocess.run(['cp','-a',str(p/'current/runtime.json'),'/point/.recovery-runtime.json'],check=True); subprocess.run(['cp','-a',str(p/'current/metadata.json'),'/point/.recovery-metadata.json'],check=True)")
         self.point_manifest=self.manifest(point)
         captures=[self.transport.capture(kind,point) for kind in ('nas','r2')]
-        # Both repository generations now exist. Remove the producer and all source
-        # volumes BEFORE connecting independent fresh restore contexts.
-        docker('rm','-f',container);self.containers.remove(container)
+        # Both repository generations now exist. Remove all source volumes
+        # BEFORE connecting independent fresh restore contexts.
         for volume in (source,point):
             docker('volume','rm',volume);self.volumes.remove(volume)
         self.restore_volumes=[nas,self.volume('pds-r2-restored')]

@@ -21,12 +21,20 @@ CONTRACTS = {
 }
 
 
-def require(value):
+def require(value, message='original captured SQLite acceptance failed'):
     if not value:
-        raise ValueError('original captured SQLite acceptance failed')
+        raise ValueError(message)
 
 
-def inventory(root):
+def digest(path):
+    result = hashlib.sha256()
+    with path.open('rb') as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b''):
+            result.update(chunk)
+    return result.hexdigest()
+
+
+def inventory(root, *, include_size=False):
     result = {}
     for base, dirs, files in os.walk(root, followlinks=False,
                                      onerror=lambda error: (_ for _ in ()).throw(error)):
@@ -34,25 +42,51 @@ def inventory(root):
             file = Path(base) / name
             info = file.lstat()
             require(stat.S_ISREG(info.st_mode) or stat.S_ISDIR(info.st_mode))
-            digest = None
-            if file.is_file():
-                with file.open('rb') as stream:
-                    digest = hashlib.file_digest(stream, 'sha256').hexdigest()
-            result[str(file.relative_to(root))] = [info.st_mode, info.st_uid, info.st_gid,
-                info.st_mtime_ns if file.is_file() else None, digest]
+            file_digest = digest(file) if file.is_file() else None
+            row = [info.st_mode, info.st_uid, info.st_gid,
+                   info.st_mtime_ns if file.is_file() else None]
+            if include_size:
+                row.append(info.st_size if file.is_file() else None)
+            row.append(file_digest)
+            result[str(file.relative_to(root))] = row
     return result
 
 
-def database(file):
+def tree(root):
+    result = {}
+    for path in sorted(root.rglob('*')):
+        relative = str(path.relative_to(root))
+        if path.is_symlink():
+            result[relative] = ['link', os.readlink(path)]
+        elif path.is_file():
+            result[relative] = ['file', digest(path)]
+        elif path.is_dir():
+            result[relative] = ['dir']
+        else:
+            raise ValueError('unsupported original file kind')
+    return result
+
+
+def database(file, *, digest_key='logical_sha256', include_integrity=True,
+             include_counts=False, require_nonempty=True):
     with contextlib.closing(sqlite3.connect(file.as_uri() + '?mode=ro', uri=True)) as db:
         require(db.execute('PRAGMA integrity_check').fetchall() == [('ok',)])
         names = [row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")]
-        require(names)
-        rows = sum(db.execute('SELECT count(*) FROM "' + name.replace('"', '""') + '"').fetchone()[0] for name in names)
-        digest = hashlib.sha256()
+        if require_nonempty:
+            require(names)
+        counts = {
+            name: db.execute('SELECT count(*) FROM "' + name.replace('"', '""') + '"').fetchone()[0]
+            for name in names
+        }
+        logical = hashlib.sha256()
         for line in db.iterdump():
-            digest.update(line.encode() + b'\n')
-        return {'tables': len(names), 'rows': rows, 'logical_sha256': digest.hexdigest(), 'integrity_check': 'ok'}
+            logical.update(line.encode() + b'\n')
+        result = {'tables': len(names), 'rows': sum(counts.values()), digest_key: logical.hexdigest()}
+        if include_integrity:
+            result['integrity_check'] = 'ok'
+        if include_counts:
+            return result, counts
+        return result
 
 
 def artifact(original, db_name, fixed):
@@ -72,8 +106,7 @@ def artifact(original, db_name, fixed):
         else:
             require(manifest.get('version', 1) == 1)
             file = directory / 'database.sqlite3'
-        with file.open('rb') as stream:
-            require(hashlib.file_digest(stream, 'sha256').hexdigest() == manifest['sha256'])
+        require(digest(file) == manifest['sha256'])
     require(file.is_file() and not file.is_symlink() and file.stat().st_size > 0)
     return file
 

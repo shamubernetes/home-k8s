@@ -4,38 +4,61 @@
 No credentials, Kubernetes, repositories or production Books. This is one
 writer's prerequisite, not a complete shared-store fence.
 """
-import importlib.util
 import json
 from pathlib import Path
+import sys
 import tempfile
 import time
 import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from scripts.lib import kopiur_docker
+
 IMAGE = 'ghcr.io/calibrain/calibre-web-automated-book-downloader:latest@sha256:4ef757349c3c7a7d90ba95b1e2a46ce4dd460a4776efbcf2aa1b1c476e7d5de5'
 SOURCE = ROOT / 'kubernetes/components/kopiur-startup-hold/kopiur-startup-hold.py'
 SHIM = '#!/bin/sh\nexec /usr/bin/dumb-init -- /app/entrypoint.sh\n'
 PYTHON = '/app/.venv/bin/python3'
-spec = importlib.util.spec_from_file_location('cwa_fixture', ROOT / 'scripts/kopiur-cwa-startup-hold-native.py')
-assert spec and spec.loader
-fixture = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(fixture)
-docker = fixture.docker
-wait = fixture.wait
+LABEL = 'k92.cwa-startup-owner'
+
+
+def docker(*args, ok=True, timeout=120):
+    return kopiur_docker.docker(
+        *args,
+        ok=ok,
+        timeout=timeout,
+        error_message='isolated CWA Docker operation failed',
+    )
+
+
+def wait(check, seconds=300):
+    kopiur_docker.wait(
+        check,
+        seconds=seconds,
+        interval=1,
+        error_message='isolated CWA deadline expired',
+        monotonic=time.monotonic,
+        sleep=time.sleep,
+    )
+
+
+def cleanup(name, owner):
+    kopiur_docker.cleanup_owned_container(name, LABEL, owner, docker_fn=docker, force_volumes=True)
 
 
 def marker(name):
-    result = docker('exec', name, PYTHON, '/hold.py', 'evidence', ok=False)
-    if result.returncode == 3:
-        return None
-    if result.returncode:
-        raise RuntimeError('BDL evidence read failed')
-    return json.loads(result.stdout)
+    return kopiur_docker.startup_hold_marker(
+        name,
+        PYTHON,
+        docker_fn=docker,
+        error_message='BDL evidence read failed',
+    )
 
 
 def probe(name, evidence, minimum=1):
-    return docker('exec', name, PYTHON, '/hold.py', 'check',
-                  json.dumps(evidence, sort_keys=True), str(minimum), ok=False).returncode == 0
+    return kopiur_docker.startup_hold_probe(name, evidence, minimum, python_bin=PYTHON, docker_fn=docker)
 
 
 def no_native_writer(name):
@@ -47,35 +70,32 @@ def no_native_writer(name):
 
 
 def native_ready(name):
-    return docker('exec', name, PYTHON, '-c',
-                  'import urllib.request; '
-                  'assert urllib.request.urlopen("http://127.0.0.1:8084/api/health",timeout=3).status==200',
-                  ok=False).returncode == 0
+    return kopiur_docker.startup_hold_ready(name, 'http://127.0.0.1:8084/api/health', python_bin=PYTHON, docker_fn=docker)
 
 
 def await_expiry(name, evidence):
-    until = time.monotonic() + 65
-    while time.monotonic() < until:
-        current = marker(name)
-        expired = time.time() >= evidence['deadline'] or time.monotonic() >= evidence['monotonic_end']
-        if current is None:
-            assert expired, 'BDL holder released early'
-            return
-        assert current == evidence
-        absent = no_native_writer(name)
-        expired_after = time.time() >= evidence['deadline'] or time.monotonic() >= evidence['monotonic_end']
-        assert absent or expired_after, 'BDL native writer started early'
-        time.sleep(0.25)
-    raise RuntimeError('BDL did not release at fixed expiry')
+    kopiur_docker.startup_hold_await_expiry(
+        name,
+        evidence,
+        marker_fn=marker,
+        absent_fn=no_native_writer,
+        seconds=65,
+        early_release_message='BDL holder released early',
+        early_writer_message='BDL native writer started early',
+        timeout_message='BDL did not release at fixed expiry',
+        wall_clock=time.time,
+        monotonic=time.monotonic,
+        sleep=time.sleep,
+    )
 
 
 def cleanup_pair(name, monitor, owner, attempted, monitor_attempted):
     try:
         if monitor_attempted:
-            fixture.cleanup(monitor, owner)
+            cleanup(monitor, owner)
     finally:
         if attempted:
-            fixture.cleanup(name, owner)
+            cleanup(name, owner)
 
 
 def exercise(replacement):
@@ -92,7 +112,7 @@ def exercise(replacement):
         try:
             assert not docker('container', 'ls', '-a', '--filter', 'name=^/' + name + '$', '--format', '{{.ID}}').stdout.strip()
             attempted = True
-            docker('create', '--name', name, '--label', 'k92.cwa-startup-owner=' + owner,
+            docker('create', '--name', name, '--label', LABEL + '=' + owner,
                    '--network=none', '--log-driver=none', '--memory=2g',
                    '--cap-drop=ALL', '--cap-add=CHOWN', '--cap-add=SETUID',
                    '--cap-add=SETGID', '--cap-add=FOWNER', '--cap-add=DAC_OVERRIDE',
@@ -136,7 +156,7 @@ def exercise(replacement):
             # same native image can stat a read-only Books mount and reach the
             # app on its disconnected network, with no added capabilities.
             monitor_attempted = True
-            docker('run', '-d', '--name', monitor, '--label', 'k92.cwa-startup-owner=' + owner,
+            docker('run', '-d', '--name', monitor, '--label', LABEL + '=' + owner,
                    '--network=container:' + name, '--log-driver=none', '--read-only',
                    '--cap-drop=ALL', '--security-opt=no-new-privileges', '--memory=64m',
                    '--tmpfs=/books:ro,size=8m', '--entrypoint=' + PYTHON, IMAGE,

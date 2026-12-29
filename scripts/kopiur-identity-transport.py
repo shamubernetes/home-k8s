@@ -5,10 +5,12 @@ Create tiny isolated encrypted repositories in each owned real backend, destroy
 producer containers, restore in fresh containers, then delete only the UUID-owned
 synthetic repositories. No production captures, policies or retained points change.
 """
-import hashlib
+import argparse
 import configparser
+import hashlib
 import json
 import os
+from pathlib import Path
 import re
 import secrets
 import shlex
@@ -19,18 +21,38 @@ import sys
 import time
 import uuid
 
+_REPO_ROOT = str(Path(__file__).resolve().parents[1])
+if _REPO_ROOT not in sys.path:
+    sys.path.insert(0, _REPO_ROOT)
+
+from scripts.lib import kopiur_docker
+
 IMAGE = "ghcr.io/home-operations/kopiur-mover@sha256:49d3c4cb6fce429bad8ec9f694f1f8bb5d00b791654d79429928e95db54f4b22"
 TOOL_IMAGE = "docker.io/library/busybox:1.37.0-musl@sha256:5cec3fc171c87218698e85a52af7087de727372aae264a787b8112901a5b0092"
 TOOLS = ""
-ACCOUNT = "0834f4848c703f1fcf5b524bdf5f1722"
+ACCOUNT = kopiur_docker.r2_account_id()
+SUPPORTED_APPS = frozenset({"grimmory", "radarr", "atproto-pds"})
 APPS = {"grimmory"}
 
 
 def run(args, *, stdin=None, check=True, timeout=180.0):
-    result = subprocess.run(args, input=stdin, capture_output=True, timeout=timeout)
-    if check and result.returncode:
+    def _on_error(result):
         raise RuntimeError("isolated identity command failed with exit " + str(result.returncode))
-    return result
+
+    return kopiur_docker.run_command(
+        args,
+        stdin=stdin,
+        check=check,
+        timeout=timeout,
+        on_error=_on_error,
+        runner=subprocess.run,
+    )
+
+
+def interrupted(signum, frame):
+    # Ignore repeated termination while bounded cleanup removes owned resources.
+    kopiur_docker.ignore_termination_signals(signal)
+    raise RuntimeError("identity drill interrupted by signal " + str(signum))
 
 
 class Drill:
@@ -155,6 +177,7 @@ class Drill:
                 "guest_access_denied": True if kind == "nas" else None}
 
     def cleanup(self):
+        kopiur_docker.ignore_termination_signals(signal)
         # Terminate owned active exec processes before purging their repository.
         # Cleanup has its own short absolute budget even after request expiry.
         self.deadline = time.monotonic() + 90
@@ -164,7 +187,6 @@ class Drill:
                 self.remove(container)
             except Exception:
                 failures.append("owned-container-stop")
-        cleanup = None
         try:
             cleanup = self.start()
             for remote in ("mnemosyne:kopiur-" + self.app + "/" + self.path,
@@ -191,9 +213,14 @@ class Drill:
             raise RuntimeError("identity cleanup failed: " + ",".join(failures))
 
 
-def exercise_payload(payload, deadline=None):
+def exercise_payload(payload, deadline=None, *, allowed_apps=None):
     app, fields = payload["app"], payload["fields"]
-    assert app in APPS and fields["R2_BUCKET"] == "kopiur-" + app
+    required = {"NAS_RCLONE_CONFIG", "NAS_KOPIA_PASSWORD", "NAS_USERNAME", "NAS_SHARE",
+                "R2_KOPIA_PASSWORD", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY", "R2_BUCKET"}
+    if set(fields) != required or not all(isinstance(v, str) and v for v in fields.values()):
+        raise ValueError("invalid dedicated transport fields")
+    permitted = APPS if allowed_apps is None else set(allowed_apps)
+    assert app in permitted and fields["R2_BUCKET"] == "kopiur-" + app
     assert fields["NAS_USERNAME"] == "kp-" + app and fields["NAS_SHARE"] == "kopiur-" + app
     config = configparser.ConfigParser(interpolation=None)
     try:
@@ -204,107 +231,157 @@ def exercise_payload(payload, deadline=None):
     assert dict(config["mnemosyne"]) == {"type": "smb", "host": "10.100.47.100",
         "user": "kp-" + app, "domain": "WORKGROUP", "pass": config["mnemosyne"]["pass"]}
     assert config["mnemosyne"]["pass"]
-    if app == 'grimmory':
-        if 'original' not in payload:
-            raise ValueError('Grimmory requires the retained-original contract')
+    if app == "radarr":
+        if set(payload) != {"app", "fields"}:
+            raise ValueError("only the existing dedicated Radarr transport is accepted")
+        remaining = 600 if deadline is None else max(0.01, deadline - time.monotonic() - 90)
+        run(["docker", "pull", "--platform", "linux/amd64", IMAGE], timeout=min(600, remaining))
+        drill = Drill(app, fields)
+        if deadline is not None:
+            drill.deadline = min(drill.deadline, deadline - 90)
+        try:
+            results = [drill.exercise(kind) for kind in ("nas", "r2")]
+        finally:
+            drill.cleanup()
+        return {"app": app, "runner": os.environ["RUNNER_NAME"], "mover_image": IMAGE,
+                "results": results, "owned_fixture_repositories_removed": True}
+    if app == "grimmory":
+        if "original" not in payload:
+            raise ValueError("Grimmory requires the retained-original contract")
         import kopiur_grimmory_original
         return kopiur_grimmory_original.exercise(sys.modules[__name__], payload,
-                                                deadline or time.monotonic()+1200)
+                                                deadline or time.monotonic() + 1200)
     if "original" in payload:
         import kopiur_pds_original
         return kopiur_pds_original.exercise(sys.modules[__name__], payload,
-                                           deadline or time.monotonic()+1200)
+                                           deadline or time.monotonic() + 1200)
     import kopiur_pds_native
-    return kopiur_pds_native.exercise(sys.modules[__name__],app,fields,
-                                      deadline or time.monotonic()+1200)
+    return kopiur_pds_native.exercise(sys.modules[__name__], app, fields,
+                                      deadline or time.monotonic() + 1200)
 
 
-def serve_main():
+def parse_args(argv=None):
+    parser = argparse.ArgumentParser(description="Run isolated Kopiur backend transport qualification.")
+    parser.add_argument("--app", choices=sorted(SUPPORTED_APPS), default="grimmory")
+    parser.add_argument("--serve", action="store_true")
+    return parser.parse_args(argv)
+
+
+def _receive_payload(connection, receive_deadline):
+    data = bytearray()
+    while True:
+        connection.settimeout(max(0.01, receive_deadline - time.monotonic()))
+        if time.monotonic() >= receive_deadline:
+            raise RuntimeError("identity receive absolute deadline exceeded")
+        chunk = connection.recv(8192)
+        if not chunk:
+            break
+        data.extend(chunk)
+        if len(data) > 65536:
+            raise RuntimeError("identity request exceeds bound")
+    return json.loads(data)
+
+
+def serve_main(app, serve):
     if sys.platform != "linux" or not os.environ.get("RUNNER_NAME"):
         raise RuntimeError("identity drill is restricted to an assigned Linux ARC runner")
-    def interrupted(signum, frame):
-        raise RuntimeError("identity drill interrupted by signal " + str(signum))
-    signal.signal(signal.SIGTERM, interrupted)
-    signal.signal(signal.SIGINT, interrupted)
-    if sys.argv[1:] != ["--serve"]:
-        print(json.dumps(exercise_payload(json.load(sys.stdin))))
+    if app == "radarr" and not serve:
+        raise RuntimeError("transport qualification requires the assigned ARC dispatch")
+    if not serve:
+        print(json.dumps(exercise_payload(json.load(sys.stdin), allowed_apps={app})))
         return
     # A dedicated trusted-main ARC dispatch owns this private in-memory channel.
     # The operator resolves each approved vault item and sends it through stdin
     # to the exact allocated runner, never through GitHub secrets or disk files.
-    directory = os.environ["RUNNER_TEMP"] + "/k8s92-identity-channel"
+    channel_name = "k8s92-radarr-transport-channel" if app == "radarr" else "k8s92-identity-channel"
+    directory = os.environ["RUNNER_TEMP"] + "/" + channel_name
     os.mkdir(directory, 0o700)
     path = directory + "/socket"
     results = {}
-    deadline = time.monotonic() + 1800
-    with socket.socket(socket.AF_UNIX) as listener:
-        listener.bind(path)
-        os.chmod(path, 0o600)
-        listener.listen(1)
-        print(json.dumps({"identity_channel_ready": True, "runner": os.environ["RUNNER_NAME"],
-                          "socket": path, "required_apps": len(APPS)}), flush=True)
-        try:
-            while len(results) < len(APPS):
-                listener.settimeout(max(0.01, deadline - time.monotonic()))
+    allowed = {app}
+    deadline = time.monotonic() + (900 if app == "radarr" else 1800)
+    try:
+        with socket.socket(socket.AF_UNIX) as listener:
+            listener.bind(path)
+            os.chmod(path, 0o600)
+            listener.listen(1)
+            if app == "radarr":
+                ready = {"radarr_transport_channel_ready": True, "runner": os.environ["RUNNER_NAME"]}
+            else:
+                ready = {"identity_channel_ready": True, "runner": os.environ["RUNNER_NAME"],
+                         "socket": path, "required_apps": len(allowed)}
+            print(json.dumps(ready), flush=True)
+            while len(results) < len(allowed):
+                listener.settimeout(max(0.01, (600 if app == "radarr" else deadline - time.monotonic())))
                 with listener.accept()[0] as connection:
                     receive_deadline = min(deadline - 90, time.monotonic() + 30)
-                    data = bytearray()
-                    while True:
-                        connection.settimeout(max(0.01, receive_deadline - time.monotonic()))
-                        if time.monotonic() >= receive_deadline:
-                            raise RuntimeError("identity receive absolute deadline exceeded")
-                        chunk = connection.recv(8192)
-                        if not chunk:
-                            break
-                        data.extend(chunk)
-                        if len(data) > 65536:
-                            raise RuntimeError("identity request exceeds bound")
-                    payload = json.loads(data)
-                    assert payload["app"] in APPS and payload["app"] not in results
-                    receipt = exercise_payload(payload, deadline)
+                    payload = _receive_payload(connection, receive_deadline)
+                    if app == "radarr" and (set(payload) != {"app", "fields"} or payload["app"] != "radarr"):
+                        raise ValueError("only the existing dedicated Radarr transport is accepted")
+                    assert payload["app"] in allowed and payload["app"] not in results
+                    receipt = exercise_payload(payload, deadline, allowed_apps=allowed)
                     results[payload["app"]] = receipt
                     connection.sendall(json.dumps(receipt).encode())
                     print(json.dumps(receipt), flush=True)
-        finally:
+    finally:
+        if os.path.exists(path):
             os.unlink(path)
+        if os.path.isdir(directory):
             os.rmdir(directory)
-    assert set(results) == APPS
-    print(json.dumps({"identity_qualification_count": len(results), "all_passed": True}))
+    if app != "radarr":
+        assert set(results) == allowed
+        print(json.dumps({"identity_qualification_count": len(results), "all_passed": True}))
 
 
-def main():
-    global TOOLS
+def main(argv=None):
+    global TOOLS, APPS
+    args = parse_args(argv)
+    APPS = {args.app}
     if sys.platform != "linux" or not os.environ.get("RUNNER_NAME"):
         raise RuntimeError("identity drill requires an assigned Linux ARC runner")
-    if APPS == {'grimmory'}:
+    if args.app == "radarr" and not args.serve:
+        raise RuntimeError("transport qualification requires the assigned ARC dispatch")
+    signal.signal(signal.SIGTERM, interrupted)
+    signal.signal(signal.SIGINT, interrupted)
+    if args.app == "grimmory":
         import kopiur_grimmory_original
         for image in (kopiur_grimmory_original.MARIA, kopiur_grimmory_original.GRIMM):
-            run(['docker', 'pull', image], timeout=600)
-        test_pattern = 'test_kopiur_grimmory_original.py'
-    else:
+            run(["docker", "pull", image], timeout=600)
+        subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", "scripts/tests",
+                        "-p", "test_kopiur_grimmory_original.py", "-v"], check=True, timeout=300)
+    elif args.app == "atproto-pds":
         import kopiur_pds_native
-        run(['docker', 'pull', kopiur_pds_native.PDS], timeout=600)
-        test_pattern = 'test_kopiur_pds_capture.py'
-    subprocess.run([sys.executable, '-m', 'unittest', 'discover', '-s', 'scripts/tests',
-                    '-p', test_pattern, '-v'], check=True, timeout=300)
+        run(["docker", "pull", kopiur_pds_native.PDS], timeout=600)
+        subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", "scripts/tests",
+                        "-p", "test_kopiur_pds_capture.py", "-v"], check=True, timeout=300)
     # Production is distroless. Supply credential-free static shell tooling from
     # a pinned image in a separate read-only volume. Kopia/rclone remain exactly
     # the production image binaries; no secret or application bytes enter tools.
     nonce = uuid.uuid4().hex
-    TOOLS = "k8s92-identity-tools-" + nonce
-    run(["docker", "pull", TOOL_IMAGE], timeout=600)
-    run(["docker", "volume", "create", "--label", "k8s92.identity.tools=" + nonce, TOOLS])
+    TOOLS = ("k8s92-radarr-tools-" if args.app == "radarr" else "k8s92-identity-tools-") + nonce
     try:
+        run(["docker", "pull", TOOL_IMAGE], timeout=600)
+        kopiur_docker.volume(
+            TOOLS,
+            label_key="k8s92.identity.tools",
+            label_value=nonce,
+            docker_fn=lambda *a: run(["docker", *a]),
+        )
         run(["docker", "run", "--rm", "--read-only", "--network", "none",
              "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
              "--mount", "type=volume,src=" + TOOLS + ",dst=/tools,volume-nocopy",
              TOOL_IMAGE, "sh", "-c", "cp /bin/busybox /tools/busybox && /tools/busybox --install -s /tools"])
-        serve_main()
+        serve_main(args.app, args.serve)
     finally:
-        label = run(["docker", "volume", "inspect", "--format",
-                     '{{ index .Labels "k8s92.identity.tools" }}', TOOLS]).stdout.decode().strip()
-        assert label == nonce, "tool volume ownership changed"
-        run(["docker", "volume", "rm", TOOLS])
+        kopiur_docker.ignore_termination_signals(signal)
+        probe = run(["docker", "volume", "inspect", "--format",
+                     '{{ index .Labels "k8s92.identity.tools" }}', TOOLS], check=False)
+        if probe.returncode == 0:
+            if probe.stdout.decode().strip() != nonce:
+                raise RuntimeError("tool volume ownership changed")
+            run(["docker", "volume", "rm", TOOLS])
+        elif b"no such volume" not in probe.stderr.lower():
+            raise RuntimeError("tool volume absence could not be verified")
 
 
 if __name__ == "__main__":

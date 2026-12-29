@@ -1,28 +1,17 @@
 """Verify all retained original sources and prepare isolated native PG imports."""
-import hashlib
 import json
 import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
+
+_HELPER_DIR = str(Path(__file__).resolve().parent)
+if _HELPER_DIR not in sys.path:
+    sys.path.insert(0, _HELPER_DIR)
 
 from capture import validate_archive
-
-
-def tree(root):
-    result = {}
-    for path in sorted(root.rglob('*')):
-        relative = str(path.relative_to(root))
-        if path.is_symlink():
-            result[relative] = ['link', os.readlink(path)]
-        elif path.is_file():
-            with path.open('rb') as handle:
-                result[relative] = ['file', hashlib.file_digest(handle, 'sha256').hexdigest()]
-        elif path.is_dir():
-            result[relative] = ['dir']
-        else:
-            raise ValueError('special file in original')
-    return result
+from original_sqlite import digest, tree
 
 
 def main():
@@ -48,8 +37,7 @@ def main():
         root = Path('/original/' + side + '-2/current')
         native = json.loads((root / 'native.json').read_text())
         archive = root / 'homeassistant.tar'
-        with archive.open('rb') as handle:
-            assert hashlib.file_digest(handle, 'sha256').hexdigest() == native['sha256']
+        assert digest(archive) == native['sha256']
         validate_archive(archive)
         target = work / (side + '.dump')
         shutil.copyfile(root / 'database.dump', target)

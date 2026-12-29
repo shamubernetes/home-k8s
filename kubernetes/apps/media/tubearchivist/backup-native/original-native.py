@@ -1,9 +1,15 @@
 """Import both retained originals into isolated exact-version Elasticsearch."""
-import hashlib
 import json
 from pathlib import Path
+import sys
 import time
 from urllib.request import Request, urlopen
+
+_HELPER_DIR = str(Path(__file__).resolve().parent)
+if _HELPER_DIR not in sys.path:
+    sys.path.insert(0, _HELPER_DIR)
+
+from original_sqlite import digest, require
 
 
 def canonical(value):
@@ -16,20 +22,21 @@ def request(method, path, value=None, ndjson=None):
                          headers={'Content-Type': 'application/x-ndjson' if ndjson else 'application/json'}),
                  timeout=120) as response:
         result = json.load(response)
-    assert not result.get('errors', False) and not result.get('error')
-    assert result.get('_shards', {}).get('failed', 0) == 0
+    require(not result.get('errors', False) and not result.get('error'))
+    require(result.get('_shards', {}).get('failed', 0) == 0)
     return result
 
 
 def verify(root, prefix):
     capture = root / '.kopiur-native-es/current'
     receipt = json.loads((capture / 'capture.json').read_text())
-    data = (capture / 'documents.jsonl').read_bytes()
-    assert hashlib.sha256(data).hexdigest() == receipt['documents_sha256']
+    documents_path = capture / 'documents.jsonl'
+    require(digest(documents_path) == receipt['documents_sha256'])
+    data = documents_path.read_bytes()
     metadata = json.loads((capture / 'indices.json').read_text())
     rows = [json.loads(row) for row in data.splitlines()]
-    assert len(rows) == receipt['documents']
-    assert receipt['version'] == request('GET', '/')['version']['number']
+    require(len(rows) == receipt['documents'])
+    require(receipt['version'] == request('GET', '/')['version']['number'])
     counts = {}
     for name in metadata['indices']:
         target = prefix + name

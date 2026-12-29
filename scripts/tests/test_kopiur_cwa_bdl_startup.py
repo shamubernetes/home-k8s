@@ -57,14 +57,14 @@ class BdlStartupTest(unittest.TestCase):
         def docker(*args, **kwargs):
             if args[0] == 'create': raise subprocess.TimeoutExpired('docker',120)
             return SimpleNamespace(returncode=0, stdout=b'')
-        with patch.object(native, 'docker', side_effect=docker), patch.object(native.fixture, 'cleanup') as cleanup:
+        with patch.object(native, 'docker', side_effect=docker), patch.object(native, 'cleanup') as cleanup:
             with self.assertRaises(subprocess.TimeoutExpired): native.exercise(False)
             cleanup.assert_called_once()
             name, owner = cleanup.call_args.args
             self.assertEqual(name, 'k92-cwa-startup-' + owner)
 
     def test_monitor_cleanup_failure_still_cleans_primary(self):
-        with patch.object(native.fixture, 'cleanup', side_effect=[RuntimeError('monitor'), None]) as cleanup:
+        with patch.object(native, 'cleanup', side_effect=[RuntimeError('monitor'), None]) as cleanup:
             with self.assertRaises(RuntimeError):
                 native.cleanup_pair('primary', 'monitor', 'owner', True, True)
             self.assertEqual(cleanup.call_args_list, [call('monitor', 'owner'), call('primary', 'owner')])

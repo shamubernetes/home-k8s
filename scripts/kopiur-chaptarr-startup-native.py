@@ -3,27 +3,43 @@
 import json
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import time
 import uuid
+
 ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from scripts.lib import kopiur_docker
+
 IMAGE = 'docker.io/chaptarr/chaptarr:0.9.965@sha256:bb00d67cbe1485d1cd61ef178362a29b42aa08f86b290841aab4b115ad2647a6'
 HOLDER = ROOT / 'kubernetes/apps/arrs/chaptarr/app/kopiur-startup-hold.sh'
 LEASE_LIB = ROOT / 'kubernetes/components/kopiur-lease-lib/lease-lib.sh'
+LABEL = 'k92.chaptarr-owner'
+
 
 def docker(*args, check=True, timeout=60):
-    result = subprocess.run(['docker', *args], capture_output=True, text=True, timeout=timeout)
-    if check and result.returncode:
-        raise RuntimeError('native fixture Docker operation failed')
-    return result
+    return kopiur_docker.docker(
+        *args,
+        check=check,
+        timeout=timeout,
+        text=True,
+        error_message='native fixture Docker operation failed',
+        runner=subprocess.run,
+    )
+
 
 def wait(predicate, seconds):
-    end = time.monotonic() + seconds
-    while time.monotonic() < end:
-        if predicate():
-            return
-        time.sleep(0.25)
-    raise RuntimeError('native fixture deadline expired')
+    kopiur_docker.wait(
+        predicate,
+        seconds=seconds,
+        interval=0.25,
+        error_message='native fixture deadline expired',
+        monotonic=time.monotonic,
+        sleep=time.sleep,
+    )
 
 def exercise(replacement):
     owner = uuid.uuid4().hex
@@ -99,17 +115,14 @@ def exercise(replacement):
             return {'replacement': replacement, 'stale_identity_rejected': True, 'no_native_writer_during_hold': True, 'same_absolute_deadline': True, 'native_pid1_restored': True, 'uid': 568, 'http_status': 200, 'production_books_capture_qualified': False}
         finally:
             if attempted:
-                result = docker('inspect', name, check=False)
-                if result.returncode and 'No such object:' not in result.stderr and 'No such container:' not in result.stderr:
-                    raise RuntimeError('owned cleanup inspection failed')
-                if result.returncode == 0:
-                    info = json.loads(result.stdout)[0]
-                    if not info['Config']['Labels']['k92.chaptarr-owner'] == owner:
-                        raise RuntimeError('native qualification check failed')
-                    docker('rm', '-f', name)
-                    remaining = docker('container', 'ls', '-a', '--filter', 'name=^/' + name + '$', '--format', '{{.ID}}')
-                    if remaining.stdout.strip():
-                        raise RuntimeError('owned container remains')
+                kopiur_docker.cleanup(
+                    containers=[name],
+                    label_key=LABEL,
+                    owner=owner,
+                    docker_fn=docker,
+                    verify_absent=True,
+                    error_message='owned cleanup incomplete',
+                )
 
 def main():
     docker('info')

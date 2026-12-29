@@ -7,44 +7,55 @@ writer's startup guard, never a running-service drain or the shared Books fence.
 """
 import json
 from pathlib import Path
-import subprocess
+import sys
 import time
 import uuid
 
-IMAGE = 'ghcr.io/crocodilestick/calibre-web-automated:V3.1.4@sha256:577e846f104fd21453ef306eefb4a95dd95b3b9ddd2463a150944494284da0fd'
 ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from scripts.lib import kopiur_docker
+
+IMAGE = 'ghcr.io/crocodilestick/calibre-web-automated:V3.1.4@sha256:577e846f104fd21453ef306eefb4a95dd95b3b9ddd2463a150944494284da0fd'
 SOURCE = ROOT / 'kubernetes/components/kopiur-startup-hold/kopiur-startup-hold.py'
+PYTHON = '/lsiopy/bin/python3'
+LABEL = 'k92.cwa-startup-owner'
 SERVICES = ('cwa-auto-zipper', 'cwa-ingest-service', 'metadata-change-detector',
             'svc-calibre-web-automated', 'svc-cron')
 
 
 def docker(*args, ok=True, timeout=120):
-    result = subprocess.run(['docker', *args], capture_output=True, timeout=timeout)
-    if ok and result.returncode:
-        raise RuntimeError('isolated CWA Docker operation failed')
-    return result
+    return kopiur_docker.docker(
+        *args,
+        ok=ok,
+        timeout=timeout,
+        error_message='isolated CWA Docker operation failed',
+    )
 
 
 def wait(check, seconds=300):
-    until = time.monotonic() + seconds
-    while time.monotonic() < until:
-        if check():return
-        time.sleep(1)
-    raise RuntimeError('isolated CWA deadline expired')
+    kopiur_docker.wait(
+        check,
+        seconds=seconds,
+        interval=1,
+        error_message='isolated CWA deadline expired',
+        monotonic=time.monotonic,
+        sleep=time.sleep,
+    )
 
 
 def marker(name):
-    result = docker('exec', name, '/lsiopy/bin/python3', '/hold.py', 'evidence', ok=False)
-    if result.returncode == 3:
-        return None
-    if result.returncode:
-        raise RuntimeError('native evidence read failed, not confirmed absent')
-    return json.loads(result.stdout)
+    return kopiur_docker.startup_hold_marker(
+        name,
+        PYTHON,
+        docker_fn=docker,
+        error_message='native evidence read failed, not confirmed absent',
+    )
 
 
 def probe(name, expected, minimum=1):
-    return docker('exec', name, '/lsiopy/bin/python3', '/hold.py', 'check',
-                  json.dumps(expected, sort_keys=True), str(minimum), ok=False).returncode == 0
+    return kopiur_docker.startup_hold_probe(name, expected, minimum, python_bin=PYTHON, docker_fn=docker)
 
 
 def no_native_services(name):
@@ -54,9 +65,7 @@ def no_native_services(name):
 
 
 def native_ready(name):
-    return docker('exec', name, '/lsiopy/bin/python3', '-c',
-                  'import urllib.request; assert urllib.request.urlopen("http://127.0.0.1:8083/",timeout=3).status==200',
-                  ok=False).returncode == 0
+    return kopiur_docker.startup_hold_ready(name, 'http://127.0.0.1:8083/', python_bin=PYTHON, docker_fn=docker)
 
 
 def service_states(name):
@@ -72,33 +81,23 @@ def service_states(name):
 
 
 def cleanup(name, owner):
-    listing = ('container', 'ls', '-a', '--filter', 'name=^/' + name + '$', '--format', '{{.ID}}')
-    ids = docker(*listing).stdout.decode().split()
-    if not ids:
-        return
-    assert len(ids) == 1
-    info = json.loads(docker('inspect', ids[0]).stdout)[0]
-    assert info['Config'].get('Labels', {}).get('k92.cwa-startup-owner') == owner
-    docker('rm', '-fv', ids[0])
-    assert not docker(*listing).stdout.strip()
+    kopiur_docker.cleanup_owned_container(name, LABEL, owner, docker_fn=docker, force_volumes=True)
 
 
 def await_expiry(name, expected):
-    until = time.monotonic() + 45
-    while time.monotonic() < until:
-        current = marker(name)
-        expired = time.time() >= expected['deadline'] or time.monotonic() >= expected['monotonic_end']
-        if current is None:
-            assert expired, 'native holder released before expiry'
-            return
-        assert current == expected
-        # Account for expiry crossing during this Docker round trip, never
-        # accept an early writer start while the holder is still valid.
-        absent = no_native_services(name)
-        expired_after = time.time() >= expected['deadline'] or time.monotonic() >= expected['monotonic_end']
-        assert absent or expired_after, 'native services started before expiry'
-        time.sleep(0.25)
-    raise RuntimeError('isolated CWA did not release at expiry')
+    kopiur_docker.startup_hold_await_expiry(
+        name,
+        expected,
+        marker_fn=marker,
+        absent_fn=no_native_services,
+        seconds=45,
+        early_release_message='native holder released before expiry',
+        early_writer_message='native services started before expiry',
+        timeout_message='isolated CWA did not release at expiry',
+        wall_clock=time.time,
+        monotonic=time.monotonic,
+        sleep=time.sleep,
+    )
 
 
 def exercise(replacement):
@@ -109,7 +108,7 @@ def exercise(replacement):
     try:
         assert not docker('container', 'ls', '-a', '--filter', 'name=^/' + name + '$', '--format', '{{.ID}}').stdout.strip()
         attempted = True
-        docker('create', '--name', name, '--label', 'k92.cwa-startup-owner=' + owner,
+        docker('create', '--name', name, '--label', LABEL + '=' + owner,
                '--network=none', '--log-driver=none',
                '--memory=2g', '--cap-drop=ALL', '--cap-add=CHOWN',
                '--cap-add=SETUID', '--cap-add=SETGID', '--cap-add=FOWNER',
@@ -125,7 +124,7 @@ def exercise(replacement):
                'exec /lsiopy/bin/python3 /hold.py start "$(cat /fixture-deadline)"')
         docker('cp', str(SOURCE), name + ':/hold.py')
         docker('start', name)
-        wait(lambda:marker(name) is not None, seconds=15)
+        wait(lambda: marker(name) is not None, seconds=15)
         first = marker(name)
         assert first and probe(name, first, minimum=15) and no_native_services(name)
         expected = first
@@ -137,7 +136,7 @@ def exercise(replacement):
             # Isolated native holder death, not a production signal or pause.
             docker('kill', '--signal=KILL', name)
             docker('start', name)
-            wait(lambda:marker(name) is not None, seconds=10)
+            wait(lambda: marker(name) is not None, seconds=10)
             second = marker(name)
             assert second and second['nonce'] != first['nonce']
             assert second['pid1_start'] != first['pid1_start']
@@ -150,11 +149,13 @@ def exercise(replacement):
             assert probe(name, first, minimum=5) and no_native_services(name)
         await_expiry(name, expected)
         assert not probe(name, first)
-        wait(lambda:native_ready(name))
+        wait(lambda: native_ready(name))
         states = {}
+
         def services_ready():
             states.update(service_states(name))
             return all(values == ['true', 'true'] for values in states.values())
+
         try:
             wait(services_ready)
         except RuntimeError:

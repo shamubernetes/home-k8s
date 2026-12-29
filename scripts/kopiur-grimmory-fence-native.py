@@ -5,10 +5,16 @@ import os
 from pathlib import Path
 import secrets
 import subprocess
+import sys
 import time
 import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from scripts.lib import kopiur_docker
+
 IMAGE = 'docker.io/grimmory/grimmory:v3.5.0@sha256:83597bf02da48a8ec4042fd4d4f58b9631f5b131d6dee7d2fcc5cf3f2eec2526'
 MARIA = 'docker.io/linuxserver/mariadb:11.8.8@sha256:fa63c6ff84bd6bab0a188d68e1b4cd1e4e1b34c22101fc52d544a53dfd502d45'
 HELPERS = ROOT / 'kubernetes/apps/media/grimmory/app'
@@ -24,26 +30,36 @@ VOLUMES = []
 
 
 def volume(suffix):
-    name = PREFIX + '-' + suffix
-    VOLUMES.append(name)
-    docker('volume', 'create', '--label', LABEL + '=' + OWNER, name)
-    return name
+    return kopiur_docker.volume(
+        PREFIX + '-' + suffix,
+        label_key=LABEL,
+        label_value=OWNER,
+        tracker=VOLUMES,
+        docker_fn=docker,
+    )
 
 
 def docker(*args, check=True, timeout=90, env=None):
-    result = subprocess.run(['docker', *args], env=env, capture_output=True, text=True, timeout=timeout)
-    if check and result.returncode:
-        raise RuntimeError('private native fence operation failed')
-    return result
+    return kopiur_docker.docker(
+        *args,
+        check=check,
+        timeout=timeout,
+        text=True,
+        env=env,
+        error_message='private native fence operation failed',
+        runner=subprocess.run,
+    )
 
 
 def wait(predicate, seconds=180):
-    end = time.monotonic() + seconds
-    while time.monotonic() < end:
-        if predicate():
-            return
-        time.sleep(0.25)
-    raise RuntimeError('native fence proof deadline expired')
+    kopiur_docker.wait(
+        predicate,
+        seconds=seconds,
+        interval=0.25,
+        error_message='native fence proof deadline expired',
+        monotonic=time.monotonic,
+        sleep=time.sleep,
+    )
 
 
 def create(name, image, network, variables, extra=(), command=()):
@@ -63,29 +79,15 @@ def inspect(name):
 
 
 def owned_cleanup():
-    for name in reversed(CREATED):
-        result = docker('inspect', name, check=False)
-        if result.returncode:
-            if 'no such' not in result.stderr.lower():
-                raise RuntimeError('owned cleanup lookup failed')
-            continue
-        info = json.loads(result.stdout)[0]
-        if info['Config']['Labels'].get(LABEL) != OWNER:
-            raise RuntimeError('owned cleanup identity failed')
-        docker('rm', '-f', name)
-        if docker('container', 'ls', '-a', '--filter', 'name=^/' + name + '$', '--format', '{{.ID}}').stdout.strip():
-            raise RuntimeError('owned container remains')
-    for name in reversed(VOLUMES):
-        result = docker('volume', 'inspect', name, check=False)
-        if result.returncode:
-            if 'no such volume' not in result.stderr.lower():
-                raise RuntimeError('owned volume lookup failed')
-            continue
-        if json.loads(result.stdout)[0]['Labels'].get(LABEL) != OWNER:
-            raise RuntimeError('owned volume identity failed')
-        docker('volume', 'rm', name)
-        if docker('volume', 'inspect', name, check=False).returncode == 0:
-            raise RuntimeError('owned volume remains')
+    kopiur_docker.cleanup(
+        containers=CREATED,
+        volumes=VOLUMES,
+        label_key=LABEL,
+        owner=OWNER,
+        docker_fn=docker,
+        verify_absent=True,
+        error_message='owned cleanup incomplete',
+    )
 
 
 def exercise():

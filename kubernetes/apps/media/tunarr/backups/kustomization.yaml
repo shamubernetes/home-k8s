@@ -17,3 +17,4 @@ generatorOptions:
   disableNameSuffixHash: true
 components:
 - ../../../../components/legacy-volsync-recovery-secrets
+- ../../../../components/kopiur-original-sqlite-lib

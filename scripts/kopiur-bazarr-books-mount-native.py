@@ -5,7 +5,14 @@ import importlib.util
 import json
 from pathlib import Path
 import subprocess
+import sys
 import uuid
+
+_REPO_ROOT = str(Path(__file__).resolve().parents[1])
+if _REPO_ROOT not in sys.path:
+    sys.path.insert(0, _REPO_ROOT)
+
+from scripts.lib import kopiur_docker
 
 
 def _load_app_image_resolver():
@@ -143,41 +150,30 @@ printf '{"uid":%s,"gid":%s,"books_readonly":%s,"writable_paths":["%s"],"books_or
 
 
 def docker(*args, check=True, timeout=60):
-    result = subprocess.run(['docker', *args], capture_output=True, text=True, timeout=timeout)
-    if check and result.returncode:
-        raise RuntimeError('Bazarr owned Docker operation failed')
-    return result
+    return kopiur_docker.docker(
+        *args,
+        check=check,
+        timeout=timeout,
+        text=True,
+        error_message='Bazarr owned Docker operation failed',
+        runner=subprocess.run,
+    )
 
 
 def inspect_owned(kind, name, owner):
-    result = docker(kind, 'inspect', name, check=False)
-    if result.returncode:
-        if 'no such ' + kind in result.stderr.lower():
-            return False
-        raise RuntimeError('owned resource inspection failed')
-    info = json.loads(result.stdout)[0]
-    labels = info.get('Labels') if kind == 'volume' else info['Config']['Labels']
-    if labels.get(LABEL) != owner:
-        raise RuntimeError('resource ownership mismatch')
-    return True
+    return kopiur_docker.inspect_owned(kind, name, LABEL, owner, docker_fn=docker)
 
 
 def cleanup(containers, volumes, owner):
-    failed = False
-    for kind, names in (('container', containers), ('volume', volumes)):
-        for name in reversed(names):
-            try:
-                if inspect_owned(kind, name, owner):
-                    if kind == 'container':
-                        docker('rm', '-f', name)
-                    else:
-                        docker('volume', 'rm', name)
-                if inspect_owned(kind, name, owner):
-                    failed = True
-            except Exception:
-                failed = True
-    if failed:
-        raise RuntimeError('owned cleanup incomplete')
+    kopiur_docker.cleanup(
+        containers=containers,
+        volumes=volumes,
+        owner=owner,
+        docker_fn=docker,
+        inspect_fn=inspect_owned,
+        verify_absent=True,
+        error_message='owned cleanup incomplete',
+    )
 
 
 def main():
@@ -194,9 +190,8 @@ def main():
     volumes = []
     receipts = []
     try:
-        for volume in (media,):
-            volumes.append(volume)
-            docker('volume', 'create', '--label', LABEL + '=' + owner, volume)
+        for volume_name in (media,):
+            kopiur_docker.volume(volume_name, label_key=LABEL, label_value=owner, tracker=volumes, docker_fn=docker)
         seed = 'k92-' + app + '-' + owner + '-seed'
         containers.append(seed)
         shell_probe = contract.get('shell_probe', False)

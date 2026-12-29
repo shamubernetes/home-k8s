@@ -10,24 +10,25 @@ import re
 import shutil
 import sqlite3
 import subprocess
+import sys
 import time
 from urllib.request import Request, urlopen
 
+_HELPER_DIR = str(Path(__file__).resolve().parent)
+if _HELPER_DIR not in sys.path:
+    sys.path.insert(0, _HELPER_DIR)
 
-def require(value):
-    if not value:
-        raise ValueError('original Stash native recovery acceptance failed')
+from original_sqlite import database as _shared_database, digest, require
 
 
 def database(path):
-    with contextlib.closing(sqlite3.connect(path.as_uri() + '?mode=ro', uri=True)) as db:
-        require(db.execute('PRAGMA integrity_check').fetchall() == [('ok',)])
-        tables = [r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")]
-        counts = {t: db.execute('SELECT count(*) FROM "' + t.replace('"', '""') + '"').fetchone()[0] for t in tables}
-        digest = hashlib.sha256()
-        for line in db.iterdump():
-            digest.update(line.encode() + b'\n')
-        return {'tables': len(tables), 'rows': sum(counts.values()), 'sha256': digest.hexdigest()}, counts
+    return _shared_database(
+        path,
+        digest_key='sha256',
+        include_integrity=False,
+        include_counts=True,
+        require_nonempty=False,
+    )
 
 
 def graphql(query):
@@ -156,8 +157,7 @@ def main():
         require(recovered == expected)
         # Revalidate every original payload after the native consumer exits.
         for name, expected_hash in checksums.items():
-            with (bundle / name).open('rb') as stream:
-                require(hashlib.file_digest(stream, 'sha256').hexdigest() == expected_hash)
+            require(digest(bundle / name) == expected_hash)
         results[backend] = dict(expected, native_entity_counts=native_counts,
                                native_catalog_sha256=native_catalog, native_original_db_open=True,
                                snapshot_id=os.environ[backend.upper() + '_SNAPSHOT'],

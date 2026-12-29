@@ -11,13 +11,19 @@ from pathlib import Path
 import secrets
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 import uuid
 
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from scripts.lib import kopiur_docker
+
 MARIA = 'docker.io/linuxserver/mariadb:11.8.10@sha256:c66fa2b1bbed31e63ebc8885dd49eef882fe3fbdc9e5a7d0537bf4f3286a942b'
 GRIMM = 'docker.io/grimmory/grimmory:v3.5.0@sha256:83597bf02da48a8ec4042fd4d4f58b9631f5b131d6dee7d2fcc5cf3f2eec2526'
-ROOT = Path(__file__).resolve().parents[1]
 HELPERS = ROOT / 'kubernetes/apps/media/grimmory/app'
 PREFIX = 'k92-grimmory-' + uuid.uuid4().hex[:12]
 CONTAINERS, VOLUMES, NETWORKS = [], [], []
@@ -26,12 +32,20 @@ os.umask(0o077)
 
 
 def run(*args, env=None, data=None, ok=True, timeout=300):
-    result = subprocess.run(args, env=env, input=data, capture_output=True, timeout=timeout)
-    if ok and result.returncode:
+    def _on_error(result):
         # Private fixture values stay on this isolated runner, never in CI logs.
         (SCRATCH / 'failure.log').write_bytes(result.stdout + result.stderr)
         raise RuntimeError(f'{args[0]} failed rc={result.returncode}; private fixture log retained')
-    return result
+
+    return kopiur_docker.run_command(
+        args,
+        stdin=data,
+        check=ok,
+        timeout=timeout,
+        env=env,
+        on_error=_on_error,
+        runner=subprocess.run,
+    )
 
 
 def docker(*args, **kwargs):
@@ -39,10 +53,7 @@ def docker(*args, **kwargs):
 
 
 def volume(label):
-    name = PREFIX + '-' + label
-    docker('volume', 'create', name)
-    VOLUMES.append(name)
-    return name
+    return kopiur_docker.volume(PREFIX + '-' + label, tracker=VOLUMES, docker_fn=docker)
 
 
 def start(label, image, network, variables, mounts=(), setup=None):
@@ -68,12 +79,14 @@ def remove(name):
 
 
 def wait(check):
-    deadline = time.monotonic() + 300
-    while time.monotonic() < deadline:
-        if check():
-            return
-        time.sleep(2)
-    raise RuntimeError('native fixture readiness deadline expired')
+    kopiur_docker.wait(
+        check,
+        seconds=300,
+        interval=2,
+        error_message='native fixture readiness deadline expired',
+        monotonic=time.monotonic,
+        sleep=time.sleep,
+    )
 
 
 def sql(container, statement, ok=True):
@@ -247,19 +260,19 @@ def main():
         runpy.run_path(str(ROOT / 'scripts/kopiur-cwa-startup-hold-native.py'))['main']()
         grimmory()
     finally:
-        cleanup_failed = []
-        for kind, names, command in (('container', CONTAINERS[:], ('rm', '-fv')),
-                                     ('network', NETWORKS, ('network', 'rm')),
-                                     ('volume', VOLUMES, ('volume', 'rm'))):
-            for name in names:
-                try:
-                    if docker(*command, name, ok=False, timeout=60).returncode:
-                        cleanup_failed.append(kind)
-                except subprocess.TimeoutExpired:
-                    cleanup_failed.append(kind)
-        shutil.rmtree(SCRATCH)
-        if cleanup_failed:
-            raise RuntimeError('owned fixture cleanup failed: ' + ','.join(cleanup_failed))
+        try:
+            kopiur_docker.cleanup(
+                containers=CONTAINERS[:],
+                networks=NETWORKS,
+                volumes=VOLUMES,
+                docker_fn=lambda *a, check=True, timeout=60: docker(*a, ok=check, timeout=timeout),
+                verify_absent=False,
+                force_volumes=True,
+                timeout=60,
+                error_message='owned fixture cleanup failed',
+            )
+        finally:
+            shutil.rmtree(SCRATCH)
 
 
 if __name__ == '__main__':

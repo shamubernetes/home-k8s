@@ -17,6 +17,8 @@ resources:
   - original-2.yaml
   - ./backends
   - ./native-auth-externalsecret.yaml
+components:
+  - ../../../../components/kopiur-original-sqlite-lib
 configMapGenerator:
   - name: openviking-native-capture
     files:

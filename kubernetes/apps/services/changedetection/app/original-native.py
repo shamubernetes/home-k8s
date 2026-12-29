@@ -11,27 +11,11 @@ import shutil
 import subprocess
 import sys
 
+_HELPER_DIR = str(Path(__file__).resolve().parent)
+if _HELPER_DIR not in sys.path:
+    sys.path.insert(0, _HELPER_DIR)
 
-def require(value):
-    if not value:
-        raise ValueError('original ChangeDetection acceptance failed')
-
-
-def inventory(root):
-    result = {}
-    for base, dirs, files in os.walk(root, followlinks=False,
-                                     onerror=lambda error: (_ for _ in ()).throw(error)):
-        for name in sorted(dirs + files):
-            p = Path(base) / name
-            require(not p.is_symlink() and (p.is_file() or p.is_dir()))
-            info = p.stat()
-            digest = None
-            if p.is_file():
-                with p.open('rb') as stream:
-                    digest = hashlib.file_digest(stream, 'sha256').hexdigest()
-            result[str(p.relative_to(root))] = [info.st_mode, info.st_uid, info.st_gid,
-                                                 info.st_mtime_ns if p.is_file() else None, digest]
-    return result
+from original_sqlite import inventory, require
 
 
 def child(target, result_path):

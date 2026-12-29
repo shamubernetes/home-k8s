@@ -10,7 +10,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from lib.test_helpers import REPO_ROOT, clean_subprocess_env, write_executable
+from lib.test_helpers import REPO_ROOT, clean_subprocess_env, isolated_bin_dir, write_executable
 
 
 class DeploymentToolingTest(unittest.TestCase):
@@ -1432,7 +1432,6 @@ with Path(os.environ["FAKE_KUBECTL_LOG"]).open("a") as stream:
         import http.server
         import shutil
         import ssl
-        import sys
         import threading
 
         digest = "sha256:" + "a" * 64
@@ -1509,10 +1508,8 @@ with Path(os.environ["FAKE_KUBECTL_LOG"]).open("a") as stream:
                 text=True,
             )
 
-            bin_dir = temp / "bin"
-            bin_dir.mkdir()
-            (bin_dir / "python3").symlink_to(sys.executable)
-            fallback_path = f"{bin_dir}:/usr/bin:/bin"
+            bin_dir = isolated_bin_dir(temp / "bin", ("bash", "python3"))
+            fallback_path = str(bin_dir)
             self.assertIsNone(shutil.which("crane", path=fallback_path))
             self.assertIsNone(shutil.which("skopeo", path=fallback_path))
 
@@ -1527,11 +1524,11 @@ with Path(os.environ["FAKE_KUBECTL_LOG"]).open("a") as stream:
             token_thread.start()
             registry_thread.start()
             try:
-                env = {
-                    **clean_subprocess_env(),
-                    "PATH": fallback_path,
-                    "SSL_CERT_FILE": str(cert),
-                }
+                env = clean_subprocess_env(
+                    bin_dir,
+                    {"SSL_CERT_FILE": str(cert)},
+                    isolate_path=True,
+                )
                 image_ref = f"127.0.0.1:{registry_server.server_port}/demo/app:1.0"
 
                 realm_holder["realm"] = f"http://127.0.0.1:{token_server.server_port}/token"

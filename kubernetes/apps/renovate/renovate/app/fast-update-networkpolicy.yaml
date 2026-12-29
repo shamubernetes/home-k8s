@@ -1,0 +1,99 @@
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/cilium.io/ciliumnetworkpolicy_v2.json
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: renovate-fast
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: renovate-fast
+  ingressDeny:
+  - fromEntities:
+    - all
+  egress:
+  # Cluster DNS
+  - toEndpoints:
+    - matchLabels:
+        k8s:io.kubernetes.pod.namespace: kube-system
+        k8s-app: kube-dns
+    toPorts:
+    - ports:
+      - port: "53"
+        protocol: UDP
+      - port: "53"
+        protocol: TCP
+  # Kubernetes API server for Flux/Deployment rollout observation and maintenance Lease locking
+  - toEntities:
+    - kube-apiserver
+    toPorts:
+    - ports:
+      - port: "6443"
+        protocol: TCP
+  # Alertmanager HA members for bounded maintenance silences
+  - toEndpoints:
+    - matchLabels:
+        k8s:io.kubernetes.pod.namespace: observability
+        app.kubernetes.io/name: alertmanager
+    toPorts:
+    - ports:
+      - port: "9093"
+        protocol: TCP
+  # Fast-update target service health endpoints (see config/fast-updates.json)
+  - toEndpoints:
+    - matchLabels:
+        k8s:io.kubernetes.pod.namespace: services
+        app.kubernetes.io/name: kanvil
+        app.kubernetes.io/instance: kanvil
+    toPorts:
+    - ports:
+      - port: "5180"
+        protocol: TCP
+  - toEndpoints:
+    - matchLabels:
+        k8s:io.kubernetes.pod.namespace: services
+        app.kubernetes.io/name: feedback-bridge
+        app.kubernetes.io/instance: feedback-bridge
+    toPorts:
+    - ports:
+      - port: "8080"
+        protocol: TCP
+  - toEndpoints:
+    - matchLabels:
+        k8s:io.kubernetes.pod.namespace: feedback-updates
+        app.kubernetes.io/name: feedback-publisher
+        app.kubernetes.io/instance: feedback-publisher
+    toPorts:
+    - ports:
+      - port: "8080"
+        protocol: TCP
+  - toEndpoints:
+    - matchLabels:
+        k8s:io.kubernetes.pod.namespace: services
+        app.kubernetes.io/name: cowtail
+        app.kubernetes.io/instance: cowtail
+    toPorts:
+    - ports:
+      - port: "80"
+        protocol: TCP
+  - toEndpoints:
+    - matchLabels:
+        k8s:io.kubernetes.pod.namespace: tools
+        app.kubernetes.io/name: github-scheduler
+        app.kubernetes.io/instance: github-scheduler
+    toPorts:
+    - ports:
+      - port: "8080"
+        protocol: TCP
+  # Public HTTPS (443) for GitHub API and GHCR registry lookups, excluding private networks
+  - toCIDRSet:
+    - cidr: 0.0.0.0/0
+      except:
+      - 10.0.0.0/8
+      - 172.16.0.0/12
+      - 192.168.0.0/16
+      - 100.64.0.0/10
+      - 169.254.0.0/16
+    toPorts:
+    - ports:
+      - port: "443"
+        protocol: TCP

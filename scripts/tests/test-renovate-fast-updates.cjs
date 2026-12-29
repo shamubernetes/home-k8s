@@ -507,3 +507,76 @@ test('staging the maintenance helper fetches its package layout at the same revi
     );
   }
 });
+
+test('maintenance subprocess receives only the minimal environment allowlist and never GitHub App credentials', t => {
+  const scratch = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'maintenance-env-'));
+  const helper = path.join(scratch, 'dump-env.py');
+  fs.writeFileSync(helper, 'import json, os\nprint(json.dumps(dict(os.environ)))\n', { mode: 0o700 });
+  const saved = {
+    MEND_RNV_GITHUB_APP_ID: process.env.MEND_RNV_GITHUB_APP_ID,
+    MEND_RNV_GITHUB_APP_KEY: process.env.MEND_RNV_GITHUB_APP_KEY,
+    ALERTMANAGER_URLS: process.env.ALERTMANAGER_URLS,
+    RENOVATE_UNRELATED_SECRET: process.env.RENOVATE_UNRELATED_SECRET,
+  };
+  t.after(() => {
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    fs.rmSync(scratch, { recursive: true, force: true });
+  });
+  process.env.MEND_RNV_GITHUB_APP_ID = '999999';
+  process.env.MEND_RNV_GITHUB_APP_KEY = '-----BEGIN PRIVATE KEY-----\nsynthetic\n-----END PRIVATE KEY-----';
+  process.env.ALERTMANAGER_URLS = 'http://am-0.observability.svc.cluster.local:9093,http://am-1.observability.svc.cluster.local:9093';
+  process.env.RENOVATE_UNRELATED_SECRET = 'must-not-leak';
+
+  const observed = runner.maintenance(helper, 'begin', []);
+  assert.equal(observed.MEND_RNV_GITHUB_APP_ID, undefined);
+  assert.equal(observed.MEND_RNV_GITHUB_APP_KEY, undefined);
+  assert.equal(observed.RENOVATE_UNRELATED_SECRET, undefined);
+  assert.equal(observed.PATH, process.env.PATH);
+  assert.equal(observed.HOME, '/tmp/renovate-fast');
+  assert.equal(observed.TMPDIR, '/tmp/renovate-fast');
+  assert.equal(observed.KUBECTL_BIN, '/tools/kubectl');
+  assert.equal(observed.ALERTMANAGER_URLS, process.env.ALERTMANAGER_URLS);
+  assert.equal(observed.MAINTENANCE_STATE_FILE, '/tmp/renovate-fast/maintenance.json');
+  const allowedKeys = new Set(['PATH', 'HOME', 'TMPDIR', 'KUBECTL_BIN', 'ALERTMANAGER_URLS', 'MAINTENANCE_STATE_FILE', 'MAINTENANCE_KUBECONFIG', 'LC_CTYPE']);
+  const unexpected = Object.keys(observed).filter(key => !allowedKeys.has(key) && !key.startsWith('__CF') && !key.startsWith('__PYVENV'));
+  assert.deepEqual(unexpected, []);
+});
+
+test('renovate-fast CronJob enforces readOnlyRootFilesystem and CiliumNetworkPolicy covers all fast-update targets', () => {
+  const rendered = execFileSync('kubectl', ['kustomize', path.join(root, 'kubernetes/apps/renovate/renovate/app')], { encoding: 'utf8' });
+  const docs = JSON.parse(execFileSync('yq', ['-o=json', '-N', 'eval-all', '[.]', '-'], { input: rendered, encoding: 'utf8' }));
+  const cron = docs.find(d => d.kind === 'CronJob' && d.metadata?.name === 'renovate-fast');
+  assert(cron, 'CronJob/renovate-fast missing');
+  const container = cron.spec.jobTemplate.spec.template.spec.containers.find(c => c.name === 'renovate');
+  assert.equal(container.securityContext?.readOnlyRootFilesystem, true);
+
+  const policy = docs.find(d => d.kind === 'CiliumNetworkPolicy' && d.metadata?.name === 'renovate-fast');
+  assert(policy, 'CiliumNetworkPolicy/renovate-fast missing');
+  assert.deepEqual(policy.spec.endpointSelector?.matchLabels, { 'app.kubernetes.io/name': 'renovate-fast' });
+  const egress = policy.spec.egress || [];
+  const hasPort = (rule, port, protocol = 'TCP') => (rule.toPorts || []).some(tp => (tp.ports || []).some(p => String(p.port) === String(port) && p.protocol === protocol));
+  assert(egress.some(r => (r.toEndpoints || []).some(e => e.matchLabels?.['k8s:io.kubernetes.pod.namespace'] === 'kube-system' && e.matchLabels?.['k8s-app'] === 'kube-dns') && hasPort(r, 53, 'UDP') && hasPort(r, 53, 'TCP')), 'DNS egress rule missing');
+  assert(egress.some(r => (r.toEntities || []).includes('kube-apiserver') && hasPort(r, 6443, 'TCP')), 'kube-apiserver egress rule missing');
+  assert(egress.some(r => (r.toEndpoints || []).some(e => e.matchLabels?.['k8s:io.kubernetes.pod.namespace'] === 'observability' && e.matchLabels?.['app.kubernetes.io/name'] === 'alertmanager') && hasPort(r, 9093, 'TCP')), 'Alertmanager egress rule missing');
+  assert(egress.some(r => (r.toCIDRSet || []).some(c => c.cidr === '0.0.0.0/0' && (c.except || []).includes('10.0.0.0/8') && (c.except || []).includes('172.16.0.0/12') && (c.except || []).includes('192.168.0.0/16')) && hasPort(r, 443, 'TCP')), 'Public HTTPS 443 egress rule missing');
+
+  // Every target in fast-updates.json must have a matching egress rule to its real namespace and readiness port.
+  for (const target of runner.targetsFromPreset(preset)) {
+    const appDir = path.dirname(target.file);
+    const ownerDir = path.dirname(appDir);
+    const ownerName = path.basename(ownerDir);
+    const ksPath = path.join(root, ownerDir, 'ks.yaml');
+    const ksDocs = JSON.parse(execFileSync('yq', ['-o=json', '-N', 'eval-all', '[.]', '-'], { input: fs.readFileSync(ksPath, 'utf8'), encoding: 'utf8' }));
+    const ownerKs = ksDocs.find(d => d.kind === 'Kustomization' && d.metadata?.name === ownerName);
+    assert(ownerKs?.spec?.targetNamespace, `Missing targetNamespace for ${target.file}`);
+    const hr = JSON.parse(execFileSync('yq', ['-o=json', '.', path.join(root, target.file)], { encoding: 'utf8' }));
+    const release = hr.spec.releaseName || hr.metadata.name;
+    const containers = Object.values(hr.spec.values.controllers).flatMap(c => Object.values(c.containers || {}));
+    const port = containers.find(c => c.image?.repository === target.image).probes.readiness.spec.httpGet.port;
+    const matched = egress.some(r => hasPort(r, port, 'TCP') && (r.toEndpoints || []).some(e => e.matchLabels?.['k8s:io.kubernetes.pod.namespace'] === ownerKs.spec.targetNamespace && e.matchLabels?.['app.kubernetes.io/name'] === release));
+    assert(matched, `Missing renovate-fast egress rule for ${release} in ${ownerKs.spec.targetNamespace}:${port}`);
+  }
+});

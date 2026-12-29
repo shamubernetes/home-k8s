@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import runpy
 import subprocess
+import sys
 import tarfile
 import tempfile
 import time
@@ -433,6 +434,62 @@ class DatabaseStartupTests(unittest.TestCase):
             mock.call.sql(container, 'CREATE DATABASE "whisparrv3_logs" OWNER app;'),
         ])
 
+    def test_config_volume_and_close_delegate_owned_lifecycle_to_kopiur_docker(self):
+        drill = MODULE["DockerDrill"]("radarr", config_mib=128)
+        label = json.dumps([{"Config": {"Labels": {"home-k8s.kopiur-postgres-drill": "true"}}}])
+        vol_label = json.dumps([{"Labels": {"home-k8s.kopiur-postgres-drill": "true"}}])
+        state = {"containers": set(), "volumes": set()}
+        calls = []
+
+        def fake_run(*args, **kwargs):
+            calls.append(args)
+            if args[:3] == ("docker", "volume", "create"):
+                state["volumes"].add(args[-1])
+                return subprocess.CompletedProcess(args, 0, b"", b"")
+            if args[:3] == ("docker", "container", "inspect"):
+                name = args[3]
+                if name in state["containers"]:
+                    return subprocess.CompletedProcess(args, 0, label.encode(), b"")
+                return subprocess.CompletedProcess(args, 1, b"", f"Error: No such container: {name}".encode())
+            if args[:3] == ("docker", "volume", "inspect"):
+                name = args[3]
+                if name in state["volumes"]:
+                    return subprocess.CompletedProcess(args, 0, vol_label.encode(), b"")
+                return subprocess.CompletedProcess(args, 1, b"", f"Error: no such volume: {name}".encode())
+            if args[:3] == ("docker", "rm", "-fv"):
+                state["containers"].discard(args[3])
+                return subprocess.CompletedProcess(args, 0, b"", b"")
+            if args[:3] == ("docker", "volume", "rm"):
+                state["volumes"].discard(args[3])
+                return subprocess.CompletedProcess(args, 0, b"", b"")
+            raise AssertionError(f"unexpected command: {args}")
+
+        with mock.patch.dict(drill.config_volume.__globals__, {"run": fake_run}):
+            vol = drill.config_volume("source-config")
+            self.assertEqual(vol, drill.prefix + "-source-config")
+            self.assertIn(vol, drill.volumes)
+            existing = drill.prefix + "-live"
+            missing = drill.prefix + "-never-created"
+            state["containers"].add(existing)
+            drill.containers.extend([existing, missing])
+            drill.close()
+
+        self.assertEqual(drill.containers, [])
+        self.assertEqual(drill.volumes, [])
+        self.assertEqual(state["containers"], set())
+        self.assertEqual(state["volumes"], set())
+        self.assertIn(("docker", "rm", "-fv", existing), calls)
+        self.assertIn(("docker", "volume", "rm", vol), calls)
+
+        foreign = json.dumps([{"Config": {"Labels": {"home-k8s.kopiur-postgres-drill": "other"}}}])
+        drill.containers.append("foreign-container")
+        with mock.patch.dict(
+            drill.close.__globals__,
+            {"run": mock.Mock(return_value=subprocess.CompletedProcess([], 0, foreign.encode(), b""))},
+        ):
+            with self.assertRaisesRegex(RuntimeError, "disposable resource cleanup failed"):
+                drill.close()
+
 
 class ConfigTests(unittest.TestCase):
     def test_capture_mode_matches_the_paired_app_contracts(self):
@@ -491,6 +548,16 @@ class BundleTests(unittest.TestCase):
 
     def test_valid_inventory(self):
         self.assertEqual(MODULE["verify_bundle"](self.root), ["radarr_main"])
+
+    def test_cli_verify_bundle_runs_outside_repo_cwd(self):
+        result = subprocess.run(
+            [sys.executable, str(REPO / "scripts/kopiur-postgres-drill"), "--verify-bundle", str(self.root)],
+            cwd=self.root,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        self.assertEqual(json.loads(result.stdout), {"bundle_verified": True, "database_count": 1})
 
     def test_archive_paths_types_duplicates_and_capacity_are_checked(self):
         for names, kind, capacity in ((["../escape"], tarfile.REGTYPE, None),

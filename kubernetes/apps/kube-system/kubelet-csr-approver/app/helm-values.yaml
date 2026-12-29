@@ -1,4 +1,6 @@
 providerRegex: ^k8s-(oceanus|tethys|coeus|chronos|rhea)$
+providerIpPrefixes:
+- 10.100.47.0/24
 bypassDnsResolution: true
 image:
   repository: ghcr.io/postfinance/kubelet-csr-approver

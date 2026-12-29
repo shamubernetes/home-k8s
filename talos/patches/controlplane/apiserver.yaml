@@ -2,3 +2,120 @@ apiVersion: v1alpha1
 kind: KubeAPIServerConfig
 extraArgs:
   event-ttl: "30m" # Default is 1h, reduces event storage by 50%
+  audit-log-path: /var/log/audit/kube/kube-apiserver.log
+  audit-log-maxage: "14"
+  audit-log-maxbackup: "5"
+  audit-log-maxsize: "50"
+---
+apiVersion: v1alpha1
+kind: KubeAuditPolicyConfig
+configuration:
+  apiVersion: audit.k8s.io/v1
+  kind: Policy
+  omitStages:
+  - RequestReceived
+  rules:
+  # Drop noisy read-only health, probe, metrics, and API discovery paths.
+  - level: None
+    nonResourceURLs:
+    - /healthz*
+    - /livez*
+    - /readyz*
+    - /version
+    - /version/*
+    - /metrics
+    - /openapi
+    - /openapi/*
+    - /swagger*
+    - /logs
+    - /logs/*
+  # Drop high-volume watch streams.
+  - level: None
+    verbs:
+    - watch
+  # Record Secret reads and mutations at Metadata level so Secret payloads are never written to audit logs.
+  - level: Metadata
+    resources:
+    - group: ""
+      resources:
+      - secrets
+  # Record authentication, authorization, and token minting without logging credentials.
+  - level: Metadata
+    resources:
+    - group: authentication.k8s.io
+      resources:
+      - tokenreviews
+      - selfsubjectreviews
+    - group: authorization.k8s.io
+      resources:
+      - subjectaccessreviews
+      - localsubjectaccessreviews
+      - selfsubjectaccessreviews
+      - selfsubjectrulesreviews
+    - group: ""
+      resources:
+      - serviceaccounts/token
+  # Record RBAC, CSR, and admission webhook/policy mutations with full request payloads.
+  - level: Request
+    verbs:
+    - create
+    - update
+    - patch
+    - delete
+    - deletecollection
+    resources:
+    - group: rbac.authorization.k8s.io
+      resources:
+      - roles
+      - rolebindings
+      - clusterroles
+      - clusterrolebindings
+    - group: certificates.k8s.io
+      resources:
+      - certificatesigningrequests
+      - certificatesigningrequests/approval
+      - certificatesigningrequests/status
+    - group: admissionregistration.k8s.io
+      resources:
+      - mutatingwebhookconfigurations
+      - validatingwebhookconfigurations
+      - validatingadmissionpolicies
+      - validatingadmissionpolicybindings
+  # Record interactive pod exec, attach, portforward, proxy, and ephemeral container injection.
+  - level: Metadata
+    resources:
+    - group: ""
+      resources:
+      - pods/exec
+      - pods/attach
+      - pods/portforward
+      - pods/proxy
+      - pods/ephemeralcontainers
+  # Drop high-churn heartbeats, events, endpoint slices, and node/pod status updates to keep logs bounded.
+  - level: None
+    resources:
+    - group: ""
+      resources:
+      - events
+      - endpoints
+      - nodes/status
+      - pods/status
+    - group: events.k8s.io
+      resources:
+      - events
+    - group: coordination.k8s.io
+      resources:
+      - leases
+    - group: discovery.k8s.io
+      resources:
+      - endpointslices
+  # Record all other API mutations at Metadata level.
+  - level: Metadata
+    verbs:
+    - create
+    - update
+    - patch
+    - delete
+    - deletecollection
+  # Drop remaining routine read-only requests.
+  - level: None

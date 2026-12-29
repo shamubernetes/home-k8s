@@ -3,4 +3,4 @@ machine:
     kubernetesTalosAPIAccess:
       enabled: true
       allowedRoles: ["os:admin", "os:operator"]
-      allowedKubernetesNamespaces: ["system-upgrade", "actions-runner-talos"]
+      allowedKubernetesNamespaces: ["system-upgrade"]

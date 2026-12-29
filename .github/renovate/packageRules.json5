@@ -38,13 +38,6 @@
       matchPackageNames: ["ghcr.io/home-operations/home-assistant"],
       enabled: false,
     },
-
-    {
-      description: "Ignore Vector's container image metadata field",
-      matchFileNames: ["kubernetes/apps/observability/vector/app/agent/resources/vector.yaml"],
-      matchPackageNames: ["container_image"],
-      enabled: false,
-    },
     {
       description: "Homebrew Actions uses a custom CalVer manager",
       matchManagers: ["github-actions"],
@@ -81,9 +74,17 @@
       "matchDatasources": ["docker"],
       "matchPackageNames": [
         "docker.io/library/postgres",
-        "ghcr.io/cloudnative-pg/postgresql",
         "ghcr.io/home-operations/postgres-init",
       ],
+      "allowedVersions": "<18"
+    },
+    {
+      "description": "CloudNativePG PostgreSQL 17 cluster",
+      "matchDatasources": ["docker"],
+      "matchFileNames": [
+        "kubernetes/apps/database/cloudnative-pg/cluster/cluster17.yaml",
+      ],
+      "matchPackageNames": ["ghcr.io/cloudnative-pg/postgresql"],
       "allowedVersions": "<18"
     },
     {
@@ -149,7 +150,7 @@
     {
       "description": "Cilium image and chart",
       "groupName": "cilium",
-      "matchDepNames": [
+      "matchPackageNames": [
         "quay.io/cilium/cilium",
         "quay.io/cilium/charts/cilium",
         "quay.io/cilium/operator-generic",
@@ -240,22 +241,6 @@
         "commitMessageTopic": "{{{groupName}}}",
       },
       "separateMinorPatch": false,
-    },
-    {
-      "description": "Loki chart and workload images",
-      "groupName": "loki",
-      "matchPackageNames": [
-        "ghcr.io/grafana/helm-charts/loki",
-        "docker.io/grafana/loki",
-        "docker.io/grafana/loki-canary",
-      ],
-      "matchDatasources": ["docker"],
-      "semanticCommitScope": "group",
-      "group": {
-        "commitMessageTopic": "{{{groupName}}}",
-      },
-      "minimumGroupSize": 3,
-      "separateMinorPatch": true,
     },
     {
       "description": "Prometheus Operator CRDs chart sources",
@@ -367,17 +352,6 @@
       "separateMinorPatch": true
     },
     {
-      "description": ["Intel Device Plugins Group"],
-      "groupName": "Intel-Device-Plugins",
-      "matchPackageNames": ["/intel-device-plugins/"],
-      "matchDatasources": ["helm"],
-      "semanticCommitScope": "group",
-      "group": {
-        "commitMessageTopic": "{{{groupName}}}"
-      },
-      "separateMinorPatch": true
-    },
-    {
       "description": ["Spegel Group"],
       "groupName": "spegel",
       "matchPackageNames": ["/spegel/"],
@@ -407,17 +381,6 @@
       "separateMinorPatch": true
     },
     {
-      "description": ["System Upgrade Controller Group"],
-      "groupName": "System Upgrade Controller",
-      "matchPackageNames": ["/system-upgrade-controller/"],
-      "matchDatasources": ["docker", "github-releases"],
-      "semanticCommitScope": "group",
-      "group": {
-        "commitMessageTopic": "{{{groupName}}}"
-      },
-      "separateMinorPatch": true
-    },
-    {
       "description": ["Talos Group"],
       "groupName": "Talos",
       "matchPackageNames": [
@@ -430,28 +393,6 @@
         "commitMessageTopic": "{{{groupName}}}"
       },
       "separateMinorPatch": true
-    },
-    {
-      "description": "Thanos Group - mismatched versions",
-      "groupName": "Thanos",
-      "matchPackageNames": ["/thanos/"],
-      "matchDatasources": ["docker", "github-releases", "helm"],
-      "semanticCommitScope": "group",
-      "group": {
-        "commitMessageTopic": "{{{groupName}}}",
-      },
-      "separateMinorPatch": false,
-    },
-    {
-      "description": "Vector Group - mismatched versions",
-      "groupName": "Vector",
-      "matchPackageNames": ["/vector/"],
-      "matchDatasources": ["docker", "github-releases", "helm"],
-      "semanticCommitScope": "group",
-      "group": {
-        "commitMessageTopic": "{{{groupName}}}",
-      },
-      "separateMinorPatch": false,
     },
     {
       "description": "Non-infrastructure npm dependencies do not wait for release age",

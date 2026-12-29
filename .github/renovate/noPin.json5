@@ -4,13 +4,13 @@
     {
       description: "Spegel OCI Helm chart cannot be pinned with digests",
       matchDatasources: ["helmfile", "docker"],
-      matchDepNames: ["spegel", "ghcr.io/spegel-org/helm-charts/spegel"],
+      matchPackageNames: ["spegel", "ghcr.io/spegel-org/helm-charts/spegel"],
       pinDigests: false
     },
     {
       description: "OCI Helm charts cannot be pinned with digests",
       matchDatasources: ["docker"],
-      matchDepNames: [
+      matchPackageNames: [
         "ghcr.io/home-operations/charts/tuppr",
         "ghcr.io/rafaribe/homelab-assistant-crds",
         "docker.io/envoyproxy/gateway-helm",
@@ -20,23 +20,17 @@
       pinDigests: false
     },
     {
-      matchDepNames: ["ghcr.io/fluxcd/flux-manifests"],
+      matchPackageNames: ["ghcr.io/fluxcd/flux-manifests"],
       pinDigests: false
     },
     {
-      matchPackagePatterns: ["gha-runner-scale-set"],
-      pinDigests: false
-    },
-    {
-      description: "CNPG cluster uses imageName without digest",
-      matchDatasources: ["docker"],
-      matchDepNames: ["ghcr.io/cloudnative-pg/postgresql"],
+      matchPackageNames: ["/gha-runner-scale-set/"],
       pinDigests: false
     },
     {
       description: "Talos kubelet managed via talconfig",
       matchDatasources: ["docker"],
-      matchDepNames: ["ghcr.io/siderolabs/kubelet", "ghcr.io/siderolabs/installer"],
+      matchPackageNames: ["ghcr.io/siderolabs/kubelet", "ghcr.io/siderolabs/installer"],
       pinDigests: false
     },
     {

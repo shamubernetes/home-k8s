@@ -244,8 +244,9 @@ def exercise(identity, payload, deadline):
     work_deadline = transport.deadline
     token = native.COMMAND_DEADLINE.set(work_deadline)
     results = []
-    helpers = {'recurring.sh': Path(__file__).with_name('kopiur-pds-recurring').read_text(),
-               'capture.cjs': Path(__file__).with_name('kopiur-pds-capture.cjs').read_text()}
+    repo = Path(__file__).resolve().parents[1]
+    helpers = {'recurring.sh': (repo / 'kubernetes/apps/arrs/sonarr/app/recurring.sh').read_text(),
+               'capture.cjs': (repo / 'kubernetes/apps/services/atproto-pds/app/kopiur-runtime/capture.cjs').read_text()}
     try:
         for image in (native.PDS, native.PYTHON, identity.IMAGE):
             native.docker('pull', '--platform', 'linux/amd64', image, timeout=600)
@@ -311,7 +312,9 @@ def exercise(identity, payload, deadline):
                     "Object.assign(process.env,JSON.parse(fs.readFileSync(p,'utf8')));"
                     "import('./index.ts').catch(()=>process.exit(1));")
             target = drill.start('boot-'+kind,native.PDS,{restored:'/pds',tools:'/kopiur:ro'},
-                                 env={'QUIESCENCE_STATE_DIR':'/pds/.kopiur-pds/coordination'},
+                                 env={'QUIESCENCE_STATE_DIR':'/pds/.kopiur-pds/coordination',
+                                      'QUIESCENCE_BUSYBOX_KILL':'true',
+                                      'KOPIUR_LIVENESS_CMD':'node /kopiur/capture.cjs liveness'},
                                  command=['--','sh','/kopiur/recurring.sh','supervise',
                                           'node','--enable-source-maps','--eval',boot],
                                  entrypoint='dumb-init',volume_subpaths={restored:'point'})

@@ -9,6 +9,7 @@ import base64
 import contextvars
 import json
 from typing import Any
+from pathlib import Path
 import subprocess
 import time
 import uuid
@@ -16,6 +17,9 @@ import hashlib
 import re
 import secrets
 
+ROOT = Path(__file__).resolve().parents[1]
+CAPTURE_SCRIPT = ROOT / 'kubernetes/apps/services/atproto-pds/app/kopiur-runtime/capture.cjs'
+RECURRING_SHIM = ROOT / 'kubernetes/components/kopiur-recurring-shim/recurring.sh'
 PYTHON = 'python:3.13-alpine@sha256:399babc8b49529dabfd9c922f2b5eea81d611e4512e3ed250d75bd2e7683f4b0'
 PDS = 'ghcr.io/bluesky-social/pds@sha256:74c650cd620eee2e6e0272b4cb76036a0271523b1742f61f813b79dc5a8b5273'
 
@@ -145,20 +149,25 @@ print(json.dumps({'entries':len(before),'manifestSHA256':hashlib.sha256(json.dum
     def quiesce_copy_resume(self, container, pairs):
         source, nas = pairs[0]
         point = self.volume('immutable-point')
-        docker('exec',container,'sh','-c','umask 077; mkdir -p /pds/.kopiur-pds')
+        docker('exec', container, 'node', '/kopiur/capture.cjs', 'prepare', timeout=60)
         started = time.monotonic()
         docker('exec', container, 'timeout', '600', 'flock', '-n',
-               '/pds/.kopiur-pds/lock', 'node', '/kopiur/kopiur-pds-capture.cjs', 'capture', timeout=620)
+               '/pds/.kopiur-pds/capture.lock', 'node', '/kopiur/capture.cjs', 'capture', timeout=620)
+        docker('exec', container, 'node', '/kopiur/capture.cjs', 'verify', timeout=60)
         self.quiesce_seconds = round(time.monotonic()-started, 3)
         self.ready(container, '/xrpc/_health')
-        # Extract only the acknowledged stopped bundle, not the resumed raw store.
+        # Stop and remove the isolated fixture producer before copying the volume
+        # so SQLite databases, WAL files, and blobs are staged at one consistent point.
+        docker('stop', '--time=15', container)
+        docker('rm', '-f', container)
+        self.containers.remove(container)
+        # Verify the live format-2 online escrow and stage the volume copy.
         docker('run', '--rm', '--network=none', '-v', source+':/source:ro', '-v', point+':/point',
-               PYTHON, 'python3', '-c', "import pathlib,subprocess,tarfile; p=pathlib.Path('/source/.kopiur-pds'); assert (p/'COMPLETE').read_text()=='complete\\n'; subprocess.run(['sha256sum','-c','SHA256SUMS'],cwd=p/'current',check=True,stdout=subprocess.DEVNULL); t=tarfile.open(p/'current/application-state.tar'); members=t.getmembers(); assert sum(m.size for m in members)<192*1024*1024; assert len({m.name for m in members})==len(members); assert all((m.isdir() or m.isfile()) and m.uid==1000 and m.gid==1000 and not m.name.startswith('/') and '..' not in pathlib.PurePosixPath(m.name).parts for m in members); t.extractall('/point',filter='fully_trusted'); subprocess.run(['cp','-a',str(p/'current/runtime.json'),'/point/.recovery-runtime.json'],check=True); subprocess.run(['cp','-a',str(p/'current/metadata.json'),'/point/.recovery-metadata.json'],check=True)")
+               PYTHON, 'python3', '-c', "import json,pathlib,subprocess; p=pathlib.Path('/source/.kopiur-pds'); marker=json.loads((p/'COMPLETE').read_text()); assert marker['format']==2 and marker['contract']=='online-csi-crash-consistent-pds-volume'; subprocess.run(['sha256sum','-c','SHA256SUMS'],cwd=p/'current',check=True,stdout=subprocess.DEVNULL); subprocess.run(['sh','-ec','cp -a /source/. /point/ && rm -rf /point/.kopiur-pds'],check=True); subprocess.run(['cp','-a',str(p/'current/runtime.json'),'/point/.recovery-runtime.json'],check=True); subprocess.run(['cp','-a',str(p/'current/metadata.json'),'/point/.recovery-metadata.json'],check=True)")
         self.point_manifest=self.manifest(point)
         captures=[self.transport.capture(kind,point) for kind in ('nas','r2')]
-        # Both repository generations now exist. Remove the producer and all source
-        # volumes BEFORE connecting independent fresh restore contexts.
-        docker('rm','-f',container);self.containers.remove(container)
+        # Both repository generations now exist. Remove all source volumes
+        # BEFORE connecting independent fresh restore contexts.
         for volume in (source,point):
             docker('volume','rm',volume);self.volumes.remove(volume)
         self.restore_volumes=[nas,self.volume('pds-r2-restored')]
@@ -231,9 +240,12 @@ p.PDS.run({onStarted:async server=>{
  console.error('DRILL_ERROR '+message); process.exit(1);
 });'''
         env['QUIESCENCE_STATE_DIR']='/pds/.kopiur-pds/coordination'
-        env['PDS_CAPTURE_SUPERVISOR']='/kopiur/kopiur-pds-recurring'
-        app = self.start('pds', PDS, {source: '/pds', str(__import__('pathlib').Path(__file__).resolve().parent): '/kopiur:ro'},
-                         env, ['--','sh','/kopiur/kopiur-pds-recurring','supervise','node','-e',seed], entrypoint='dumb-init')
+        env['PDS_CAPTURE_SUPERVISOR']='/kopiur/recurring.sh'
+        env['KOPIUR_LIVENESS_CMD']='node /kopiur/capture.cjs liveness'
+        app = self.start('pds', PDS, {source: '/pds',
+                                      str(CAPTURE_SCRIPT): '/kopiur/capture.cjs:ro',
+                                      str(RECURRING_SHIM): '/kopiur/recurring.sh:ro'},
+                         env, ['--','sh','/kopiur/recurring.sh','supervise','node','-e',seed], entrypoint='dumb-init')
         self.ready(app, '/xrpc/_health')
         for _ in range(60):
             if docker('exec', app, 'node', '-e', "console.log(require('fs').existsSync('/pds/drill.json'))") == 'true':

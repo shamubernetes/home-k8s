@@ -14,6 +14,7 @@ from lib.test_helpers import REPO_ROOT as REPO, load_yaml_docs, render_kustomize
 
 APP = REPO / 'kubernetes/apps/services/atproto-pds/app'
 SCRIPT = APP / 'kopiur-runtime/capture.cjs'
+SHIM = REPO / 'kubernetes/components/kopiur-recurring-shim/recurring.sh'
 
 
 class OnlineTests(unittest.TestCase):
@@ -123,11 +124,11 @@ while True:
         source = SCRIPT.read_text()
         self.assertNotIn('child_process', source)
         self.assertNotIn('control(', source)
-        shell = (SCRIPT.parent / 'recurring.sh').read_text()
+        shell = SHIM.read_text()
         self.assertNotIn('kill ', shell)
         for command in ('acquire', 'check', 'release'):
-            self.assertEqual(subprocess.run(['sh', str(SCRIPT.parent / 'recurring.sh'), command]).returncode, 2)
-        self.assertEqual(subprocess.run(['sh', str(SCRIPT.parent / 'recurring.sh'),
+            self.assertEqual(subprocess.run(['sh', str(SHIM), command]).returncode, 2)
+        self.assertEqual(subprocess.run(['sh', str(SHIM),
                                        'supervise', 'sh', '-c', 'exit 17']).returncode, 17)
 
     def test_failure_invalidates_old_success_and_does_not_expose_runtime(self):
@@ -238,6 +239,7 @@ for(const name of ['fsyncSync','renameSync']) {
         )
         self.assertEqual(patched_app['env']['QUIESCENCE_STATE_DIR'], '/pds/.kopiur-pds/coordination')
         self.assertEqual(patched_app['env']['PDS_CAPTURE_SUPERVISOR'], '/kopiur/recurring.sh')
+        self.assertEqual(patched_app['env']['KOPIUR_LIVENESS_CMD'], 'node /kopiur/capture.cjs liveness')
         liveness = patched_app['probes']['liveness']['spec']
         self.assertIsNone(liveness['httpGet'])
         self.assertEqual(liveness['exec']['command'], ['node', '/kopiur/capture.cjs', 'liveness'])
@@ -251,6 +253,11 @@ for(const name of ['fsyncSync','renameSync']) {
         generator = (SCRIPT.parent / 'kustomization.yaml').read_text()
         self.assertIn('disableNameSuffixHash: true', generator)
         self.assertIn('reloader.stakater.com/ignore: "true"', generator)
+        rendered = subprocess.check_output(['kubectl', 'kustomize', str(APP)], text=True)
+        cm = next(d for d in load_yaml_docs(text=rendered)
+                  if d.get('kind') == 'ConfigMap' and d['metadata']['name'] == 'atproto-pds-kopiur-recurring')
+        self.assertEqual(cm['data']['recurring.sh'], SHIM.read_text())
+        self.assertEqual(cm['data']['capture.cjs'], SCRIPT.read_text())
 
         rendered = render_kustomize_docs(APP)
         policy = next(d for d in rendered if d['kind'] == 'SnapshotPolicy' and d['metadata']['name'] == 'atproto-pds')

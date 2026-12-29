@@ -1,0 +1,22 @@
+# yaml-language-server: $schema=https://json.schemastore.org/kustomization
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+configMapGenerator:
+- name: kopiur-startup-hold
+  files:
+  - startup-hold.py=kopiur-startup-hold.py
+  options:
+    disableNameSuffixHash: true
+    annotations:
+      config.kubernetes.io/local-config: "true"
+replacements:
+- source:
+    kind: ConfigMap
+    name: kopiur-startup-hold
+    fieldPath: data.[startup-hold.py]
+  targets:
+  - select:
+      kind: ConfigMap
+      name: .*-kopiur-startup
+    fieldPaths:
+    - data.[startup-hold.py]

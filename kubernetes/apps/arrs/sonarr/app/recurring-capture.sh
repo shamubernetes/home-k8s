@@ -4,7 +4,8 @@ set -eu
 state=$(printenv QUIESCENCE_STATE_DIR || printf /kopiur-quiescence)
 helper=$(printenv QUIESCENCE_HELPER || printf /kopiur/recurring.sh)
 [ "$(printenv CAPTURE_MODE || true)" = single-db-stable-filetree ] || exit 1
-[ "$(printenv PGDATABASES || true)" = sonarr_main ] || exit 1
+expected_databases=$(printenv EXPECTED_PGDATABASES || printf sonarr_main)
+[ "$(printenv PGDATABASES || true)" = "$expected_databases" ] || exit 1
 [ -d "$state" ] && [ ! -L "$state" ] || exit 1
 [ ! -L "$state/client-lock" ] || exit 1
 if [ -e "$state/client-lock" ]; then

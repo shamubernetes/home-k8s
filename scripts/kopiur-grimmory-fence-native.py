@@ -12,12 +12,9 @@ ROOT = Path(__file__).resolve().parents[1]
 IMAGE = 'docker.io/grimmory/grimmory:v3.5.0@sha256:83597bf02da48a8ec4042fd4d4f58b9631f5b131d6dee7d2fcc5cf3f2eec2526'
 MARIA = 'docker.io/linuxserver/mariadb:11.8.8@sha256:fa63c6ff84bd6bab0a188d68e1b4cd1e4e1b34c22101fc52d544a53dfd502d45'
 HELPERS = ROOT / 'kubernetes/apps/media/grimmory/app'
-HOLDER = ROOT / 'scripts/kopiur-grimmory-fence.sh'
-PRODUCTION_HOLDER = HELPERS / 'fence.sh'
-if PRODUCTION_HOLDER.exists():
-    if PRODUCTION_HOLDER.read_bytes() != HOLDER.read_bytes():
-        raise RuntimeError('production fence differs from qualified contract')
-    HOLDER = PRODUCTION_HOLDER
+HOLDER = HELPERS / 'fence.sh'
+LEASE_LIB = ROOT / 'kubernetes/components/kopiur-lease-lib/lease-lib.sh'
+PRODUCTION_HOLDER = HOLDER
 NATIVE = ['/usr/local/bin/entrypoint.sh', 'java', '--enable-native-access=ALL-UNNAMED', '--enable-preview', '-jar', '/app/app.jar']
 OWNER = uuid.uuid4().hex
 PREFIX = 'k92-grimm-fence-' + OWNER[:12]
@@ -121,6 +118,7 @@ def exercise():
             '-v', db_volume + ':/database-state:ro',
             '--entrypoint=/bin/sh'), ('/fence.sh', 'supervise', *NATIVE))
     docker('cp', str(HOLDER), app + ':/fence.sh')
+    docker('cp', str(LEASE_LIB), app + ':/lease-lib.sh')
     if PRODUCTION_HOLDER.exists():
         for name in ('runtime.sh', 'books.sh'):
             docker('cp', str(HELPERS / name), app + ':/' + name)

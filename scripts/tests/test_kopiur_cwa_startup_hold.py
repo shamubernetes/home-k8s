@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 from lib.test_helpers import REPO_ROOT as ROOT, load_script_module
 
-SOURCE = ROOT / 'kubernetes/apps/media/calibre-web-automated/app/kopiur-startup-hold.py'
+SOURCE = ROOT / 'kubernetes/components/kopiur-startup-hold/kopiur-startup-hold.py'
 hold = load_script_module('cwa_hold', SOURCE)
 IDENTITY = {'pod_uid': '12345678-1234-1234-1234-123456789abc', 'boot_id': 'boot',
             'pid1_start': 123, 'command_sha256': 'a'*64}

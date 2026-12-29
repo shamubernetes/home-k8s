@@ -8,7 +8,8 @@ import time
 import uuid
 ROOT = Path(__file__).resolve().parents[1]
 IMAGE = 'docker.io/chaptarr/chaptarr:0.9.965@sha256:bb00d67cbe1485d1cd61ef178362a29b42aa08f86b290841aab4b115ad2647a6'
-HOLDER = ROOT / 'scripts/kopiur-chaptarr-startup-hold.sh'
+HOLDER = ROOT / 'kubernetes/apps/arrs/chaptarr/app/kopiur-startup-hold.sh'
+LEASE_LIB = ROOT / 'kubernetes/components/kopiur-lease-lib/lease-lib.sh'
 
 def docker(*args, check=True, timeout=60):
     result = subprocess.run(['docker', *args], capture_output=True, text=True, timeout=timeout)
@@ -37,6 +38,7 @@ def exercise(replacement):
             attempted = True
             docker('create', '--name', name, '--label', 'k92.chaptarr-owner=' + owner, '--user=568:568', '--network=none', '--log-driver=none', '--memory=2g', '--cap-drop=ALL', '--security-opt=no-new-privileges', '--tmpfs=/config:rw,uid=568,gid=568,size=128m', '--tmpfs=/tmp:rw,uid=568,gid=568,size=32m', '--tmpfs=/media:rw,uid=568,gid=568,size=8m', '--tmpfs=/ebooks:rw,uid=568,gid=568,size=8m', '-e', 'KOPIUR_POD_UID=' + uid, '-e', 'UMASK=002', '--entrypoint=/bin/bash', IMAGE, '-c', 'exec /bin/bash /hold.sh start "$(cat /deadline)"')
             docker('cp', str(HOLDER), name + ':/hold.sh')
+            docker('cp', str(LEASE_LIB), name + ':/lease-lib.sh')
             deadline = int(time.time()) + 40
             deadline_file.write_text(str(deadline) + '\n')
             docker('cp', str(deadline_file), name + ':/deadline')

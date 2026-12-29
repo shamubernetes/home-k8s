@@ -39,6 +39,7 @@ spec:
             env:
               QUIESCENCE_STATE_DIR: /pds/.kopiur-pds/coordination
               PDS_CAPTURE_SUPERVISOR: /kopiur/recurring.sh
+              KOPIUR_LIVENESS_CMD: node /kopiur/capture.cjs liveness
             probes:
               startup:
                 spec:

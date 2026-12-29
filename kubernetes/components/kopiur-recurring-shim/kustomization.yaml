@@ -1,0 +1,22 @@
+# yaml-language-server: $schema=https://json.schemastore.org/kustomization
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+configMapGenerator:
+- name: kopiur-recurring-shim
+  files:
+  - recurring.sh
+  options:
+    disableNameSuffixHash: true
+    annotations:
+      config.kubernetes.io/local-config: "true"
+replacements:
+- source:
+    kind: ConfigMap
+    name: kopiur-recurring-shim
+    fieldPath: data.[recurring.sh]
+  targets:
+  - select:
+      kind: ConfigMap
+      name: .*-kopiur-recurring
+    fieldPaths:
+    - data.[recurring.sh]

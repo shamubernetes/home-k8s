@@ -24,10 +24,13 @@ spec:
               app.kubernetes.io/name: whisparr
               app.kubernetes.io/controller: whisparr
           container: kopiur-postgres
+          # Embed the helper at render time, bypassing stale subPath file mounts.
           command:
             - timeout
             - --kill-after=30
             - "2400"
+            - env
+            - CAPTURE_MODE=online-per-database-stable-filetree
             - sh
             - -c
             - ""

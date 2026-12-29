@@ -4,16 +4,27 @@
 set -euo pipefail
 STATE=/tmp/kopiur-books-hold
 MAX_HOLD=1800
-reject() { printf 'Chaptarr startup hold rejected\n' >&2; exit 1; }
-monotonic() { awk '{print int($1*1000)}' /proc/uptime; }
-secure() {
-  [[ -d "$STATE" && ! -L "$STATE" ]] || reject
-  [[ $(stat -c '%u:%a' "$STATE") == 568:700 ]] || reject
-  if [[ -e "$STATE/active" || -L "$STATE/active" ]]; then
-    [[ -f "$STATE/active" && ! -L "$STATE/active" ]] || reject
-    [[ $(stat -c '%u:%a' "$STATE/active") == 568:600 ]] || reject
-  fi
-}
+# shellcheck disable=SC2034
+LEASE_REJECT_MSG='Chaptarr startup hold rejected'
+# shellcheck disable=SC2034
+LEASE_STATE_DIR=$STATE
+# shellcheck disable=SC2034
+LEASE_OWNER_UID=568
+# shellcheck disable=SC2034
+LEASE_FILES='active'
+# shellcheck disable=SC2034
+LEASE_MAX_HOLD=$MAX_HOLD
+script_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+if [[ -f "$script_dir/lease-lib.sh" ]]; then
+  # shellcheck source=kubernetes/components/kopiur-lease-lib/lease-lib.sh
+  . "$script_dir/lease-lib.sh"
+elif [[ -f "$script_dir/../../../../components/kopiur-lease-lib/lease-lib.sh" ]]; then
+  # shellcheck source=kubernetes/components/kopiur-lease-lib/lease-lib.sh
+  . "$script_dir/../../../../components/kopiur-lease-lib/lease-lib.sh"
+else
+  printf '%s\n' "$LEASE_REJECT_MSG" >&2
+  exit 1
+fi
 identity() {
   [[ ${KOPIUR_POD_UID:-} =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$ ]] || reject
   local proc rest command
@@ -24,13 +35,13 @@ identity() {
   printf '%s\n%s\n%s\n%s\n' "$KOPIUR_POD_UID" "$(cat /proc/sys/kernel/random/boot_id)" "${fields[19]}" "${command%% *}"
 }
 remove_marker() {
-  secure
+  secure || reject
   rm -f -- "$STATE/active"
 }
 check() {
-  local minimum=${1:-1} now mono current
+  local minimum=${1:-1} current
   [[ $minimum =~ ^[1-9][0-9]*$ && ${#minimum} -le 4 && $minimum -le $MAX_HOLD ]] || reject
-  secure
+  secure || reject
   [[ -f "$STATE/active" ]] || reject
   mapfile -t marker < "$STATE/active"
   [[ ${#marker[@]} -eq 7 ]] || reject
@@ -38,10 +49,7 @@ check() {
   [[ $(printf '%s\n' "${marker[@]:0:4}") == "$current" ]] || reject
   [[ ${marker[4]} =~ ^[0-9a-f]{64}$ ]] || reject
   [[ ${marker[5]} =~ ^[1-9][0-9]{0,9}$ && ${marker[6]} =~ ^[1-9][0-9]{0,12}$ ]] || reject
-  now=$(date +%s)
-  mono=$(monotonic)
-  [[ $((marker[5]-now)) -ge $minimum && $((marker[5]-now)) -le $MAX_HOLD ]] || reject
-  [[ $((marker[6]-mono)) -ge $((minimum*1000)) && $((marker[6]-mono)) -le $((MAX_HOLD*1000)) ]] || reject
+  lease_check_expiry "${marker[5]}" "${marker[6]}" "$minimum" "$MAX_HOLD" 1 || reject
   if [[ $# -ge 2 ]]; then
     [[ $(cat "$STATE/active") == "$2" ]] || reject
   else
@@ -62,7 +70,7 @@ start() {
   original_umask=$(umask)
   umask 077
   mkdir -p -- "$STATE"
-  secure
+  secure || reject
   end=$(($(monotonic)+duration*1000))
   nonce=$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')
   [[ $nonce =~ ^[0-9a-f]{64}$ ]] || reject

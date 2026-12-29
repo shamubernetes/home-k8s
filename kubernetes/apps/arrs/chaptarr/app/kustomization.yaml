@@ -18,6 +18,7 @@ components:
 - ../../../../components/envoy-oidc-api-route
 - ../../../../components/legacy-volsync-recovery-secrets
 - ../../../../components/kopiur-sqlite-originals
+- ../../../../components/kopiur-lease-lib
 patches:
 - target:
     kind: PersistentVolumeClaim
@@ -61,7 +62,20 @@ configMapGenerator:
 - name: chaptarr-kopiur-startup
   files:
   - startup-hold.sh=kopiur-startup-hold.sh
+  literals:
+  - lease-lib.sh=
 generatorOptions:
   disableNameSuffixHash: true
   annotations:
     kustomize.toolkit.fluxcd.io/substitute: disabled
+replacements:
+- source:
+    kind: ConfigMap
+    name: kopiur-lease-lib
+    fieldPath: data.[lease-lib.sh]
+  targets:
+  - select:
+      kind: ConfigMap
+      name: chaptarr-kopiur-startup
+    fieldPaths:
+    - data.[lease-lib.sh]

@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 import unittest
 
-SOURCE = Path(__file__).with_name("recurring-capture.sh").read_text()
+SOURCE = (Path(__file__).resolve().parents[5] / "kubernetes/components/kopiur-postgres/capture.sh").read_text()
 BLOCK = SOURCE[SOURCE.index("archive_result=0"):SOURCE.index('filetree_inventory >"$root/pending/filetree.after"')]
 TAR = shutil.which("gtar") or shutil.which("tar")
 assert TAR is not None, "GNU tar is required"
@@ -30,7 +30,7 @@ class ArchiveTests(unittest.TestCase):
             else:
                 # Write a real readable archive, then inject only the failure boundary.
                 wrapper = 'tar() { command tar "$@"; printf "%s\\n" "$DIAGNOSTIC" >&2; return "$CODE"; }\n'
-            script = 'set -eu\nroot="$FIXTURE_ROOT"\n' + wrapper + BLOCK.replace('--directory=/config', '--directory="$root"').replace("--exclude='./.kopiur-postgres'", "--exclude='./pending'")
+            script = 'set -eu\nroot="$FIXTURE_ROOT"\nexclude_text_logs=true\nretry_filetree_race=true\n' + wrapper + BLOCK.replace('--directory=/config', '--directory="$root"').replace("--exclude='./.kopiur-postgres'", "--exclude='./pending'")
             result = subprocess.run(["sh", "-c", script], capture_output=True, text=True,
                                     env=dict(os.environ, PATH=str(binary) + os.pathsep + os.environ["PATH"], FIXTURE_ROOT=str(root), DIAGNOSTIC=diagnostic, CODE=str(code)))
             if result.returncode == 0:

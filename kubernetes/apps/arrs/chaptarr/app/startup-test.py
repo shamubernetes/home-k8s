@@ -18,9 +18,8 @@ class StartupDeployment(unittest.TestCase):
         cls.hr = yaml_json((APP / 'helmrelease.yaml').read_text())
         cls.values = cls.hr['spec']['values']
 
-    def test_qualified_artifact_is_unchanged(self):
-        self.assertEqual((APP / 'kopiur-startup-hold.sh').read_bytes(),
-                         (ROOT / 'scripts/kopiur-chaptarr-startup-hold.sh').read_bytes())
+    def test_shared_lease_library_exists(self):
+        self.assertTrue((ROOT / 'kubernetes/components/kopiur-lease-lib/lease-lib.sh').is_file())
 
     def test_expired_deadline_preserves_uid_and_native_args(self):
         app = self.values['controllers']['chaptarr']['containers']['app']
@@ -72,7 +71,8 @@ class StartupDeployment(unittest.TestCase):
         self.assertEqual(len(cms), 1)
         self.assertEqual(cms[0]['metadata']['annotations']['kustomize.toolkit.fluxcd.io/substitute'], 'disabled')
         self.assertEqual(cms[0]['data']['startup-hold.sh'], (APP / 'kopiur-startup-hold.sh').read_text())
-        self.assertTrue(any(r['kind'] == 'ReplicationSource' for r in resources))
+        self.assertEqual(cms[0]['data']['lease-lib.sh'], (ROOT / 'kubernetes/components/kopiur-lease-lib/lease-lib.sh').read_text())
+        self.assertTrue(any(r['kind'] == 'PersistentVolumeClaim' and r['metadata']['name'] == 'chaptarr' for r in resources))
         self.assertTrue(any(r['kind'] == 'HelmRelease' and r['metadata']['name'] == 'chaptarr' for r in resources))
 
 if __name__ == '__main__':

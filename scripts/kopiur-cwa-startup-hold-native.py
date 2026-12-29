@@ -13,7 +13,7 @@ import uuid
 
 IMAGE = 'ghcr.io/crocodilestick/calibre-web-automated:V3.1.4@sha256:577e846f104fd21453ef306eefb4a95dd95b3b9ddd2463a150944494284da0fd'
 ROOT = Path(__file__).resolve().parents[1]
-SOURCE = ROOT / 'kubernetes/apps/media/calibre-web-automated/app/kopiur-startup-hold.py'
+SOURCE = ROOT / 'kubernetes/components/kopiur-startup-hold/kopiur-startup-hold.py'
 SERVICES = ('cwa-auto-zipper', 'cwa-ingest-service', 'metadata-change-detector',
             'svc-calibre-web-automated', 'svc-cron')
 

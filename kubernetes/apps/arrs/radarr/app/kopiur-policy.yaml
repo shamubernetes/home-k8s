@@ -17,10 +17,13 @@ spec:
               app.kubernetes.io/name: radarr
               app.kubernetes.io/controller: radarr
           container: kopiur-postgres
+          # Embed the helper at render time, bypassing stale subPath file mounts.
           command:
             - timeout
             - --kill-after=30
             - "600"
+            - env
+            - CAPTURE_MODE=online-single-db-stable-filetree
             - sh
             - -c
             - ""

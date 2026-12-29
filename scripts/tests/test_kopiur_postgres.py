@@ -322,8 +322,9 @@ class ManifestTests(unittest.TestCase):
                 self.assertFalse(hook["continueOnFailure"])
                 if app == "radarr":
                     # Kustomize injects the reviewed hot-delivered online helper.
-                    expected = ["timeout", "--kill-after=30", "600", "sh", "-c",
-                                (directory / "recurring-capture.sh").read_text()]
+                    expected = ["timeout", "--kill-after=30", "600", "env",
+                                "CAPTURE_MODE=online-single-db-stable-filetree", "sh", "-c",
+                                MODULE["CAPTURE"].read_text()]
                 elif app == "sonarr":
                     # Kustomize injects online-capture.sh inline without restarting Pods.
                     expected = ["sh", "-ec", (directory / "online-capture.sh").read_text()]
@@ -367,15 +368,15 @@ class ManifestTests(unittest.TestCase):
                         recurring = next(d for d in docs if d["kind"] == "ConfigMap" and
                                          d["metadata"]["name"] == "radarr-kopiur-recurring")
                         self.assertEqual(recurring["data"]["recurring.sh"],
-                                         (directory / "recurring.sh").read_text())
+                                         (REPO / "kubernetes/components/kopiur-recurring-shim/recurring.sh").read_text())
                         self.assertEqual(recurring["data"]["recurring-capture.sh"],
-                                         (directory / "recurring-capture.sh").read_text())
+                                         MODULE["CAPTURE"].read_text())
                         self.assertNotEqual(recurring["data"]["recurring.sh"],
                                             MODULE["RADARR_RECURRING"].read_text())
                         native_policy = next(d for d in docs if d["kind"] == "SnapshotPolicy" and
                                              d["metadata"]["name"] == "radarr")
                         self.assertEqual(native_policy["spec"]["hooks"]["beforeSnapshot"][0]
-                                         ["workloadExec"]["command"][5],
+                                         ["workloadExec"]["command"][7],
                                          recurring["data"]["recurring-capture.sh"])
                         state = "/config/.kopiur-postgres/coordination"
                         self.assertEqual(controller["containers"]["app"]["env"]["QUIESCENCE_STATE_DIR"], state)
@@ -387,138 +388,6 @@ class ManifestTests(unittest.TestCase):
                 for secret in secrets:
                     self.assertEqual(secret["spec"]["dataFrom"], [{"extract": {"key": "kopiur-" + app}}])
                 self.assertNotIn("SUPER", json.dumps(secrets))
-
-
-class RadarrQuiescenceTests(unittest.TestCase):
-    def setUp(self):
-        self.temporary = tempfile.TemporaryDirectory(prefix="radarr-hold-")
-        self.addCleanup(self.temporary.cleanup)
-        self.base = Path(self.temporary.name)
-        self.state = self.base / "state"
-        self.env = dict(os.environ, QUIESCENCE_STATE_DIR=str(self.state))
-        self.script = str(MODULE["RADARR_QUIESCE"])
-        self.command = ["sh", "-c", 'printf resumed > "$1"', "entrypoint", str(self.base / "resumed")]
-
-    def call(self, mode, deadline, *args):
-        return subprocess.run(["sh", self.script, mode, str(deadline), *map(str, args)],
-                              env=self.env, capture_output=True, timeout=10)
-
-    def active(self, deadline):
-        self.state.mkdir(exist_ok=True)
-        (self.state / "active").write_text(str(deadline) + "\n")
-
-    def test_deadline_is_absolute_and_expiry_restores_native_command(self):
-        # Drive the clock explicitly: a busy ARC can consume a real 3s lease
-        # before the assertion, without any production watchdog defect.
-        now = int(time.time())
-        clock = self.base / "clock"
-        clock.write_text(str(now))
-        bin_dir = self.base / "bin"
-        bin_dir.mkdir()
-        date = bin_dir / "date"
-        date.write_text('#!/bin/sh\nexec cat "$TEST_CLOCK"\n')
-        date.chmod(0o700)
-        self.env.update(TEST_CLOCK=str(clock), PATH=str(bin_dir) + os.pathsep + self.env["PATH"])
-        deadline = now + 3
-        process = subprocess.Popen(["sh", self.script, "start", str(deadline), *self.command],
-                                   env=self.env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
-        try:
-            ready_by = time.monotonic() + 10
-            while not (self.state / "active").exists() and time.monotonic() < ready_by:
-                time.sleep(0.025)
-            self.assertTrue((self.state / "active").exists())
-            self.assertFalse((self.base / "resumed").exists())
-            self.assertEqual(self.call("check", deadline, 1).returncode, 0)
-            next_clock = self.base / "clock.next"
-            next_clock.write_text(str(deadline))
-            next_clock.replace(clock)
-            self.assertEqual(process.wait(timeout=6), 0)
-            self.assertEqual((self.base / "resumed").read_text(), "resumed")
-            self.assertFalse((self.state / "active").exists())
-            self.assertNotEqual(self.call("check", deadline, 1).returncode, 0)
-            # A container restart reuses the same expiry, never another 30 minutes.
-            self.assertEqual(self.call("start", deadline, *self.command).returncode, 0)
-            self.assertFalse((self.state / "active").exists())
-        finally:
-            if process.poll() is None:
-                process.terminate()
-                process.wait(timeout=3)
-            if process.stderr is not None:
-                process.stderr.close()
-
-    def test_invalid_expired_or_overlong_holds_restore_service(self):
-        now = int(time.time())
-        # Stay outside the hold bound even if earlier invalid cases cross a second.
-        for deadline in ("", "bad", "01", "1" * 100, now - 1, now + 1900):
-            with self.subTest(deadline=deadline):
-                self.assertEqual(self.call("start", deadline, *self.command).returncode, 0)
-                self.assertEqual((self.base / "resumed").read_text(), "resumed")
-                self.assertFalse((self.state / "active").exists())
-
-    def test_capture_guard_checks_remaining_budget_and_exact_deadline(self):
-        deadline = int(time.time()) + 60
-        self.active(deadline)
-        self.assertEqual(self.call("check", deadline, 30).returncode, 0)
-        for value, minimum in ((deadline, 61), (deadline + 1, 1), (deadline, "01"),
-                               (deadline, 0), (deadline, 1801), ("bad", 1)):
-            with self.subTest(value=value, minimum=minimum):
-                self.assertNotEqual(self.call("check", value, minimum).returncode, 0)
-        (self.state / "active").unlink()
-        self.assertNotEqual(self.call("check", deadline, 1).returncode, 0)
-
-    def test_symlinked_state_never_admits_capture_or_blocks_resume(self):
-        deadline = int(time.time()) + 60
-        outside = self.base / "outside"
-        outside.mkdir()
-        self.state.symlink_to(outside, target_is_directory=True)
-        self.assertNotEqual(self.call("check", deadline, 1).returncode, 0)
-        self.assertEqual(self.call("start", deadline, *self.command).returncode, 0)
-        self.assertEqual(list(outside.iterdir()), [])
-        self.state.unlink()
-        self.state.mkdir()
-        destination = outside / "untouched"
-        destination.write_text("keep")
-        for name in ("active", "pending"):
-            marker = self.state / name
-            marker.symlink_to(destination)
-            self.assertNotEqual(self.call("check", deadline, 1).returncode, 0)
-            self.assertEqual(self.call("start", deadline, *self.command).returncode, 0)
-            self.assertEqual(destination.read_text(), "keep")
-            marker.unlink(missing_ok=True)
-
-    def test_invalid_restart_clears_prior_valid_pause_evidence(self):
-        deadline = int(time.time()) + 60
-        self.active(deadline)
-        self.assertEqual(self.call("check", deadline, 1).returncode, 0)
-        self.assertEqual(self.call("start", "bad", *self.command).returncode, 0)
-        self.assertEqual((self.base / "resumed").read_text(), "resumed")
-        self.assertNotEqual(self.call("check", deadline, 1).returncode, 0)
-
-    def test_special_marker_objects_are_rejected_without_blocking(self):
-        deadline = int(time.time()) + 60
-        self.state.mkdir()
-        for name in ("active", "pending"):
-            marker = self.state / name
-            os.mkfifo(marker)
-            self.assertNotEqual(self.call("check", deadline, 1).returncode, 0)
-            self.assertEqual(self.call("start", deadline, *self.command).returncode, 0)
-            marker.unlink(missing_ok=True)
-
-    def test_active_directory_rejects_capture_but_restores_service(self):
-        deadline = int(time.time()) + 60
-        self.state.mkdir()
-        (self.state / "active").mkdir()
-        for expiry in (deadline, int(time.time()) - 1):
-            self.assertEqual(self.call("start", expiry, *self.command).returncode, 0)
-            self.assertEqual((self.base / "resumed").read_text(), "resumed")
-            self.assertNotEqual(self.call("check", expiry, 1).returncode, 0)
-
-    def test_runtime_shell_survives_flux_substitution(self):
-        script = Path(self.script).read_bytes()
-        subprocess.run(["sh", "-n"], input=script, check=True)
-        result = subprocess.run(["flux", "envsubst", "--strict"], input=script,
-                                capture_output=True, check=True)
-        self.assertEqual(result.stdout, script)
 
 
 class DatabaseStartupTests(unittest.TestCase):

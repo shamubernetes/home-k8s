@@ -6,12 +6,14 @@ import unittest
 
 from lib.test_helpers import REPO_ROOT as ROOT, load_script_module
 
-HOLD = ROOT / 'scripts/kopiur-chaptarr-startup-hold.sh'
+HOLD = ROOT / 'kubernetes/apps/arrs/chaptarr/app/kopiur-startup-hold.sh'
+LEASE_LIB = ROOT / 'kubernetes/components/kopiur-lease-lib/lease-lib.sh'
 NATIVE = ROOT / 'scripts/kopiur-chaptarr-startup-native.py'
 
 class ChaptarrStartup(unittest.TestCase):
     def test_bash_syntax(self):
         subprocess.run(['bash', '-n', str(HOLD)], check=True)
+        subprocess.run(['sh', '-n', str(LEASE_LIB)], check=True)
 
     def test_start_rejects_non_pid1(self):
         r = subprocess.run(['bash', str(HOLD), 'start', '0'], capture_output=True)

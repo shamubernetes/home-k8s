@@ -56,11 +56,18 @@ case "$1" in
     tr -d '-' </proc/sys/kernel/random/uuid >"$state/pending"
     mv "$state/pending" "$state/boot"
     child=
+    kill_group() {
+      if [ "$(printenv QUIESCENCE_BUSYBOX_KILL || printf false)" = true ]; then
+        /bin/kill "-$1" "-$2"
+      else
+        /bin/kill "-$1" -- "-$2"
+      fi
+    }
     cleanup() {
       # Keep boot/request so a replacement preserves the same absolute hold.
       rm -f "$state/active"
       if [ -n "$child" ]; then
-        /bin/kill -TERM -- "-$child" 2>/dev/null || true
+        kill_group TERM "$child" 2>/dev/null || true
         wait "$child" 2>/dev/null || true
       fi
     }
@@ -71,16 +78,16 @@ case "$1" in
       child=$!
     }
     stop_child() {
-      /bin/kill -TERM -- "-$child" 2>/dev/null || true
+      kill_group TERM "$child" 2>/dev/null || true
       ticks=0
       while kill -0 "$child" 2>/dev/null && [ "$ticks" -lt 60 ]; do
         sleep 1
         ticks=$((ticks + 1))
       done
-      /bin/kill -KILL -- "-$child" 2>/dev/null || true
+      kill_group KILL "$child" 2>/dev/null || true
       wait "$child" 2>/dev/null || true
       # Reject residual descendants. Never acknowledge a live writer.
-      if /bin/kill -0 -- "-$child" 2>/dev/null; then exit 1; fi
+      if kill_group 0 "$child" 2>/dev/null; then exit 1; fi
       child=
     }
     start_child "$@"
@@ -156,7 +163,18 @@ case "$1" in
   liveness)
     # Real readiness remains HTTP-only. Only a proved bounded stop suppresses
     # liveness restarts while the native child is intentionally absent.
-    check_hold 1 || exec curl -fsS --max-time 2 http://127.0.0.1:80/ping
+    if check_hold 1; then
+      exit 0
+    fi
+    case "$(printenv KOPIUR_LIVENESS_CMD || true)" in
+      ''|'curl -fsS --max-time 2 http://127.0.0.1:80/ping')
+        exec curl -fsS --max-time 2 http://127.0.0.1:80/ping
+        ;;
+      'node /kopiur/capture.cjs liveness')
+        exec node /kopiur/capture.cjs liveness
+        ;;
+      *) exit 2 ;;
+    esac
     ;;
   *) exit 2 ;;
 esac

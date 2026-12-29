@@ -17,7 +17,7 @@ class BdlStartupTest(unittest.TestCase):
     def test_native_entrypoint_preserved(self):
         self.assertEqual(native.SHIM, '#!/bin/sh\nexec /usr/bin/dumb-init -- /app/entrypoint.sh\n')
         self.assertEqual(native.PYTHON, '/app/.venv/bin/python3')
-        self.assertEqual(native.SOURCE, ROOT / 'kubernetes/apps/media/calibre-web-automated/app/kopiur-startup-hold.py')
+        self.assertEqual(native.SOURCE, ROOT / 'kubernetes/components/kopiur-startup-hold/kopiur-startup-hold.py')
 
     def test_invalid_transport_is_not_absent(self):
         with patch.object(native, 'docker', return_value=SimpleNamespace(returncode=1)):

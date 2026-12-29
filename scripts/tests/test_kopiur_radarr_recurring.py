@@ -9,7 +9,8 @@ import unittest
 
 from lib.test_helpers import REPO_ROOT as ROOT
 
-SCRIPT = ROOT / "scripts/kopiur-radarr-recurring"
+SCRIPT = ROOT / "kubernetes/apps/arrs/sonarr/app/recurring.sh"
+DRIVER = ROOT / "kubernetes/apps/arrs/sonarr/app/recurring-capture.sh"
 
 
 class RecurringTests(unittest.TestCase):
@@ -34,23 +35,19 @@ class RecurringTests(unittest.TestCase):
                               capture_output=True, timeout=3).returncode
 
     def test_runtime_shell_survives_flux_substitution(self):
-        for script in (SCRIPT, ROOT / "scripts/kopiur-radarr-recurring-capture"):
+        for script in (SCRIPT, DRIVER):
             data = script.read_bytes()
             result = subprocess.run(["flux", "envsubst", "--strict"], input=data, capture_output=True, check=True)
             self.assertEqual(result.stdout, data)
             subprocess.run(["sh", "-n"], input=data, check=True)
 
     def test_sonarr_uses_existing_bounded_capture_protocol(self):
-        sonarr = ROOT / "scripts/kopiur-sonarr-recurring-capture"
-        radarr = (ROOT / "scripts/kopiur-radarr-recurring-capture").read_text()
-        self.assertEqual(sonarr.read_text(), radarr.replace("radarr_main", "sonarr_main")
-                         .replace("Radarr recurring", "Sonarr recurring"))
-        subprocess.run(["sh", "-n", str(sonarr)], check=True)
-        result = subprocess.run(["flux", "envsubst", "--strict"], input=sonarr.read_bytes(),
+        subprocess.run(["sh", "-n", str(DRIVER)], check=True)
+        result = subprocess.run(["flux", "envsubst", "--strict"], input=DRIVER.read_bytes(),
                                 capture_output=True, check=True)
-        self.assertEqual(result.stdout, sonarr.read_bytes())
+        self.assertEqual(result.stdout, DRIVER.read_bytes())
         for database in ("radarr_main", "unrelated", "sonarr_main other"):
-            rejected = subprocess.run(["sh", str(sonarr)],
+            rejected = subprocess.run(["sh", str(DRIVER)],
                                       env={**os.environ, "PGDATABASES": database,
                                            "CAPTURE_MODE": "single-db-stable-filetree"},
                                       capture_output=True, timeout=3)
@@ -97,7 +94,6 @@ class RecurringTests(unittest.TestCase):
         self.assertTrue((self.state / "capture-owner").exists())
 
     def test_lock_special_objects_are_rejected_before_open(self):
-        driver = ROOT / "scripts/kopiur-radarr-recurring-capture"
         for kind in ("fifo", "directory", "symlink"):
             path = self.state / "client-lock"
             if kind == "fifo":
@@ -106,8 +102,9 @@ class RecurringTests(unittest.TestCase):
                 path.mkdir()
             else:
                 path.symlink_to(self.state / "other")
-            result = subprocess.run(["sh", str(driver)], env={**os.environ, "QUIESCENCE_STATE_DIR": str(self.state),
-                                        "CAPTURE_MODE": "single-db-stable-filetree", "PGDATABASES": "radarr_main"},
+            result = subprocess.run(["sh", str(DRIVER)], env={**os.environ, "QUIESCENCE_STATE_DIR": str(self.state),
+                                        "CAPTURE_MODE": "single-db-stable-filetree",
+                                        "PGDATABASES": "radarr_main", "EXPECTED_PGDATABASES": "radarr_main"},
                                     capture_output=True, timeout=3)
             self.assertNotEqual(result.returncode, 0)
             path.rmdir() if path.is_dir() else path.unlink()

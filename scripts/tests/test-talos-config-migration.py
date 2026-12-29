@@ -1,18 +1,24 @@
 #!/usr/bin/env python3
 """Synthetic fixtures for the Talos 1.14 config migration boundary."""
+import contextlib
+import io
 import json
 import os
 import pathlib
+import runpy
 import stat
 import subprocess
+import sys
 import tempfile
 import unittest
+from unittest import mock
 
 from lib.test_helpers import REPO_ROOT as ROOT, load_script_module, load_yaml_docs
 
 APPEND = ROOT / "scripts/append-talos-config-documents"
+GUARD = ROOT / "scripts/require-talos-config-version"
 RENDER = ROOT / "scripts/talos-render-configs"
-guard = load_script_module("guard", ROOT / "scripts/require-talos-config-version")
+guard = load_script_module("guard", GUARD)
 
 BASE = """version: v1alpha1
 machine:
@@ -97,6 +103,52 @@ class VersionTests(unittest.TestCase):
         for tag in ["v1.14.0-beta.1", "v1.15.0"]:
             with self.subTest(tag=tag), self.assertRaises(ValueError):
                 guard.require_server(f"Server:\n Tag: {tag}\n", "v1.14.0")
+
+    def test_missing_talosctl_fails_cleanly_without_traceback(self):
+        with tempfile.TemporaryDirectory() as empty_bin:
+            env = {
+                key: value
+                for key, value in os.environ.items()
+                if key not in {"BASH_ENV", "ENV", "TALOSCONFIG"}
+            }
+            env["PATH"] = empty_bin
+            result = subprocess.run(
+                [sys.executable, str(GUARD), "--node", "10.0.0.1", "--target-version", "v1.14.0"],
+                env=env,
+                text=True,
+                capture_output=True,
+            )
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("Talos config compatibility refused:", result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+
+    def test_talosctl_timeout_uses_30s_and_fails_cleanly(self):
+        recorded = {}
+
+        def fake_run(cmd, **kwargs):
+            recorded["cmd"] = cmd
+            recorded["timeout"] = kwargs.get("timeout")
+            raise subprocess.TimeoutExpired(cmd, kwargs.get("timeout") or 30)
+
+        stderr = io.StringIO()
+        argv = [str(GUARD), "--node", "10.0.0.1", "--target-version", "v1.14.0"]
+        with (
+            mock.patch.object(sys, "argv", argv),
+            mock.patch("subprocess.run", side_effect=fake_run),
+            contextlib.redirect_stderr(stderr),
+        ):
+            try:
+                runpy.run_path(str(GUARD), run_name="__main__")
+            except SystemExit as exc:
+                exit_code = exc.code
+            except subprocess.TimeoutExpired as exc:
+                self.fail(f"unhandled TimeoutExpired escaped CLI: {exc}")
+            else:
+                self.fail("expected SystemExit(1) on talosctl timeout")
+
+        self.assertEqual(recorded.get("timeout"), 30)
+        self.assertEqual(exit_code, 1)
+        self.assertIn("Talos config compatibility refused:", stderr.getvalue())
 
 
 def _write_executable(path: pathlib.Path, content: str) -> pathlib.Path:

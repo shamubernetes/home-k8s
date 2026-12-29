@@ -35,7 +35,7 @@ def main():
     parse_version(args.target_version)
     result = subprocess.run(
         ["talosctl", "version", "--nodes", args.node, "--short"],
-        text=True, capture_output=True, check=True,
+        text=True, capture_output=True, check=True, timeout=30,
     )
     actual = require_server(result.stdout, args.target_version)
     print(f"Talos config compatibility passed: {args.node} {actual}")
@@ -44,6 +44,6 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (ValueError, subprocess.CalledProcessError) as exc:
+    except (OSError, ValueError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
         print(f"Talos config compatibility refused: {exc}", file=sys.stderr)
         raise SystemExit(1) from exc

@@ -9,12 +9,19 @@ on:
     branches: ["main"]
     paths:
     - ".github/actions/**"
+    - ".github/renovate.json5"
+    - ".github/renovate/**"
     - ".github/workflows/**"
     - ".mise.toml"
+    - "mise.lock"
     - "scripts/**"
     - "**/*.sh"
+    - "talos/talconfig.yaml"
+    - "talos/patches/**"
     - "talos/clusterconfig/**"
     - "kubernetes/apps/**"
+    - "kubernetes/flux/**"
+    - "kubernetes/templates/**"
 
 permissions:
   contents: read

@@ -103,4 +103,41 @@ if [[ -s ${tmpdir}/generator-calls ]]; then
   exit 1
 fi
 
-printf 'ok: Kubernetes schema discovery and content-backed cache fail closed\n'
+# Schema hacks must contain no duplicate target paths and only target live API versions.
+seen_targets_file="${tmpdir}/seen-schema-hack-targets"
+: > "$seen_targets_file"
+shopt -s nullglob
+hack_files=("${repo_root}/.github/workflows/resources/schema-hacks/"*.yaml)
+shopt -u nullglob
+if (( ${#hack_files[@]} == 0 )); then
+  echo 'no schema hack files found' >&2
+  exit 1
+fi
+for hack in "${hack_files[@]}"; do
+  entries=$(yq -r '.[] | .api + "\t" + .version + "\t" + .kind + "\t" + .replacePath' "$hack")
+  if [[ -z $entries ]]; then
+    printf 'empty schema hack file: %s\n' "$hack" >&2
+    exit 1
+  fi
+  while IFS=$'\t' read -r api version kind replace_path; do
+    [[ -n $api && -n $version && -n $kind && -n $replace_path ]] || {
+      printf 'malformed schema hack entry in %s\n' "$hack" >&2
+      exit 1
+    }
+    target="${api}/${version}/${kind}/${replace_path}"
+    if grep -Fqx "$target" "$seen_targets_file"; then
+      printf 'duplicate schema hack target %s in %s\n' "$target" "$hack" >&2
+      exit 1
+    fi
+    printf '%s\n' "$target" >> "$seen_targets_file"
+
+    escaped_api=${api//./\\.}
+    escaped_version=${version//./\\.}
+    if ! grep -rqE "^[[:space:]]*apiVersion:[[:space:]]*['\"]?${escaped_api}/${escaped_version}['\"]?([[:space:]]|$)" "${repo_root}/kubernetes"; then
+      printf 'schema hack %s targets retired or unused apiVersion %s/%s\n' "$(basename "$hack")" "$api" "$version" >&2
+      exit 1
+    fi
+  done <<< "$entries"
+done
+
+printf 'ok: Kubernetes schema discovery, cache, and schema hacks fail closed\n'

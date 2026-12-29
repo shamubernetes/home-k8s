@@ -6,7 +6,7 @@ import re
 import tomllib
 import unittest
 
-from lib.test_helpers import REPO_ROOT as ROOT
+from lib.test_helpers import REPO_ROOT as ROOT, load_yaml
 
 WORKFLOWS = ROOT / ".github" / "workflows"
 
@@ -78,6 +78,51 @@ class RenovateCIQuotaHardeningTests(unittest.TestCase):
                     f"https://github.com/mikefarah/yq/releases/download/v{version}/{artifact}",
                 )
                 self.assertEqual(locked["provenance"], "cosign")
+
+    def test_scheduled_workflows_serialize_runs_and_publish_schemas_watches_recursive_paths(
+        self,
+    ) -> None:
+        for workflow in sorted(WORKFLOWS.glob("*.yaml")):
+            data = load_yaml(workflow)
+            triggers = data.get("on") or {}
+            if not isinstance(triggers, dict) or "schedule" not in triggers:
+                continue
+            with self.subTest(workflow=workflow.name):
+                concurrency = data.get("concurrency")
+                self.assertIsInstance(concurrency, dict)
+                self.assertTrue(concurrency.get("group"))
+                self.assertIs(concurrency.get("cancel-in-progress"), False)
+
+        publish = load_yaml(WORKFLOWS / "publish-schemas.yaml")
+        validate = load_yaml(WORKFLOWS / "schema-validate.yaml")
+        self.assertEqual(
+            publish.get("concurrency"),
+            {"group": "publish-schemas", "cancel-in-progress": False},
+        )
+        publish_paths = publish["on"]["push"]["paths"]
+        validate_paths = validate["on"]["pull_request"]["paths"]
+        for expected_glob in (
+            ".github/workflows/resources/schema-hacks/**",
+            ".github/workflows/resources/schemas/**",
+        ):
+            self.assertIn(expected_glob, validate_paths)
+            self.assertIn(expected_glob, publish_paths)
+            self.assertNotIn(expected_glob.removesuffix("*"), publish_paths)
+
+    def test_static_analysis_push_paths_cover_validated_configs(self) -> None:
+        workflow = load_yaml(WORKFLOWS / "meta-static-analysis.yaml")
+        push_paths = set(workflow["on"]["push"]["paths"])
+        required_paths = {
+            ".github/renovate.json5",
+            ".github/renovate/**",
+            "mise.lock",
+            "kubernetes/flux/**",
+            "kubernetes/templates/**",
+            "talos/talconfig.yaml",
+            "talos/patches/**",
+        }
+        self.assertEqual(required_paths - push_paths, set())
+
 
 if __name__ == "__main__":
     unittest.main()

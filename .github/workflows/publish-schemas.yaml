@@ -12,9 +12,14 @@ on:
     - ".github/workflows/publish-schemas.yaml"
     - ".github/workflows/resources/k8s-schemas.sh"
     - ".github/workflows/resources/k8s-schema-hacks.sh"
-    - ".github/workflows/resources/schema-hacks/*"
-    - ".github/workflows/resources/schemas/*"
+    - ".github/workflows/resources/schema-hacks/**"
+    - ".github/workflows/resources/schemas/**"
     - "kubernetes/apps/system-upgrade/tuppr/upgrades/kubernetesupgrade.yaml"
+
+concurrency:
+  group: publish-schemas
+  cancel-in-progress: false
+
 jobs:
   publish-schemas:
     name: Publish Schemas

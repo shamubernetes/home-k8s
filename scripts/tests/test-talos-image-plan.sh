@@ -45,6 +45,35 @@ if scripts/talos-image-plan verify \
   exit 1
 fi
 
+cat > "$tmpdir/same-sha-plan.json" <<EOF
+{
+  "base_sha": "${base_sha}",
+  "head_sha": "${base_sha}",
+  "images": ["${image}"],
+  "pull_request": 42,
+  "repository": "shamubernetes/home-k8s",
+  "schema_version": 2,
+  "trigger_id": "${trigger_id}"
+}
+EOF
+if stderr=$(scripts/talos-image-plan verify \
+  --plan "$tmpdir/same-sha-plan.json" \
+  --repository shamubernetes/home-k8s \
+  --pull-request 42 \
+  --base-sha "$base_sha" \
+  --head-sha "$base_sha" \
+  --trigger-id "$trigger_id" 2>&1 >/dev/null); then
+  echo 'equal base_sha and head_sha plan was accepted by verify' >&2
+  exit 1
+fi
+case "$stderr" in
+  *'base_sha and head_sha must differ'*) ;;
+  *)
+    printf 'unexpected equal-sha verify error: %s\n' "$stderr" >&2
+    exit 1
+    ;;
+esac
+
 printf '%s\n' '["example/app:v2@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"]' > "$tmpdir/head.json"
 scripts/talos-image-plan build \
   --base-inventory "$tmpdir/base.json" \

@@ -61,6 +61,19 @@ def validate_sha(name: str, value: str) -> str:
     return value
 
 
+def validate_sha_pair(
+    base_name: str,
+    base_value: str,
+    head_name: str,
+    head_value: str,
+) -> tuple[str, str]:
+    base_sha = validate_sha(base_name, base_value)
+    head_sha = validate_sha(head_name, head_value)
+    if base_sha == head_sha:
+        raise ValueError("base_sha and head_sha must differ")
+    return base_sha, head_sha
+
+
 def validate_trigger(value: str) -> str:
     if not TRIGGER_RE.fullmatch(value):
         raise ValueError("trigger_id has invalid characters or length")
@@ -71,17 +84,18 @@ def build(args: argparse.Namespace) -> None:
     base = read_image_inventory(args.base_inventory)
     head = read_image_inventory(args.head_inventory)
     images = validate_images(sorted(head - base))
+    base_sha, head_sha = validate_sha_pair(
+        "base_sha", args.base_sha, "head_sha", args.head_sha
+    )
     plan = {
         "schema_version": 2,
         "repository": args.repository,
         "pull_request": args.pull_request,
-        "base_sha": validate_sha("base_sha", args.base_sha),
-        "head_sha": validate_sha("head_sha", args.head_sha),
+        "base_sha": base_sha,
+        "head_sha": head_sha,
         "trigger_id": validate_trigger(args.trigger_id),
         "images": images,
     }
-    if plan["base_sha"] == plan["head_sha"]:
-        raise ValueError("base_sha and head_sha must differ")
     args.output.write_text(json.dumps(plan, indent=2, sort_keys=True) + "\n")
 
 
@@ -100,18 +114,20 @@ def verify(args: argparse.Namespace) -> None:
         raise ValueError("plan schema does not match the trusted schema")
     if plan["schema_version"] != 2:
         raise ValueError("unsupported plan schema version")
+    expected_base_sha, expected_head_sha = validate_sha_pair(
+        "expected base_sha", args.base_sha, "expected head_sha", args.head_sha
+    )
     expected = {
         "repository": args.repository,
         "pull_request": args.pull_request,
-        "base_sha": validate_sha("expected base_sha", args.base_sha),
-        "head_sha": validate_sha("expected head_sha", args.head_sha),
+        "base_sha": expected_base_sha,
+        "head_sha": expected_head_sha,
         "trigger_id": validate_trigger(args.trigger_id),
     }
     for key, value in expected.items():
         if plan[key] != value:
             raise ValueError(f"plan {key} does not match trusted metadata")
-    validate_sha("plan base_sha", plan["base_sha"])
-    validate_sha("plan head_sha", plan["head_sha"])
+    validate_sha_pair("plan base_sha", plan["base_sha"], "plan head_sha", plan["head_sha"])
     images = validate_images(plan["images"])
     print(json.dumps(images, separators=(",", ":")))
 

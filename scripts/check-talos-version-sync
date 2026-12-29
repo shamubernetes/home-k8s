@@ -5,21 +5,33 @@ repo_root=$(git rev-parse --show-toplevel)
 talconfig=${TALCONFIG_PATH:-"${repo_root}/talos/talconfig.yaml"}
 tuppr=${TUPPR_PATH:-"${repo_root}/kubernetes/apps/system-upgrade/tuppr/upgrades/talosupgrade.yaml"}
 
-read_single_version() {
-  local file=$1 key=$2
-  local -a versions=()
+if ! command -v yq >/dev/null 2>&1; then
+  printf 'yq is required to inspect Talos version manifests\n' >&2
+  exit 1
+fi
 
-  mapfile -t versions < <(awk -v key="${key}" '$1 == key { print $2 }' "${file}")
-  if (( ${#versions[@]} != 1 )) || [[ -z ${versions[0]} ]]; then
-    printf 'expected exactly one nonempty %s in %s\n' "${key}" "${file#"${repo_root}/"}" >&2
+read_single_version() {
+  local file=$1
+  shift
+  local key_path=$*
+  local expr='[.] | select(length == 1) | .[0]'
+  local segment version
+
+  for segment in "$@"; do
+    expr="${expr} | select(kind == \"map\") | [to_entries[] | select(.key == \"${segment}\") | .value] | select(length == 1) | .[0]"
+  done
+  expr="${expr}"' | select(type == "!!str" and test("^\\S+$"))'
+
+  if ! version=$(yq ea -er "${expr}" "${file}" 2>/dev/null); then
+    printf 'expected exactly one nonempty %s in %s\n' "${key_path// /.}" "${file#"${repo_root}/"}" >&2
     return 1
   fi
 
-  printf '%s\n' "${versions[0]}"
+  printf '%s\n' "${version}"
 }
 
-talconfig_version=$(read_single_version "${talconfig}" 'talosVersion:')
-tuppr_version=$(read_single_version "${tuppr}" 'version:')
+talconfig_version=$(read_single_version "${talconfig}" talosVersion)
+tuppr_version=$(read_single_version "${tuppr}" spec talos version)
 
 if [[ ${talconfig_version} != "v${tuppr_version#v}" ]]; then
   printf 'Talos versions are not synchronized: talconfig=%s tuppr=%s\n' \

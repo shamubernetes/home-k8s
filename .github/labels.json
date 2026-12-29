@@ -31,5 +31,10 @@
   {"name": "question", "color": "cc317c"},
   {"name": "community", "color": "0e8a16"},
   {"name": "hold/upstream", "color": "ee0701", "aliases": ["hold", "upstream"], "description": "Issue is blocked by an upstream dependency"},
-  {"name": "dash", "color": "00a3cd"}
+  {"name": "dash", "color": "00a3cd"},
+  {"name": "automation", "color": "1d76db", "description": "Managed by unattended automation"},
+  {"name": "firecrawl-promotion", "color": "0e8a16", "description": "Firecrawl chart promotion awaiting live verification"},
+  {"name": "renovate", "color": "027fa0", "description": "Pull requests created by Renovate"},
+  {"name": "security", "color": "ee0701", "description": "Security and vulnerability alerts"},
+  {"name": "fast-update", "color": "027fa0", "description": "Pull requests created by the Renovate fast-update lane"}
 ]

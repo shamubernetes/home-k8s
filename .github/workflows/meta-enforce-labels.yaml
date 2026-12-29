@@ -5,7 +5,7 @@ on:
   pull_request:
     types:
     - opened
-    - closed
+    - reopened
     - synchronize
     - labeled
     - unlabeled

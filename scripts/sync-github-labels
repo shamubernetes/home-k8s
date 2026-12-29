@@ -9,37 +9,62 @@ label_url() {
     jq -rn --arg label "$1" '$label | @uri'
 }
 
-label_exists() {
-    gh api "repos/${repo}/labels/$(label_url "$1")" >/dev/null 2>&1
+jq -e 'type == "array"' "$config_file" >/dev/null
+configured_names="$(jq -c '[.[].name]' "$config_file")"
+
+raw_existing_labels="$(gh api --paginate "repos/${repo}/labels?per_page=100")"
+remaining_names="$(jq -sc 'if length == 0 then error("empty label list response") else [.[][] | (.name | if type == "string" and length > 0 then . else error("invalid label name") end)] end' <<<"$raw_existing_labels")"
+
+find_remaining_name() {
+    jq -r --arg target "$1" '
+        first(.[] | select((. | ascii_downcase) == ($target | ascii_downcase))) // empty
+    ' <<<"$remaining_names"
 }
 
-jq -c '.[]' "$config_file" | while IFS= read -r label; do
+is_configured_name() {
+    jq -e --arg target "$1" '
+        any(.[]; (. | ascii_downcase) == ($target | ascii_downcase))
+    ' <<<"$configured_names" >/dev/null
+}
+
+remove_remaining_name() {
+    remaining_names="$(jq -c --arg target "$1" 'map(select(. != $target))' <<<"$remaining_names")"
+}
+
+while IFS= read -r label; do
     name="$(jq -r '.name' <<<"$label")"
     color="$(jq -r '.color | ltrimstr("#")' <<<"$label")"
     description="$(jq -r '.description // ""' <<<"$label")"
 
-    if ! label_exists "$name"; then
-        while IFS= read -r alias; do
-            if label_exists "$alias"; then
-                gh api --method PATCH "repos/${repo}/labels/$(label_url "$alias")" \
-                    -f new_name="$name" -f color="$color" -f description="$description" >/dev/null
-                break
-            fi
-        done < <(jq -r '.aliases[]?' <<<"$label")
+    existing_name="$(find_remaining_name "$name")"
+    if [[ -n "$existing_name" ]]; then
+        gh api --method PATCH "repos/${repo}/labels/$(label_url "$existing_name")" \
+            -f new_name="$name" -f color="$color" -f description="$description" >/dev/null
+        remove_remaining_name "$existing_name"
+        continue
     fi
 
-    if label_exists "$name"; then
-        gh api --method PATCH "repos/${repo}/labels/$(label_url "$name")" \
-            -f new_name="$name" -f color="$color" -f description="$description" >/dev/null
-    else
+    renamed=false
+    while IFS= read -r alias; do
+        if is_configured_name "$alias"; then
+            continue
+        fi
+        existing_alias="$(find_remaining_name "$alias")"
+        if [[ -n "$existing_alias" ]]; then
+            gh api --method PATCH "repos/${repo}/labels/$(label_url "$existing_alias")" \
+                -f new_name="$name" -f color="$color" -f description="$description" >/dev/null
+            remove_remaining_name "$existing_alias"
+            renamed=true
+            break
+        fi
+    done < <(jq -r '.aliases[]?' <<<"$label")
+
+    if [[ "$renamed" == "false" ]]; then
         gh api --method POST "repos/${repo}/labels" \
             -f name="$name" -f color="$color" -f description="$description" >/dev/null
     fi
-done
+done < <(jq -c '.[]' "$config_file")
 
-configured_names="$(jq -c '[.[].name]' "$config_file")"
-gh api --paginate "repos/${repo}/labels?per_page=100" --jq '.[].name' | while IFS= read -r name; do
-    if ! jq -e --arg name "$name" 'index($name) != null' <<<"$configured_names" >/dev/null; then
-        gh api --method DELETE "repos/${repo}/labels/$(label_url "$name")" >/dev/null
-    fi
-done
+while IFS= read -r name; do
+    gh api --method DELETE "repos/${repo}/labels/$(label_url "$name")" >/dev/null
+done < <(jq -r '.[]' <<<"$remaining_names")

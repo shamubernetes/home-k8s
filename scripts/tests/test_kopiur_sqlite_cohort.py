@@ -158,7 +158,9 @@ class CohortTests(unittest.TestCase):
                 self.assertEqual(replication['spec']['sourceRef']['name'], app + '-nas-smb')
                 self.assertEqual(replication['spec']['destinationRef']['name'], app + '-r2')
                 resources = load_documents(appdir / 'app/kustomization.yaml')[0]['resources']
-                self.assertIn('../../../../templates/volsync', resources)
+                self.assertNotIn('../../../../templates/volsync', resources)
+                self.assertIn('./legacy-recovery-secrets.yaml', resources)
+                self.assertIn('./kopiur-policy.yaml', resources)
                 secrets = load_documents(appdir / 'app/externalsecret-kopiur.yaml')
                 self.assertEqual(secrets[0]['spec']['dataFrom'][0]['extract']['key'], 'kopiur-' + app)
                 self.assertEqual(secrets[1]['spec']['dataFrom'][-1]['extract']['key'], 'kopiur-' + app)

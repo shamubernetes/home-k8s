@@ -101,7 +101,9 @@ class OriginalQualificationTests(unittest.TestCase):
         qualification = (QUAL / 'kustomization.yaml').read_text()
         self.assertIn('- ./restores.yaml', qualification)
         self.assertIn('- ./native-proof.yaml', qualification)
-        self.assertIn('../../../../templates/volsync', kustomization)
+        self.assertNotIn('../../../../templates/volsync', kustomization)
+        self.assertIn('- ./legacy-recovery-secrets.yaml', kustomization)
+        self.assertIn('- ./kopiur-policy.yaml', kustomization)
 
 
 if __name__ == '__main__':

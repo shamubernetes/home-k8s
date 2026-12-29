@@ -10,7 +10,7 @@ import sys
 import tempfile
 import unittest
 
-from lib.test_helpers import REPO_ROOT as REPO
+from lib.test_helpers import REPO_ROOT as REPO, load_yaml_docs
 
 APP = REPO / 'kubernetes/apps/services/atproto-pds/app'
 SCRIPT = APP / 'kopiur-runtime/capture.cjs'
@@ -210,26 +210,77 @@ for(const name of ['fsyncSync','renameSync']) {
                 self.capture()
 
     def test_podtemplate_and_projected_delivery_contract(self):
-        # Base 08c8cf468. Hash fixtures work in shallow CI checkouts too.
-        baseline = {
-            'helmrelease.yaml': '1b6cfd717687a2c45b6738994a3c420189d21562af7220d450d4c15a8bdc56d6',
-            'kopiur-recurring-runtime-patch.yaml': '5df85b5fcef6217c4830ee3a17066ae97a0459d70b9e46d7d88bf69818cd3120',
-        }
-        for name, digest in baseline.items():
-            self.assertEqual(hashlib.sha256((APP / name).read_bytes()).hexdigest(), digest)
+        hr = load_yaml_docs(APP / 'helmrelease.yaml', timeout=15)[0]
+        controller = hr['spec']['values']['controllers']['atproto-pds']
+        self.assertEqual(controller['replicas'], 1)
+        self.assertEqual(controller['strategy'], 'Recreate')
+        app_container = controller['containers']['app']
+        self.assertIn('@sha256:', app_container['image']['tag'])
+        self.assertEqual(app_container['env']['PDS_DATA_DIRECTORY'], '/pds')
+        self.assertEqual(app_container['env']['PDS_BLOBSTORE_DISK_LOCATION'], '/pds/blocks')
+        self.assertTrue(app_container['securityContext']['readOnlyRootFilesystem'])
+        self.assertFalse(app_container['securityContext']['allowPrivilegeEscalation'])
+        pod_security = hr['spec']['values']['defaultPodOptions']['securityContext']
+        self.assertTrue(pod_security['runAsNonRoot'])
+        self.assertEqual((pod_security['runAsUser'], pod_security['runAsGroup'], pod_security['fsGroup']),
+                         (1000, 1000, 1000))
+        data_persistence = hr['spec']['values']['persistence']['data']
+        self.assertEqual(data_persistence['existingClaim'], 'atproto-pds')
+        self.assertEqual(data_persistence['globalMounts'], [{'path': '/pds'}])
+
+        patch = load_yaml_docs(APP / 'kopiur-recurring-runtime-patch.yaml', timeout=15)[0]
+        self.assertEqual(patch['spec']['upgrade']['serverSideApply'], 'disabled')
+        self.assertEqual(patch['spec']['timeout'], '35m')
+        patched_app = patch['spec']['values']['controllers']['atproto-pds']['containers']['app']
+        self.assertEqual(
+            patched_app['command'],
+            ['dumb-init', '--', 'sh', '/kopiur/recurring.sh', 'supervise', 'node', '--enable-source-maps', 'index.ts'],
+        )
+        self.assertEqual(patched_app['env']['QUIESCENCE_STATE_DIR'], '/pds/.kopiur-pds/coordination')
+        self.assertEqual(patched_app['env']['PDS_CAPTURE_SUPERVISOR'], '/kopiur/recurring.sh')
+        liveness = patched_app['probes']['liveness']['spec']
+        self.assertIsNone(liveness['httpGet'])
+        self.assertEqual(liveness['exec']['command'], ['node', '/kopiur/capture.cjs', 'liveness'])
+        runtime_mount = patch['spec']['values']['persistence']['kopiur-recurring']
+        self.assertEqual(runtime_mount['type'], 'configMap')
+        self.assertEqual(runtime_mount['name'], 'atproto-pds-kopiur-recurring')
+        mounts = runtime_mount['advancedMounts']['atproto-pds']['app']
+        self.assertEqual(mounts, [{'path': '/kopiur', 'readOnly': True}])
+        self.assertNotIn('subPath:', (APP / 'kopiur-recurring-runtime-patch.yaml').read_text())
+
         generator = (SCRIPT.parent / 'kustomization.yaml').read_text()
         self.assertIn('disableNameSuffixHash: true', generator)
         self.assertIn('reloader.stakater.com/ignore: "true"', generator)
-        self.assertNotIn('subPath:', (APP / 'kopiur-recurring-runtime-patch.yaml').read_text())
-        policy = (APP / 'kopiur-policy.yaml').read_text()
-        self.assertIn('copyMethod: Snapshot', policy)
-        self.assertIn('continueOnFailure: false', policy)
-        self.assertIn('flock -n', policy)
-        self.assertNotIn('ignoreErrors', policy)
-        self.assertIn('  suspend: true', policy)
-        schedule = (APP / 'kopiur-original.yaml').read_text().split('kind: SnapshotSchedule', 1)[1].split('---', 1)[0]
-        self.assertIn('    suspend: true', schedule)
-        self.assertIn('runOnCreate: false', schedule)
+
+        policy = load_yaml_docs(APP / 'kopiur-policy.yaml', timeout=15)[0]
+        policy_spec = policy['spec']
+        self.assertEqual(policy_spec['copyMethod'], 'Snapshot')
+        self.assertEqual(policy_spec['defaultDeletionPolicy'], 'Retain')
+        self.assertFalse(policy_spec['suspend'])
+        hook = policy_spec['hooks']['beforeSnapshot'][0]['workloadExec']
+        self.assertEqual(hook['container'], 'app')
+        self.assertFalse(hook['continueOnFailure'])
+        hook_cmd = ' '.join(hook['command'])
+        self.assertIn('flock -n', hook_cmd)
+        self.assertIn('node /kopiur/capture.cjs capture', hook_cmd)
+        ignore_rules = set(policy_spec['files']['ignoreRules'])
+        self.assertTrue({
+            '/.kopiur-pds/previous',
+            '/.kopiur-pds/pending',
+            '/.kopiur-pds/coordination',
+            '/.kopiur-pds/capture.lock',
+        } <= ignore_rules)
+        self.assertNotIn('ignoreErrors', (APP / 'kopiur-policy.yaml').read_text())
+
+        original_docs = load_yaml_docs(APP / 'kopiur-original.yaml', timeout=15)
+        schedule = next(d for d in original_docs if d['kind'] == 'SnapshotSchedule')
+        self.assertFalse(schedule['spec']['schedule']['suspend'])
+        self.assertFalse(schedule['spec']['schedule']['runOnCreate'])
+        self.assertEqual(schedule['spec']['schedule']['concurrencyPolicy'], 'Forbid')
+        replication = next(d for d in original_docs if d['kind'] == 'SnapshotReplication')
+        self.assertFalse(replication['spec']['suspend'])
+        self.assertEqual(replication['spec']['migrate']['policies'], 'none')
+        self.assertEqual(replication['spec']['pruning'], {'none': {}})
 
 
 if __name__ == '__main__':

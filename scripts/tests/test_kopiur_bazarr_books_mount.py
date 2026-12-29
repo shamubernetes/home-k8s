@@ -182,6 +182,37 @@ class BooksMountTests(unittest.TestCase):
         manifest = (ROOT / 'kubernetes/apps/arrs/bazarr/app/helmrelease.yaml').read_text()
         self.assertIn(module.IMAGE.split(':', 1)[1], manifest)
 
+    def test_manifest_image_parser_selects_app_container_and_fails_closed(self):
+        helper = load_script_module('kopiur_app_image', ROOT / 'scripts/kopiur_app_image.py')
+        digest = 'a' * 64
+        sample = f"""\
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+spec:
+  values:
+    controllers:
+      sample:
+        initContainers:
+          init-db:
+            image:
+              repository: ghcr.io/home-operations/postgres-init
+              tag: 17.6.0@sha256:{'b' * 64}
+        containers:
+          sidecar:
+            image:
+              repository: registry.k8s.io/git-sync/git-sync
+              tag: v4.8.1@sha256:{'c' * 64}
+          app:
+            image:
+              repository: "ghcr.io/example/sample" # inline comment
+              tag: '1.2.3@sha256:{digest}'
+"""
+        self.assertEqual(helper.parse_helmrelease_app_image(sample), f'ghcr.io/example/sample:1.2.3@sha256:{digest}')
+        with self.assertRaisesRegex(ValueError, 'unpinned'):
+            helper.parse_helmrelease_app_image(sample.replace(f'@sha256:{digest}', ''))
+        with self.assertRaisesRegex(ValueError, 'expected exactly one'):
+            helper.parse_helmrelease_app_image('spec:\n  values:\n    controllers: {}\n')
+
 
 if __name__ == '__main__':
     unittest.main()

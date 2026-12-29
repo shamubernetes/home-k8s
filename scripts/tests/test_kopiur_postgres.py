@@ -290,8 +290,7 @@ class ManifestTests(unittest.TestCase):
                 directory = REPO / "kubernetes/apps/arrs" / app / "app"
                 policy, schedule, replication = capture_resources(directory)
                 self.assert_capture_activation(app, policy, schedule, replication,
-                                               qualification_suspended=False,
-                                               schedule_suspended=app == "sonarr")
+                                               qualification_suspended=False)
                 self.assertNotIn("suspend", schedule["spec"])
                 spec = policy["spec"]
                 self.assertEqual(spec["copyMethod"], "Snapshot")
@@ -302,8 +301,11 @@ class ManifestTests(unittest.TestCase):
                 if app == "radarr":
                     # Kustomize injects the reviewed hot-delivered online helper.
                     expected = ["timeout", "--kill-after=30", "600", "sh", "-c", ""]
+                elif app == "sonarr":
+                    # Kustomize injects online-capture.sh inline without restarting Pods.
+                    expected = ["sh", "-ec", "REPLACED_BY_KUSTOMIZE"]
                 else:
-                    expected = ["sh", "/kopiur/recurring-capture.sh"] if app == "sonarr" else ["timeout", "600", "sh", "/kopiur/capture.sh"]
+                    expected = ["timeout", "600", "sh", "/kopiur/capture.sh"]
                 self.assertEqual(hook["command"], expected)
                 self.assertEqual(spec["verification"]["successExpr"], "stats.files > 0 && stats.errors == 0")
 
@@ -311,7 +313,7 @@ class ManifestTests(unittest.TestCase):
         for app in APPS:
             with self.subTest(app=app):
                 directory = REPO / "kubernetes/apps/arrs" / app / "app"
-                rendered = subprocess.run(["kustomize", "build", str(directory)], capture_output=True, check=True).stdout
+                rendered = subprocess.run(["kubectl", "kustomize", str(directory)], capture_output=True, check=True).stdout
                 docs = load_documents(text=rendered)
                 hr = next(d for d in docs if d["kind"] == "HelmRelease")
                 values = hr["spec"]["values"]
@@ -330,6 +332,13 @@ class ManifestTests(unittest.TestCase):
                 self.assertNotIn("globalMounts", values["persistence"]["media"])
                 cm = next(d for d in docs if d["kind"] == "ConfigMap" and "capture.sh" in d.get("data", {}))
                 self.assertEqual(cm["data"]["capture.sh"], MODULE["CAPTURE"].read_text())
+                if app == "sonarr":
+                    native_policy = next(d for d in docs if d["kind"] == "SnapshotPolicy" and
+                                         d["metadata"]["name"] == "sonarr")
+                    self.assertEqual(
+                        native_policy["spec"]["hooks"]["beforeSnapshot"][0]["workloadExec"]["command"],
+                        ["sh", "-ec", (directory / "online-capture.sh").read_text()],
+                    )
                 if app == "radarr":
                     policy, _, _ = capture_resources(directory)
                     if not policy["spec"]["suspend"]:

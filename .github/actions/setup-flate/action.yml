@@ -1,0 +1,56 @@
+# yaml-language-server: $schema=https://json.schemastore.org/github-action.json
+name: Setup Flate
+description: Install Flate at the exact version pinned in .mise.toml.
+
+inputs:
+  mise-config:
+    description: Path to the trusted .mise.toml file containing the Flate pin
+    required: false
+    default: .mise.toml
+  base:
+    description: Base branch input forwarded to home-operations/flate/action
+    required: false
+    default: ""
+  cache:
+    description: Enable Flate binary caching
+    required: false
+    default: "true"
+
+runs:
+  using: composite
+  steps:
+  - name: Resolve pinned Flate version
+    id: flate-version
+    shell: bash
+    env:
+      MISE_CONFIG: ${{ inputs.mise-config }}
+    run: |
+      set -euo pipefail
+      python3 - <<'PY'
+      import os
+      import re
+      import tomllib
+      from pathlib import Path
+
+      config_path = Path(os.environ["MISE_CONFIG"])
+      data = tomllib.loads(config_path.read_text(encoding="utf-8"))
+      raw = data.get("tools", {}).get("github:home-operations/flate")
+      if isinstance(raw, dict):
+          raw = raw.get("version")
+      if not isinstance(raw, str):
+          raise SystemExit(
+              f"{config_path}: missing string pin for tools['github:home-operations/flate']"
+          )
+      version = raw.removeprefix("v")
+      if not re.fullmatch(r"\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?", version):
+          raise SystemExit(f"{config_path}: invalid Flate version pin: {raw!r}")
+      with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as out:
+          out.write(f"version={version}\n")
+      PY
+
+  - name: Install Flate
+    uses: home-operations/flate/action@90cd40f400e6c81eda8aaac2be9766e9181790fc # v0.8.3
+    with:
+      base: ${{ inputs.base }}
+      cache: ${{ inputs.cache }}
+      version: ${{ steps.flate-version.outputs.version }}

@@ -626,14 +626,25 @@ with Path(os.environ["FAKE_KUBECTL_LOG"]).open("a") as stream:
 
         case_blocks = re.findall(r'case "\$SUITE" in\n(.*?)\n\s*esac', text, flags=re.S)
         allowlist_blocks = [b for b in case_blocks if "Unknown recovery suite" in b]
+        package_blocks = [b for b in case_blocks if "suite_packages=(" in b]
         toolchain_blocks = [b for b in case_blocks if "tools=(" in b]
         self.assertEqual(len(allowlist_blocks), 1, "expected one suite allowlist case block")
+        self.assertEqual(len(package_blocks), 1, "expected one suite package selection case block")
         self.assertEqual(len(toolchain_blocks), 1, "expected one suite toolchain case block")
         allowlist_script = f'set -euo pipefail\ncase "$SUITE" in\n{allowlist_blocks[0]}\nesac\n'
+        package_script = (
+            f'set -euo pipefail\ncase "$SUITE" in\n{package_blocks[0]}\nesac\n'
+            'printf "%s\\n" "${suite_packages[@]}"\n'
+        )
         toolchain_script = f'set -euo pipefail\ncase "$SUITE" in\n{toolchain_blocks[0]}\nesac\n'
+        import tomllib
+
+        mise_tools = tomllib.loads((self.repo / ".mise.toml").read_text(encoding="utf-8"))["tools"]
+        lock_tools = tomllib.loads((self.repo / "mise.lock").read_text(encoding="utf-8"))["tools"]
         for suite in options:
             for block_name, check_script in (
                 ("allowlist", allowlist_script),
+                ("packages", package_script),
                 ("toolchain", toolchain_script),
             ):
                 with self.subTest(block=block_name, suite=suite):
@@ -644,6 +655,175 @@ with Path(os.environ["FAKE_KUBECTL_LOG"]).open("a") as stream:
                         capture_output=True,
                     )
                     self.assertEqual(res.returncode, 0, res.stderr)
+                    if block_name == "packages":
+                        selected = [line.strip() for line in res.stdout.splitlines() if line.strip()]
+                        self.assertTrue(selected, f"no mise packages selected for {suite}")
+                        for tool in selected:
+                            self.assertIn(tool, mise_tools)
+                            self.assertIn(tool, lock_tools)
+
+    def test_filter_mise_config_filters_tools_lockfile_and_strips_credential_env(self) -> None:
+        import tomllib
+
+        source_mise = tomllib.loads((self.repo / ".mise.toml").read_text(encoding="utf-8"))
+        requested = ["python", "yq", "kustomize", "kubectl", "helm", "jq", "flux2"]
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            out_dir = Path(tmpdir) / "recovery-tools"
+            out_config = out_dir / "mise.toml"
+            out_lock = out_dir / "mise.lock"
+            res = subprocess.run(
+                [
+                    str(self.repo / "scripts/filter-mise-config"),
+                    "--input",
+                    str(self.repo / ".mise.toml"),
+                    "--output",
+                    str(out_config),
+                    "--lock-input",
+                    str(self.repo / "mise.lock"),
+                    "--lock-output",
+                    str(out_lock),
+                    *requested,
+                ],
+                text=True,
+                capture_output=True,
+                check=False,
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+
+            rendered = tomllib.loads(out_config.read_text(encoding="utf-8"))
+            self.assertEqual(set(rendered["tools"].keys()), set(requested))
+            for tool in requested:
+                self.assertEqual(rendered["tools"][tool], source_mise["tools"][tool])
+            self.assertEqual(rendered.get("env"), {"MISE_LOCKED": "1"})
+            self.assertEqual(rendered.get("settings"), source_mise.get("settings"))
+
+            locked = tomllib.loads(out_lock.read_text(encoding="utf-8"))
+            self.assertEqual(set(locked["tools"].keys()), set(requested))
+            for tool in requested:
+                entry = locked["tools"][tool][0]
+                self.assertIn("platforms.linux-x64", entry)
+                self.assertIn("platforms.macos-arm64", entry)
+
+            missing_out = Path(tmpdir) / "missing.toml"
+            missing = subprocess.run(
+                [
+                    str(self.repo / "scripts/filter-mise-config"),
+                    "--input",
+                    str(self.repo / ".mise.toml"),
+                    "--output",
+                    str(missing_out),
+                    "python",
+                    "nonexistent-tool",
+                ],
+                text=True,
+                capture_output=True,
+                check=False,
+            )
+            self.assertNotEqual(missing.returncode, 0)
+            self.assertFalse(missing_out.exists())
+
+            dup_req = subprocess.run(
+                [
+                    str(self.repo / "scripts/filter-mise-config"),
+                    "--input",
+                    str(self.repo / ".mise.toml"),
+                    "--output",
+                    str(missing_out),
+                    "python",
+                    "python",
+                ],
+                text=True,
+                capture_output=True,
+                check=False,
+            )
+            self.assertNotEqual(dup_req.returncode, 0)
+            self.assertFalse(missing_out.exists())
+
+    def test_setup_flate_action_resolves_mise_pin_and_rejects_invalid_config(self) -> None:
+        import tomllib
+
+        action_path = self.repo / ".github/actions/setup-flate/action.yml"
+        action_json = subprocess.run(
+            ["yq", "-o=json", ".", str(action_path)],
+            text=True,
+            capture_output=True,
+            check=True,
+        ).stdout
+        action = json.loads(action_json)
+        resolve_step = next(s for s in action["runs"]["steps"] if s.get("id") == "flate-version")
+        expected = tomllib.loads((self.repo / ".mise.toml").read_text(encoding="utf-8"))["tools"][
+            "github:home-operations/flate"
+        ].removeprefix("v")
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            github_output = Path(tmpdir) / "github-output"
+            res = subprocess.run(
+                ["bash", "-c", resolve_step["run"]],
+                env={
+                    **os.environ,
+                    "MISE_CONFIG": str(self.repo / ".mise.toml"),
+                    "GITHUB_OUTPUT": str(github_output),
+                },
+                text=True,
+                capture_output=True,
+                check=False,
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertEqual(github_output.read_text(encoding="utf-8").strip(), f"version={expected}")
+
+            bad_config = Path(tmpdir) / "bad.toml"
+            bad_config.write_text('[tools]\n"github:home-operations/flate" = "not-a-version"\n', encoding="utf-8")
+            bad = subprocess.run(
+                ["bash", "-c", resolve_step["run"]],
+                env={
+                    **os.environ,
+                    "MISE_CONFIG": str(bad_config),
+                    "GITHUB_OUTPUT": str(github_output),
+                },
+                text=True,
+                capture_output=True,
+                check=False,
+            )
+            self.assertNotEqual(bad.returncode, 0)
+
+    def test_renovate_annotated_manager_matches_schema_generator_action(self) -> None:
+        action_rel = ".github/actions/setup-schema-generator/action.yml"
+        action_text = (self.repo / action_rel).read_text(encoding="utf-8")
+        probe = subprocess.run(
+            [
+                "node",
+                "-e",
+                """
+                const fs = require("fs");
+                const vm = require("vm");
+                const cfg = vm.runInNewContext("(" + fs.readFileSync(process.argv[1], "utf8") + ")");
+                const mgr = cfg.customManagers.find((m) => m.description === "Process annotated dependencies");
+                if (!mgr) throw new Error("missing Process annotated dependencies manager");
+                const filePath = process.argv[2];
+                const content = process.argv[3];
+                const fileMatched = mgr.managerFilePatterns.some((pat) => {
+                  const m = pat.match(/^\\/(.+)\\/([a-z]*)$/);
+                  return new RegExp(m[1], m[2]).test(filePath);
+                });
+                if (!fileMatched) throw new Error("managerFilePatterns did not match " + filePath);
+                const match = new RegExp(mgr.matchStrings[0]).exec(content);
+                if (!match || !match.groups) throw new Error("matchStrings did not match action content");
+                console.log(JSON.stringify(match.groups));
+                """,
+                str(self.repo / ".github/renovate/customManagers.json5"),
+                action_rel,
+                action_text,
+            ],
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        self.assertEqual(probe.returncode, 0, probe.stderr)
+        groups = json.loads(probe.stdout)
+        self.assertEqual(groups["datasource"], "pypi")
+        self.assertEqual(groups["depName"], "openapi2jsonschema2")
+        self.assertRegex(groups["currentValue"], r"^\d+\.\d+\.\d+$")
 
 
 if __name__ == "__main__":

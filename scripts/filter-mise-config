@@ -1,0 +1,261 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+  cat >&2 <<'EOF'
+usage: filter-mise-config --input FILE --output FILE [--lock-input FILE --lock-output FILE] TOOL [TOOL ...]
+EOF
+  exit 2
+}
+
+input=""
+output=""
+lock_input=""
+lock_output=""
+tools=()
+
+while (( $# > 0 )); do
+  case "$1" in
+    --input)
+      (( $# >= 2 )) || usage
+      input=$2
+      shift 2
+      ;;
+    --output)
+      (( $# >= 2 )) || usage
+      output=$2
+      shift 2
+      ;;
+    --lock-input)
+      (( $# >= 2 )) || usage
+      lock_input=$2
+      shift 2
+      ;;
+    --lock-output)
+      (( $# >= 2 )) || usage
+      lock_output=$2
+      shift 2
+      ;;
+    --)
+      shift
+      tools+=("$@")
+      break
+      ;;
+    -*)
+      usage
+      ;;
+    *)
+      tools+=("$1")
+      shift
+      ;;
+  esac
+done
+
+[[ -n $input && -n $output && ${#tools[@]} -gt 0 ]] || usage
+if [[ -n $lock_input || -n $lock_output ]]; then
+  [[ -n $lock_input && -n $lock_output ]] || usage
+  [[ -f $lock_input ]] || { printf 'missing lockfile: %s\n' "$lock_input" >&2; exit 1; }
+fi
+[[ -f $input ]] || { printf 'missing mise config: %s\n' "$input" >&2; exit 1; }
+
+for ((i = 0; i < ${#tools[@]}; i++)); do
+  [[ -n ${tools[i]} ]] || usage
+  for ((j = 0; j < i; j++)); do
+    if [[ ${tools[i]} == "${tools[j]}" ]]; then
+      printf 'duplicate requested tool: %s\n' "${tools[i]}" >&2
+      exit 2
+    fi
+  done
+done
+
+mkdir -p "$(dirname "$output")"
+tmp_config=$(mktemp "$(dirname "$output")/.mise-config.tmp.XXXXXX")
+tmp_lock=""
+cleanup() {
+  rm -f "$tmp_config" "${tmp_lock:-}"
+}
+trap cleanup EXIT
+
+tools_list=$(printf '%s\n' "${tools[@]}")
+
+TOOLS_LIST="$tools_list" awk \
+  -v enable_lock="${lock_output:+1}" \
+  '
+  function trim(s) {
+    sub(/^[[:space:]]+/, "", s)
+    sub(/[[:space:]]+$/, "", s)
+    return s
+  }
+  BEGIN {
+    n = split(ENVIRON["TOOLS_LIST"], req, "\n")
+    req_count = 0
+    for (i = 1; i <= n; i++) {
+      if (req[i] != "") {
+        req_count++
+        req_order[req_count] = req[i]
+        wanted[req[i]] = 1
+      }
+    }
+    section = ""
+    has_settings = 0
+    settings_count = 0
+  }
+  {
+    raw = $0
+    stripped = trim(raw)
+    if (stripped ~ /^\[[^]]+\]$/) {
+      section = substr(stripped, 2, length(stripped) - 2)
+      if (section == "settings") {
+        has_settings = 1
+      }
+      next
+    }
+    if (section == "tools") {
+      if (stripped == "" || stripped ~ /^#/) {
+        next
+      }
+      eq = index(raw, "=")
+      if (eq == 0) {
+        next
+      }
+      key = trim(substr(raw, 1, eq - 1))
+      if (key ~ /^".*"$/) {
+        key = substr(key, 2, length(key) - 2)
+      } else if (key ~ /^'\''.*'\''$/) {
+        key = substr(key, 2, length(key) - 2)
+      }
+      if (key in wanted) {
+        if (key in found) {
+          printf "duplicate tool definition in mise config: %s\n", key > "/dev/stderr"
+          exit 1
+        }
+        found[key] = raw
+      }
+    } else if (section == "settings") {
+      settings_count++
+      settings_lines[settings_count] = raw
+    }
+  }
+  END {
+    missing = 0
+    for (i = 1; i <= req_count; i++) {
+      t = req_order[i]
+      if (!(t in found)) {
+        printf "tool not found in mise config: %s\n", t > "/dev/stderr"
+        missing = 1
+      }
+    }
+    if (missing) {
+      exit 1
+    }
+    print "[tools]"
+    for (i = 1; i <= req_count; i++) {
+      print found[req_order[i]]
+    }
+    if (enable_lock == "1") {
+      print ""
+      print "[env]"
+      print "MISE_LOCKED = \"1\""
+    }
+    if (has_settings) {
+      while (settings_count > 0 && trim(settings_lines[settings_count]) == "") {
+        settings_count--
+      }
+      if (settings_count > 0) {
+        print ""
+        print "[settings]"
+        for (i = 1; i <= settings_count; i++) {
+          print settings_lines[i]
+        }
+      }
+    }
+  }
+  ' "$input" > "$tmp_config"
+
+if [[ -n $lock_input ]]; then
+  mkdir -p "$(dirname "$lock_output")"
+  tmp_lock=$(mktemp "$(dirname "$lock_output")/.mise-lock.tmp.XXXXXX")
+  TOOLS_LIST="$tools_list" awk \
+    '
+    function trim(s) {
+      sub(/^[[:space:]]+/, "", s)
+      sub(/[[:space:]]+$/, "", s)
+      return s
+    }
+    function extract_tool_key(header,   rest, key, qend, dot) {
+      if (header ~ /^\[\[tools\./) {
+        rest = substr(header, 9, length(header) - 10)
+      } else if (header ~ /^\[tools\./) {
+        rest = substr(header, 8, length(header) - 8)
+      } else {
+        return ""
+      }
+      if (substr(rest, 1, 1) == "\"") {
+        rest = substr(rest, 2)
+        qend = index(rest, "\"")
+        if (qend == 0) {
+          return ""
+        }
+        key = substr(rest, 1, qend - 1)
+      } else {
+        dot = index(rest, ".")
+        if (dot > 0) {
+          key = substr(rest, 1, dot - 1)
+        } else {
+          key = rest
+        }
+      }
+      return key
+    }
+    BEGIN {
+      n = split(ENVIRON["TOOLS_LIST"], req, "\n")
+      req_count = 0
+      for (i = 1; i <= n; i++) {
+        if (req[i] != "") {
+          req_count++
+          req_order[req_count] = req[i]
+          wanted[req[i]] = 1
+        }
+      }
+      in_header = 1
+      keep = 0
+    }
+    {
+      raw = $0
+      stripped = trim(raw)
+      if (stripped ~ /^\[/) {
+        in_header = 0
+        key = extract_tool_key(stripped)
+        if (key != "" && (key in wanted)) {
+          keep = 1
+          if (stripped ~ /^\[\[tools\./) {
+            seen[key] = 1
+          }
+        } else {
+          keep = 0
+        }
+      }
+      if (in_header || keep) {
+        print raw
+      }
+    }
+    END {
+      missing = 0
+      for (i = 1; i <= req_count; i++) {
+        t = req_order[i]
+        if (!(t in seen)) {
+          printf "tool not found in mise.lock: %s\n", t > "/dev/stderr"
+          missing = 1
+        }
+      }
+      if (missing) {
+        exit 1
+      }
+    }
+    ' "$lock_input" > "$tmp_lock"
+  mv "$tmp_lock" "$lock_output"
+  tmp_lock=""
+fi
+
+mv "$tmp_config" "$output"
+tmp_config=""

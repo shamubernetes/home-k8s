@@ -1,0 +1,23 @@
+# yaml-language-server: $schema=https://json.schemastore.org/github-action.json
+name: Helm GHCR Login
+description: Authenticate Helm to ghcr.io for private OCI chart pulls.
+
+inputs:
+  username:
+    description: GHCR username
+    required: true
+  token:
+    description: GHCR read token
+    required: true
+
+runs:
+  using: composite
+  steps:
+  - name: Log in to GHCR
+    shell: bash
+    env:
+      GHCR_TOKEN: ${{ inputs.token }}
+      GHCR_USERNAME: ${{ inputs.username }}
+    run: |
+      set -euo pipefail
+      printf '%s' "$GHCR_TOKEN" | helm registry login ghcr.io --username "$GHCR_USERNAME" --password-stdin

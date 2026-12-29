@@ -45,7 +45,7 @@ for ((attempt = 1; attempt <= attempts; attempt++)); do
   if (
     cd "$checkout"
     flate --no-progress get images \
-      --allow-missing-secrets \
+      --allow-missing-kinds Secret \
       --restrict-egress \
       --registry-config "$registry_config" \
       --path kubernetes \

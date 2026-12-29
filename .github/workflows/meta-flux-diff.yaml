@@ -22,6 +22,8 @@ jobs:
       uses: bjw-s-labs/action-changed-files@147be9638332cf68fd60714a610509d7a9360d60 # v0.7.0
       with:
         patterns: |
+          .github/actions/helm-ghcr-login/**
+          .github/actions/setup-flate/**
           .github/workflows/meta-flux-diff.yaml
           .mise.toml
           kubernetes/**/*
@@ -37,18 +39,14 @@ jobs:
 
     - name: Setup Flate
       if: ${{ steps.relevant.outputs.changed_files != '[]' }}
-      uses: home-operations/flate/action@90cd40f400e6c81eda8aaac2be9766e9181790fc # v0.8.3
-      with:
-        base: ""
-        cache: true
-        version: 0.4.12
+      uses: ./.github/actions/setup-flate
 
     - name: Log in to GHCR for private chart validation
       if: ${{ steps.relevant.outputs.changed_files != '[]' }}
-      env:
-        GHCR_TOKEN: ${{ secrets.GHCR_READ_TOKEN }}
-        GHCR_USERNAME: ${{ vars.GHCR_READ_USERNAME }}
-      run: printf '%s' "$GHCR_TOKEN" | helm registry login ghcr.io --username "$GHCR_USERNAME" --password-stdin
+      uses: ./.github/actions/helm-ghcr-login
+      with:
+        username: ${{ vars.GHCR_READ_USERNAME }}
+        token: ${{ secrets.GHCR_READ_TOKEN }}
 
     - name: Validate full rendered tree
       if: ${{ steps.relevant.outputs.changed_files != '[]' }}
@@ -85,18 +83,16 @@ jobs:
 
     - name: Setup Flate
       if: ${{ steps.kubernetes.outputs.changed_files != '[]' }}
-      uses: home-operations/flate/action@90cd40f400e6c81eda8aaac2be9766e9181790fc # v0.8.3
+      uses: ./pull/.github/actions/setup-flate
       with:
-        base: ""
-        cache: true
-        version: 0.4.12
+        mise-config: pull/.mise.toml
 
     - name: Log in to GHCR for private chart rendering
       if: ${{ steps.kubernetes.outputs.changed_files != '[]' }}
-      env:
-        GHCR_TOKEN: ${{ secrets.GHCR_READ_TOKEN }}
-        GHCR_USERNAME: ${{ vars.GHCR_READ_USERNAME }}
-      run: printf '%s' "$GHCR_TOKEN" | helm registry login ghcr.io --username "$GHCR_USERNAME" --password-stdin
+      uses: ./pull/.github/actions/helm-ghcr-login
+      with:
+        username: ${{ vars.GHCR_READ_USERNAME }}
+        token: ${{ secrets.GHCR_READ_TOKEN }}
 
     - name: Render resource and image diffs
       if: ${{ steps.kubernetes.outputs.changed_files != '[]' }}
@@ -105,13 +101,13 @@ jobs:
       run: |
         set -euo pipefail
         flate --no-progress diff all \
-          --allow-missing-secrets \
+          --allow-missing-kinds Secret \
           --path pull/kubernetes \
           --path-orig default/kubernetes \
           --output github > rendered.diff &
         resource_pid=$!
         flate --no-progress diff images \
-          --allow-missing-secrets \
+          --allow-missing-kinds Secret \
           --path pull/kubernetes \
           --path-orig default/kubernetes \
           --output json > images.json &

@@ -102,37 +102,51 @@ jobs:
           fi
         done < "$RUNNER_TEMP/recovery-heads"
         [[ $found == true ]] || { echo 'Commit is not a repository branch tip' >&2; exit 1; }
+
+    - name: Checkout trusted Mise pins
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        repository: shamubernetes/home-k8s
+        ref: refs/heads/main
+        path: trusted-mise
+        sparse-checkout: |
+          .mise.toml
+          mise.lock
+          scripts/filter-mise-config
+        sparse-checkout-cone-mode: false
+        persist-credentials: false
+        fetch-depth: 1
+
+    - name: Generate trusted suite Mise config
+      env:
+        SUITE: ${{ inputs.suite }}
+      run: |
+        set -euo pipefail
         mkdir -p "$RUNNER_TEMP/recovery-tools"
-        # mise-action writes its mise_toml input in the checkout, not working_directory.
-        # Keep the trusted config beside the tools installation instead.
+        # Derive suite-scoped tool pins from trusted main's .mise.toml and mise.lock,
+        # keeping the generated config outside the candidate checkout without credential env paths.
         case "$SUITE" in
           deadlines)
-            cat > "$RUNNER_TEMP/recovery-tools/mise.toml" <<'TOML'
-        [tools]
-        python = "3.14.7"
-        yq = "4.53.6"
-        kyverno = "1.19.1"
-        TOML
+            suite_packages=(python yq kyverno)
             ;;
           postgres-*)
-            cat > "$RUNNER_TEMP/recovery-tools/mise.toml" <<'TOML'
-        [tools]
-        python = "3.14.7"
-        yq = "4.53.6"
-        kustomize = "5.8.1"
-        kubectl = "1.37.1"
-        helm = "4.3.0"
-        jq = "1.8.2"
-        flux2 = "2.9.5"
-        TOML
+            suite_packages=(python yq kustomize kubectl helm jq flux2)
             ;;
           mixed-*|grimmory-fence|identities|radarr-transport|cwa-bdl-startup|chaptarr-startup|bazarr-books-mount|listenarr-books-mount|radarr-books-mount|sonarr-books-mount|whisparr-books-mount)
-            cat > "$RUNNER_TEMP/recovery-tools/mise.toml" <<'TOML'
-        [tools]
-        python = "3.14.7"
-        TOML
+            suite_packages=(python)
+            ;;
+          *)
+            echo 'Unknown suite toolchain' >&2
+            exit 1
             ;;
         esac
+        trusted-mise/scripts/filter-mise-config \
+          --input trusted-mise/.mise.toml \
+          --output "$RUNNER_TEMP/recovery-tools/mise.toml" \
+          --lock-input trusted-mise/mise.lock \
+          --lock-output "$RUNNER_TEMP/recovery-tools/mise.lock" \
+          "${suite_packages[@]}"
+        rm -rf trusted-mise
         printf 'TMPDIR=%s\nMISE_TRUSTED_CONFIG_PATHS=%s/recovery-tools\n' \
           "$RUNNER_TEMP" "$RUNNER_TEMP" >> "$GITHUB_ENV"
 
@@ -157,10 +171,9 @@ jobs:
     - name: Setup recovery tools
       uses: jdx/mise-action@a5ec3d509d64a7ab52a24d42140b1d69468bb72d # v5.7.1
       with:
-        version: v2026.9.14
         working_directory: ${{ runner.temp }}/recovery-tools
         cache: true
-        cache_key_prefix: recovery-${{ inputs.suite }}-v2
+        cache_key_prefix: recovery-${{ inputs.suite }}-v3
         fetch_from_github: false
         github_token: ""
         env: true
@@ -172,7 +185,8 @@ jobs:
         SUITE: ${{ inputs.suite }}
       run: |
         set -euo pipefail
-        [[ $(python3 --version) == 'Python 3.14.7' ]]
+        expected_python=$(python3 -c 'import pathlib, sys, tomllib; print(tomllib.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))["tools"]["python"])' "$RUNNER_TEMP/recovery-tools/mise.toml")
+        [[ $(python3 --version) == "Python ${expected_python}" ]]
         case "$SUITE" in
           deadlines) tools=(python3 yq kyverno) ;;
           postgres-*) tools=(python3 yq kustomize kubectl helm jq flux) ;;

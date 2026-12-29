@@ -4,6 +4,9 @@ set -euo pipefail
 repo_root=$(git rev-parse --show-toplevel)
 cd "$repo_root"
 
+# shellcheck source=scripts/tests/lib/envoy_assertions.sh
+source "$repo_root/scripts/tests/lib/envoy_assertions.sh"
+
 app=kubernetes/apps/arrs/profilarr/app
 route="$app/httproute-envoy-api-hermes.yaml"
 policy="$app/securitypolicy-hermes-machine.yaml"
@@ -18,34 +21,22 @@ if [[ ! -f $route || ! -f $policy ]]; then
   exit 1
 fi
 
-# Construct the literal Flux placeholder so yq does not interpret ${...}.
-yq -e '
-  .apiVersion == "gateway.networking.k8s.io/v1" and
-  .kind == "HTTPRoute" and
-  .metadata.name == "profilarr-envoy-api-hermes" and
-  .metadata.namespace == "arrs" and
-  (.spec.hostnames | length) == 1 and
-  .spec.hostnames[0] == ("profilarr." + "$" + "{HOME_DOMAIN}") and
-  (.spec.parentRefs | length) == 1 and
-  .spec.parentRefs[0].name == "envoy-internal" and
-  .spec.parentRefs[0].namespace == "network" and
-  .spec.parentRefs[0].sectionName == "https" and
-  (.spec.rules | length) == 1 and
-  (.spec.rules[0].matches | length) == 1 and
-  .spec.rules[0].matches[0].path.type == "PathPrefix" and
-  .spec.rules[0].matches[0].path.value == "/api" and
-  (.spec.rules[0].matches[0].headers | length) == 1 and
-  .spec.rules[0].matches[0].headers[0].name == "X-Api-Key" and
-  .spec.rules[0].matches[0].headers[0].type == "RegularExpression" and
-  .spec.rules[0].matches[0].headers[0].value == ".+" and
-  (.spec.rules[0].backendRefs | length) == 1 and
-  .spec.rules[0].backendRefs[0].name == "profilarr" and
-  .spec.rules[0].backendRefs[0].port == 6868 and
-  (.spec.rules[0].filters | length) == 1 and
-  .spec.rules[0].filters[0].type == "RequestHeaderModifier" and
-  (.spec.rules[0].filters[0].requestHeaderModifier.remove | sort | join(",")) ==
-    "X-Auth-Request-Email,X-Auth-Request-Groups,X-Auth-Request-User"
-' "$route" >/dev/null
+assert_envoy_internal_httproute \
+  "$route" \
+  "profilarr-envoy-api-hermes" \
+  "profilarr.\${HOME_DOMAIN}" \
+  "/api" \
+  "profilarr" \
+  6868 \
+  identity \
+  '
+    .apiVersion == "gateway.networking.k8s.io/v1" and
+    .metadata.namespace == "arrs" and
+    (.spec.rules[0].matches[0].headers | length) == 1 and
+    .spec.rules[0].matches[0].headers[0].name == "X-Api-Key" and
+    .spec.rules[0].matches[0].headers[0].type == "RegularExpression" and
+    .spec.rules[0].matches[0].headers[0].value == ".+"
+  '
 
 yq -e '
   .apiVersion == "gateway.envoyproxy.io/v1alpha1" and

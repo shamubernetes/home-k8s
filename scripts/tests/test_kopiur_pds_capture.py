@@ -9,7 +9,8 @@ import tarfile
 import tempfile
 import unittest
 
-REPO = Path(__file__).resolve().parents[2]
+from lib.test_helpers import REPO_ROOT as REPO
+
 SCRIPT = REPO / 'scripts/kopiur-pds-capture.cjs'
 
 

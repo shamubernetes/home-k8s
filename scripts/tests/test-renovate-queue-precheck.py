@@ -2,19 +2,15 @@
 
 from __future__ import annotations
 
-import importlib.util
 import json
-import pathlib
 import unittest
 from typing import Any
 from unittest import mock
 
-SCRIPT = pathlib.Path(__file__).parents[1] / "renovate-queue-precheck.py"
-SPEC = importlib.util.spec_from_file_location("renovate_queue_precheck", SCRIPT)
-assert SPEC is not None
-MODULE = importlib.util.module_from_spec(SPEC)
-assert SPEC.loader is not None
-SPEC.loader.exec_module(MODULE)
+from lib.test_helpers import REPO_ROOT, load_script_module
+
+SCRIPT = REPO_ROOT / "scripts" / "renovate-queue-precheck.py"
+MODULE = load_script_module("renovate_queue_precheck", SCRIPT)
 
 
 class RenovateQueuePrecheckTests(unittest.TestCase):

@@ -8,7 +8,8 @@ from typing import Any
 import unittest
 from unittest.mock import patch
 
-ROOT = Path(__file__).resolve().parents[2]
+from lib.test_helpers import REPO_ROOT as ROOT
+
 SOURCE = ROOT / "scripts/kopiur-bazarr-original.py"
 WORKFLOW = ROOT / ".github/workflows/recovery-verify.yaml"
 NAS = "a" * 32

@@ -12,14 +12,16 @@ import unittest
 import uuid
 
 IMAGE = 'alpine@sha256:14358309a308569c32bdc37e2e0e9694be33a9d99e68afb0f5ff33cc1f695dce'
-REPO = Path(__file__).resolve().parents[2]
+from lib.test_helpers import REPO_ROOT as REPO, load_yaml
 
 
 class PrivateFileAccess(unittest.TestCase):
     def test_cwa_mover_reads_private_files_without_write_override(self):
         policy = REPO / 'kubernetes/apps/arrs/cwa-bdl/app/kopiur-policy.yaml'
-        mover = json.loads(subprocess.check_output([
-            'yq', '-o=json', 'select(.kind == "SnapshotPolicy") | .spec.mover', str(policy)]))
+        mover = load_yaml(
+            policy,
+            expression='select(.kind == "SnapshotPolicy") | .spec.mover',
+        )
         security = mover['securityContext']
         self.assertEqual(security['capabilities'], {'drop': ['ALL'], 'add': ['DAC_READ_SEARCH']})
         self.assertFalse(security['allowPrivilegeEscalation'])

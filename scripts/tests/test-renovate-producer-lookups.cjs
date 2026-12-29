@@ -3,19 +3,11 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const { execFileSync } = require("node:child_process");
-const { createRequire } = require("node:module");
-const { pathToFileURL } = require("node:url");
+const { loadRenovate } = require("./lib/renovate_loader.cjs");
 
 async function main() {
-  const install = execFileSync("mise", ["where", "npm:renovate"], { encoding: "utf8" }).trim();
-  const root = fs.realpathSync(path.join(install, "node_modules", "renovate"));
-  const load = (name) => import(pathToFileURL(path.join(root, "dist", name)).href);
-  await (await load("logger/index.js")).init();
-  const repo = path.resolve(__dirname, "../..");
-  (await load("config/global.js")).GlobalConfig.set({ localDir: repo });
-  const json5 = createRequire(path.join(root, "package.json"))("json5");
-  const config = json5.parse(fs.readFileSync(path.join(repo, ".github/renovate.json5"), "utf8"));
+  const { load, repo, parseJson5 } = await loadRenovate();
+  const config = parseJson5(".github/renovate.json5");
   const { extractPackageFile: fluxExtract } = await load("modules/manager/flux/extract.js");
   const zooFile = "kubernetes/apps/services/zoo-operator/app/ocirepository.yaml";
   const zoo = fluxExtract(fs.readFileSync(path.join(repo, zooFile), "utf8"), zooFile, {}).deps;
@@ -61,7 +53,7 @@ async function main() {
   }
   const convexFile = "kubernetes/apps/services/convex/app/helmrelease.yaml";
   const convex = await extractors["helm-values"](fs.readFileSync(path.join(repo, convexFile), "utf8"), convexFile, {});
-  const convexRules = json5.parse(fs.readFileSync(path.join(repo, ".github/renovate/packageRules.json5"), "utf8")).packageRules.filter((r) => r.description === "Convex runtime image digests");
+  const convexRules = parseJson5(".github/renovate/packageRules.json5").packageRules.filter((r) => r.description === "Convex runtime image digests");
   assert.equal(convexRules.length, 1);
   for (const [image, pin] of [
     ["backend", "sha256:1f2044e3eac463ac78973b136c0baf72d4ada602611d853d6f99f280e29e0a98"],

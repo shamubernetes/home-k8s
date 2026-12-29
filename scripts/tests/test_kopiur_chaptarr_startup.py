@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Host regressions, not native-image or production capture acceptance."""
 import ast
-import importlib.util
-from pathlib import Path
 import subprocess
 import unittest
-ROOT = Path(__file__).resolve().parents[2]
+
+from lib.test_helpers import REPO_ROOT as ROOT, load_script_module
+
 HOLD = ROOT / 'scripts/kopiur-chaptarr-startup-hold.sh'
 NATIVE = ROOT / 'scripts/kopiur-chaptarr-startup-native.py'
 
@@ -38,11 +38,7 @@ class ChaptarrStartup(unittest.TestCase):
             self.assertIn('native qualification check failed', list(constants(code)))
 
     def test_native_identity_is_exact(self):
-        spec = importlib.util.spec_from_file_location('native', NATIVE)
-        if spec is None or spec.loader is None:
-            self.fail('native module unavailable')
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
+        module = load_script_module('native', NATIVE)
         self.assertEqual(module.IMAGE, 'docker.io/chaptarr/chaptarr:0.9.965@sha256:bb00d67cbe1485d1cd61ef178362a29b42aa08f86b290841aab4b115ad2647a6')
         self.assertIn('exec /entrypoint.sh dotnet /app/Chaptarr.dll -nobrowser -data=/config', HOLD.read_text())
 

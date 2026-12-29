@@ -1,20 +1,14 @@
 #!/usr/bin/env python3
 """Synthetic fixtures for the Talos 1.14 config migration boundary."""
-import importlib.machinery
-import importlib.util
-import json
 import pathlib
 import subprocess
 import tempfile
 import unittest
 
-ROOT = pathlib.Path(__file__).resolve().parents[2]
+from lib.test_helpers import REPO_ROOT as ROOT, load_script_module, load_yaml_docs
+
 APPEND = ROOT / "scripts/append-talos-config-documents"
-loader = importlib.machinery.SourceFileLoader("guard", str(ROOT / "scripts/require-talos-config-version"))
-spec = importlib.util.spec_from_loader(loader.name, loader)
-assert spec is not None
-guard = importlib.util.module_from_spec(spec)
-loader.exec_module(guard)
+guard = load_script_module("guard", ROOT / "scripts/require-talos-config-version")
 
 BASE = """version: v1alpha1
 machine:
@@ -52,8 +46,7 @@ class AppendTests(unittest.TestCase):
     def test_only_generated_podsecurity_removed(self):
         result = self.invoke()
         self.assertEqual(result.returncode, 0, result.stderr)
-        raw = subprocess.check_output(["yq", "ea", "-o=json", "-I=0", ".", str(self.config)], text=True)
-        docs = [json.loads(line) for line in raw.splitlines() if line.strip()]
+        docs = load_yaml_docs(self.config, eval_all=True)
         self.assertEqual(len(docs), 3)
         self.assertEqual(docs[0]["machine"]["type"], "controlplane")
         self.assertEqual(docs[1]["name"], "OtherPlugin")

@@ -1,21 +1,17 @@
 """Cohort D SABnzbd source-only qualification, synthetic fixtures only."""
 from contextlib import closing
 import hashlib
-import importlib.util
 import json
 from pathlib import Path
 import shutil
 import sqlite3
-import subprocess
 import tempfile
 import unittest
 
-ROOT = Path(__file__).resolve().parents[2]
+from lib.test_helpers import REPO_ROOT as ROOT, load_script_module, load_yaml_docs
+
 QUAL = ROOT / 'kubernetes/apps/arrs/sabnzbd/qualification'
-SPEC = importlib.util.spec_from_file_location('sab_original', QUAL / 'verify-original.py')
-assert SPEC is not None and SPEC.loader is not None
-VERIFY = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(VERIFY)
+VERIFY = load_script_module('sab_original', QUAL / 'verify-original.py')
 
 
 class OriginalQualificationTests(unittest.TestCase):
@@ -87,9 +83,7 @@ class OriginalQualificationTests(unittest.TestCase):
             VERIFY.verify(self.nas, self.r2)
 
     def test_manifests_exact_ids_strict_options_and_new_targets(self):
-        result = subprocess.run(['yq', '-o=json', '-I=0', '.', str(QUAL / 'restores.yaml')],
-                                capture_output=True, text=True, check=True)
-        docs = [json.loads(line) for line in result.stdout.splitlines() if line.strip()]
+        docs = load_yaml_docs(QUAL / 'restores.yaml')
         self.assertEqual(len(docs), 2)
         contract = json.loads((QUAL / 'cutover-gates.json').read_text())
         self.assertFalse(contract['retirementAllowed'])

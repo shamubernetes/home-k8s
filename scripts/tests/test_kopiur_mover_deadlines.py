@@ -8,7 +8,8 @@ import subprocess
 import tempfile
 import unittest
 
-REPO = Path(__file__).resolve().parents[2]
+from lib.test_helpers import REPO_ROOT as REPO, load_yaml_docs
+
 POLICY = REPO / 'kubernetes/apps/kyverno/kyverno/policies/kopiur-movers.yaml'
 PREFIX = 'kopiur.home-operations.com/'
 APPS = ('cwa-bdl', 'sabnzbd', 'listenarr')
@@ -52,11 +53,7 @@ class MoverDeadlineTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertTrue(output.exists(), result.stdout + result.stderr)
             self.assertTrue(output.read_text().strip(), result.stdout + result.stderr)
-            parsed = subprocess.run(
-                ['yq', '-o=json', '-I=0', 'select(. != null)', str(output)],
-                capture_output=True, text=True, check=True,
-            )
-            documents = [json.loads(line) for line in parsed.stdout.splitlines() if line.strip()]
+            documents = load_yaml_docs(output, expression='select(. != null)')
             self.assertEqual(len(documents), 1)
             return documents[0]
 

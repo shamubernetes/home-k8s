@@ -2,13 +2,12 @@
 """Transition contract for the general NGINX-to-Envoy route estate."""
 from __future__ import annotations
 
-import json
 from pathlib import Path
 import re
 import subprocess
 import sys
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
+from lib.test_helpers import REPO_ROOT, load_yaml_docs
 EXPECTED_ROUTE_NAMES = set(['adguard-home-origin-envoy',
  'adguard-home-secondary-envoy',
  'adguard-home-tertiary-envoy',
@@ -102,17 +101,6 @@ EXPECTED = [('adguard-home-origin-envoy', 'envoy-internal', 'adguard.${HOME_DOMA
  ('wizarr-envoy', 'envoy-external', 'join.${HOME_DOMAIN}', 'PathPrefix', '/', 'wizarr', 5690, ''),
  ('zoo-fleet-envoy', 'envoy-external', 'fleet.${HOME_DOMAIN}', 'PathPrefix', '/', 'zoo-fleet', 3000, '300s')]
 
-def load_documents(path: Path) -> list[dict]:
-    result = subprocess.run(
-        ["yq", "ea", "-o=json", "-I=0", ".", str(path)],
-        cwd=REPO_ROOT,
-        check=True,
-        capture_output=True,
-        text=True,
-    )
-    return [json.loads(line) for line in result.stdout.splitlines() if line.strip()]
-
-
 def route_rows(document: dict) -> list[tuple]:
     name = document["metadata"]["name"]
     parent_names = ",".join(sorted(ref["name"] for ref in document["spec"]["parentRefs"]))
@@ -139,7 +127,7 @@ def main() -> int:
     observed_names = set()
     for path in sorted(REPO_ROOT.glob("kubernetes/apps/**/*httproute*.yaml")):
         selected = []
-        for document in load_documents(path):
+        for document in load_yaml_docs(path, eval_all=True, cwd=REPO_ROOT):
             if document.get("kind") != "HTTPRoute":
                 continue
             name = document["metadata"]["name"]

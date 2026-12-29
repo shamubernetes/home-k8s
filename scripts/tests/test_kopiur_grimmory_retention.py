@@ -12,7 +12,8 @@ import subprocess
 import tempfile
 import unittest
 
-ROOT = Path(__file__).resolve().parents[2]
+from lib.test_helpers import REPO_ROOT as ROOT, load_yaml_docs
+
 POLICY = ROOT / "kubernetes/apps/kyverno/kyverno/policies/grimmory-r2-retain.yaml"
 LABEL = "kopiur.home-operations.com/"
 BASE = {
@@ -47,16 +48,18 @@ class RetentionTests(unittest.TestCase):
                 text=True, capture_output=True, timeout=30, check=True,
             )
             self.assertIn("error: 0", result.stdout)
-            rendered = subprocess.check_output(
-                ["yq", "-o=json", "select(.kind == \"Snapshot\")", str(output)],
-                text=True, timeout=10,
+            docs = load_yaml_docs(
+                output,
+                expression='select(.kind == "Snapshot")',
+                timeout=10,
             )
             if operation == "DELETE":
                 # Admission DELETE has no new object for a mutation to return.
-                self.assertEqual(rendered.strip(), "")
+                self.assertEqual(docs, [])
                 self.assertIn("pass: 0, fail: 0", result.stdout)
                 return
-            value = json.loads(rendered)
+            self.assertEqual(len(docs), 1)
+            value = docs[0]
             self.assertEqual(value["spec"]["deletionPolicy"], expected)
             before = copy.deepcopy(resource)
             before["spec"]["deletionPolicy"] = expected

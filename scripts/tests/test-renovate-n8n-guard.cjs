@@ -4,17 +4,11 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
-const { pathToFileURL } = require('node:url');
+const { loadRenovate } = require('./lib/renovate_loader.cjs');
 
 async function main() {
-  const install = execFileSync('mise', ['where', 'npm:renovate'], { encoding: 'utf8' }).trim();
-  const root = fs.realpathSync(path.join(install, 'node_modules', 'renovate'));
-  const load = (name) => import(pathToFileURL(path.join(root, 'dist', name)).href);
-  await (await load('logger/index.js')).init();
-  const { createRequire } = require('node:module');
-  const json5 = createRequire(path.join(root, 'package.json'))('json5');
-  const repo = path.resolve(__dirname, '../..');
-  const config = json5.parse(fs.readFileSync(path.join(repo, '.github/renovate/packageRules.json5'), 'utf8'));
+  const { load, repo, parseJson5 } = await loadRenovate();
+  const config = parseJson5('.github/renovate/packageRules.json5');
   const rules = config.packageRules.filter((rule) => rule.matchPackageNames?.includes('docker.io/n8nio/n8n') && rule.allowedVersions);
   assert.equal(rules.length, 0, 'n8n must not need per-version exclusions');
 

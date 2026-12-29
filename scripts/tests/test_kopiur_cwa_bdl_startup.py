@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """CWA-BDL exact-image startup prerequisite regression tests."""
 import ast
-import importlib.util
 import json
 from pathlib import Path
 import subprocess
@@ -9,11 +8,9 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import call, patch
 
-ROOT = Path(__file__).resolve().parents[2]
-spec = importlib.util.spec_from_file_location('bdl_fixture', ROOT / 'scripts/kopiur-cwa-bdl-startup-native.py')
-assert spec and spec.loader
-native = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(native)
+from lib.test_helpers import REPO_ROOT as ROOT, load_script_module
+
+native = load_script_module('bdl_fixture', ROOT / 'scripts/kopiur-cwa-bdl-startup-native.py')
 
 
 class BdlStartupTest(unittest.TestCase):

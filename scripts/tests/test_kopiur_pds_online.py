@@ -10,7 +10,8 @@ import sys
 import tempfile
 import unittest
 
-REPO = Path(__file__).resolve().parents[2]
+from lib.test_helpers import REPO_ROOT as REPO
+
 APP = REPO / 'kubernetes/apps/services/atproto-pds/app'
 SCRIPT = APP / 'kopiur-runtime/capture.cjs'
 

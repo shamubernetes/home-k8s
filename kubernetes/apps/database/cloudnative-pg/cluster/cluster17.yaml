@@ -7,7 +7,7 @@ metadata:
     kubectl.kubernetes.io/restartedAt: "2026-08-18T07:27:53Z"
 spec:
   instances: 2
-  imageName: ghcr.io/cloudnative-pg/postgresql:17.11@sha256:26ca47f8c5ebe5dad7d7818474681f8c5fc8d1fcaa136c8a8d8f716904d683a1
+  imageName: ghcr.io/cloudnative-pg/postgresql:17.11@sha256:70664ebcfa1100361b5bdc28bbf06fdbe08db2dc4ad7bd14de33c5e05fe8ea8e
   primaryUpdateStrategy: unsupervised
   # Use switchover (not restart) for faster, cleaner failovers
   primaryUpdateMethod: switchover

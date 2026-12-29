@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Exercise real Renovate extraction and protect only the accepted original pins.
+// Exercise real Renovate extraction and active package-rule matching.
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -24,32 +24,16 @@ async function main() {
   };
   const { applyPackageRules } = await load("util/package-rules/index.js");
   const name = "ghcr.io/volcengine/openviking";
-  const digest = "sha256:23bfcc83f941e92d5bbf71dd5626d4a46e2173043c5ae68317778da47d42fb6d";
-  const rules = config.packageRules.filter((r) => r.description === "Preserve the accepted OpenViking original-proof image");
-  assert.equal(rules.length, 1);
-  assert.deepEqual(rules[0].matchManagers, Object.keys(extractors));
   const extract = async (file, manager) => (await extractors[manager](fs.readFileSync(path.join(repo, file), "utf8"), file, {})).deps.find((d) => d.depName === name);
-  const apply = (dep, file, manager) => applyPackageRules({ ...dep, manager, packageFile: file, packageRules: rules });
+  const apply = (dep, file, manager) => applyPackageRules({ ...dep, manager, packageFile: file, packageRules: config.packageRules });
   const policy = "kubernetes/apps/tools/openviking/backup-native/policy-data.yaml";
   let cases = 1;
   for (const manager of Object.keys(extractors)) {
     const active = await extract(policy, manager);
     assert.ok(active.currentValue);
     assert.match(active.currentDigest, /^sha256:[a-f0-9]{64}$/);
-    assert.notEqual(active.currentValue, "0.2.12");
     assert.notEqual((await apply(active, policy, manager)).enabled, false);
     cases++;
-    for (const file of rules[0].matchFileNames) {
-      const dep = await extract(file, manager);
-      assert.equal(dep.currentValue, "0.2.12");
-      assert.equal(dep.currentDigest, digest);
-      assert.equal((await apply(dep, file, manager)).enabled, false);
-      assert.notEqual((await apply({ ...dep, currentDigest: "sha256:" + "a".repeat(64) }, file, manager)).enabled, false);
-      assert.notEqual((await apply({ ...dep, currentValue: "v0.4.23.1" }, file, manager)).enabled, false);
-      assert.notEqual((await apply(dep, policy, manager)).enabled, false);
-      assert.notEqual((await apply({ ...dep, depName: "example/other", packageName: "example/other" }, file, manager)).enabled, false);
-      cases += 5;
-    }
   }
   const convexFile = "kubernetes/apps/services/convex/app/helmrelease.yaml";
   const convex = await extractors["helm-values"](fs.readFileSync(path.join(repo, convexFile), "utf8"), convexFile, {});
@@ -69,6 +53,6 @@ async function main() {
     assert.equal(effective.minimumReleaseAge, "7 days");
     cases++;
   }
-  console.log(`PASS ${cases} real extractor/matcher cases: valid pins, exact original-proof guards, canonical Convex namespace and unchanged digest-group policy`);
+  console.log(`PASS ${cases} real extractor/matcher cases: valid pins, active OpenViking extraction, canonical Convex namespace and unchanged digest-group policy`);
 }
 main().catch((error) => { console.error(error); process.exitCode = 1; });

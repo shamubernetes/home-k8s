@@ -13,7 +13,7 @@ This is a GitOps-managed home Kubernetes cluster using FluxCD and Talos Linux. R
 task
 
 # Apply a Flux Kustomization manually
-task kubernetes:apply-ks cluster=main path=<category>/<app>/app
+task kubernetes:apply-ks cluster=main path=<category>/<app>
 
 # Browse a PVC interactively
 task kubernetes:browse-pvc ns=<namespace> claim=<pvc-name>

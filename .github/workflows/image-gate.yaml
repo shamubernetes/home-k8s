@@ -164,27 +164,6 @@ jobs:
         auth=$(printf '%s:%s' "$GHCR_USERNAME" "$GHCR_TOKEN" | base64 | tr -d '\n')
         jq -n --arg auth "$auth" '{auths:{"ghcr.io":{auth:$auth}}}' > "$registry_config"
 
-        python3 - <<'PY'
-        from pathlib import Path
-        manifest = """apiVersion: v1
-        kind: ConfigMap
-        metadata:
-          name: loki-bucket
-          namespace: observability
-        data:
-          BUCKET_NAME: flate-offline-placeholder
-          BUCKET_REGION: us-east-1
-        """
-        for checkout in (Path("base"), Path("head")):
-            values = checkout / "kubernetes/flux/vars/flate-ci-values.yaml"
-            values.write_text(manifest)
-            kustomization = checkout / "kubernetes/flux/vars/kustomization.yaml"
-            content = kustomization.read_text().replace(
-                "resources:\n", "resources:\n- ./flate-ci-values.yaml\n", 1
-            )
-            kustomization.write_text(content)
-        PY
-
         for checkout in base head; do
           trusted/scripts/render-flate-image-inventory \
             --checkout "$checkout" \

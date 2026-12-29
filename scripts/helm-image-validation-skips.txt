@@ -1,2 +1,1 @@
 # app-directory<TAB>expected diagnostic substring<TAB>reason
-network/ingress-nginx/external	expected one valuesFrom Secret network/nginx-external-maxmind-secret, found 0	retired: required MaxMind Secret is generated outside the app kustomization

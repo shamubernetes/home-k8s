@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import stat
 import subprocess
 import tempfile
@@ -469,6 +470,178 @@ raise SystemExit(2)
             self.assertIn("--auto", merge)
             self.assertIn("--delete-branch", merge)
             self.assertIn("merged shamubernetes/home-k8s#123", result.stdout)
+
+    def test_kubernetes_apply_ks_resolves_single_cluster_path_and_dry_run_spacing(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            temp = Path(raw)
+            bin_dir = temp / "bin"
+            bin_dir.mkdir()
+            k8s_dir = temp / "kubernetes"
+            app_dir = k8s_dir / "apps/tools/example"
+            app_dir.mkdir(parents=True)
+            ks_file = app_dir / "ks.yaml"
+            ks_file.write_text(
+                "apiVersion: kustomize.toolkit.fluxcd.io/v1\n"
+                "kind: Kustomization\n"
+                "metadata:\n"
+                "  name: example\n"
+            )
+
+            self.executable(
+                bin_dir / "flux",
+                """#!/usr/bin/env python3
+import json, os, sys
+from pathlib import Path
+args = sys.argv[1:]
+with Path(os.environ["FAKE_FLUX_LOG"]).open("a") as stream:
+    stream.write(json.dumps(args) + "\\n")
+if "get" in args:
+    if os.environ.get("FAKE_FLUX_GET_MODE") == "not_found":
+        print("✗ kustomization object 'example' not found in 'flux-system' namespace", file=sys.stderr)
+        raise SystemExit(1)
+    print("NAME\\tREADY\\nexample\\tTrue")
+    raise SystemExit(0)
+if "build" in args:
+    print("apiVersion: v1\\nkind: ConfigMap\\nmetadata:\\n  name: built")
+    raise SystemExit(0)
+raise SystemExit(2)
+""",
+            )
+            self.executable(
+                bin_dir / "kubectl",
+                """#!/usr/bin/env python3
+import json, os, sys
+from pathlib import Path
+record = {"argv": sys.argv[1:], "stdin": sys.stdin.read()}
+with Path(os.environ["FAKE_KUBECTL_LOG"]).open("a") as stream:
+    stream.write(json.dumps(record) + "\\n")
+""",
+            )
+
+            base_env = {
+                key: value
+                for key, value in os.environ.items()
+                if key not in {"BASH_ENV", "ENV"}
+            }
+            base_env["KUBECONFIG"] = "/dev/null"
+            base_env["PATH"] = f"{bin_dir}:{base_env['PATH']}"
+
+            cases = [
+                ("not_found_default_cluster", "not_found", [], True),
+                ("found_explicit_cluster", "found", ["cluster=main"], False),
+            ]
+            for case_id, mode, extra_args, expect_dry_run in cases:
+                with self.subTest(case=case_id):
+                    flux_log = temp / f"flux-{case_id}.jsonl"
+                    kubectl_log = temp / f"kubectl-{case_id}.jsonl"
+                    env = {
+                        **base_env,
+                        "FAKE_FLUX_GET_MODE": mode,
+                        "FAKE_FLUX_LOG": str(flux_log),
+                        "FAKE_KUBECTL_LOG": str(kubectl_log),
+                    }
+                    result = subprocess.run(
+                        [
+                            "task",
+                            "-d",
+                            str(self.repo),
+                            "kubernetes:apply-ks",
+                            f"KUBERNETES_DIR={k8s_dir}",
+                            "path=tools/example",
+                            *extra_args,
+                        ],
+                        cwd=self.repo,
+                        env=env,
+                        text=True,
+                        capture_output=True,
+                    )
+                    self.assertEqual(
+                        result.returncode,
+                        0,
+                        f"stdout:\n{result.stdout}\nstderr:\n{result.stderr}",
+                    )
+                    flux_calls = [
+                        json.loads(line) for line in flux_log.read_text().splitlines()
+                    ]
+                    expected_build = [
+                        "--context",
+                        "main",
+                        "build",
+                        "ks",
+                        "example",
+                        "--namespace",
+                        "flux-system",
+                        "--kustomization-file",
+                        str(ks_file),
+                        "--path",
+                        str(app_dir),
+                    ]
+                    if expect_dry_run:
+                        expected_build.append("--dry-run")
+                    self.assertEqual(len(flux_calls), 2, flux_calls)
+                    self.assertEqual(flux_calls[1], expected_build)
+
+                    kubectl_calls = [
+                        json.loads(line)
+                        for line in kubectl_log.read_text().splitlines()
+                    ]
+                    self.assertEqual(len(kubectl_calls), 1, kubectl_calls)
+                    self.assertEqual(
+                        kubectl_calls[0]["argv"],
+                        [
+                            "--context",
+                            "main",
+                            "apply",
+                            "--server-side",
+                            "--field-manager=kustomize-controller",
+                            "-f",
+                            "-",
+                        ],
+                    )
+                    self.assertIn("name: built", kubectl_calls[0]["stdin"])
+
+    def test_recovery_verify_workflow_references_existing_scripts_and_wired_suites(self) -> None:
+        workflow = self.repo / ".github/workflows/recovery-verify.yaml"
+        text = workflow.read_text()
+
+        referenced = sorted(set(re.findall(r"scripts/[A-Za-z0-9._/-]+", text)))
+        referenced.extend(
+            f"scripts/tests/{name}"
+            for name in sorted(set(re.findall(r"-p\s+(test_[A-Za-z0-9_]+\.py)", text)))
+        )
+        missing = sorted({ref for ref in referenced if not (self.repo / ref).exists()})
+        self.assertEqual(missing, [], f"missing recovery-verify script targets: {missing}")
+
+        options_result = subprocess.run(
+            ["yq", "-o=json", ".on.workflow_dispatch.inputs.suite.options", str(workflow)],
+            cwd=self.repo,
+            text=True,
+            capture_output=True,
+            check=True,
+        )
+        options = json.loads(options_result.stdout)
+        self.assertTrue(options, "expected at least one recovery-verify suite option")
+
+        case_blocks = re.findall(r'case "\$SUITE" in\n(.*?)\n\s*esac', text, flags=re.S)
+        allowlist_blocks = [b for b in case_blocks if "Unknown recovery suite" in b]
+        toolchain_blocks = [b for b in case_blocks if "tools=(" in b]
+        self.assertEqual(len(allowlist_blocks), 1, "expected one suite allowlist case block")
+        self.assertEqual(len(toolchain_blocks), 1, "expected one suite toolchain case block")
+        allowlist_script = f'set -euo pipefail\ncase "$SUITE" in\n{allowlist_blocks[0]}\nesac\n'
+        toolchain_script = f'set -euo pipefail\ncase "$SUITE" in\n{toolchain_blocks[0]}\nesac\n'
+        for suite in options:
+            for block_name, check_script in (
+                ("allowlist", allowlist_script),
+                ("toolchain", toolchain_script),
+            ):
+                with self.subTest(block=block_name, suite=suite):
+                    res = subprocess.run(
+                        ["bash", "-c", check_script],
+                        env={**os.environ, "SUITE": suite},
+                        text=True,
+                        capture_output=True,
+                    )
+                    self.assertEqual(res.returncode, 0, res.stderr)
 
 
 if __name__ == "__main__":

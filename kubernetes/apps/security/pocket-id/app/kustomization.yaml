@@ -8,6 +8,7 @@ resources:
 - ./externalsecret.yaml
 - ./objectbucketclaim.yaml
 - ./poddisruptionbudget.yaml
+- ./networkpolicy.yaml
 - ./helmrelease.yaml
 - ./httproute-email-logo-external.yaml
 - ./httproute-oidc-external.yaml

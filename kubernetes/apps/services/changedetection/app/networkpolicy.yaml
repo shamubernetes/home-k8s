@@ -1,0 +1,49 @@
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/kubernetes/master/networkpolicy-networking-v1.json
+# Prevent SSRF from ChangeDetection and its Playwright browser into internal cluster or RFC1918 networks.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: changedetection-egress
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/instance: changedetection
+      app.kubernetes.io/name: changedetection
+  policyTypes:
+  - Egress
+  egress:
+  - to:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: kube-system
+      podSelector:
+        matchLabels:
+          k8s-app: kube-dns
+    ports:
+    - port: 53
+      protocol: UDP
+    - port: 53
+      protocol: TCP
+  - to:
+    - podSelector:
+        matchLabels:
+          app.kubernetes.io/controller: playwright
+          app.kubernetes.io/instance: changedetection
+          app.kubernetes.io/name: changedetection
+    ports:
+    - port: 3000
+      protocol: TCP
+  - to:
+    - ipBlock:
+        cidr: 0.0.0.0/0
+        except:
+        - 10.0.0.0/8
+        - 172.16.0.0/12
+        - 192.168.0.0/16
+        - 169.254.0.0/16
+        - 100.64.0.0/10
+    ports:
+    - port: 80
+      protocol: TCP
+    - port: 443
+      protocol: TCP

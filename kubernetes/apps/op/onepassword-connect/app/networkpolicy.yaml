@@ -1,0 +1,37 @@
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/kubernetes/master/networkpolicy-networking-v1.json
+# Restrict 1Password Connect API access to External Secrets, the internal Envoy
+# route (op-connect), and n8n's declared 1Password Connect credential.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: onepassword-connect
+spec:
+  podSelector:
+    matchLabels:
+      app: onepassword-connect
+  policyTypes:
+  - Ingress
+  ingress:
+  - from:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: external-secrets
+      podSelector:
+        matchLabels:
+          app.kubernetes.io/name: external-secrets
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: network
+      podSelector:
+        matchLabels:
+          gateway.envoyproxy.io/owning-gateway-name: envoy-internal
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: services
+      podSelector:
+        matchLabels:
+          app.kubernetes.io/instance: n8n
+          app.kubernetes.io/name: n8n
+    ports:
+    - port: 8080
+      protocol: TCP

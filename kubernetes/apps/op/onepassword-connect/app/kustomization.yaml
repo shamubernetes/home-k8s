@@ -4,6 +4,7 @@ kind: Kustomization
 resources:
 - ./ocirepository.yaml
 - ./helmrelease.yaml
+- ./networkpolicy.yaml
 components:
 - ../../../../components/envoy-httproute-internal
 patches:

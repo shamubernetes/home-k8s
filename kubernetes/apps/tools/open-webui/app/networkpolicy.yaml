@@ -1,0 +1,61 @@
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/kubernetes/master/networkpolicy-networking-v1.json
+# Prevent SSRF from Open WebUI into internal cluster or RFC1918 networks.
+# Permits DNS, Pocket ID OIDC via Envoy internal (Cilium evaluates egress after LB DNAT
+# onto :10443), the declared OpenAI-compatible LAN endpoints, and public HTTP/HTTPS.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: open-webui-egress
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/component: open-webui
+      app.kubernetes.io/instance: open-webui
+      app.kubernetes.io/name: open-webui
+  policyTypes:
+  - Egress
+  egress:
+  - to:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: kube-system
+      podSelector:
+        matchLabels:
+          k8s-app: kube-dns
+    ports:
+    - port: 53
+      protocol: UDP
+    - port: 53
+      protocol: TCP
+  - to:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: network
+      podSelector:
+        matchLabels:
+          gateway.envoyproxy.io/owning-gateway-name: envoy-internal
+    ports:
+    - port: 10443
+      protocol: TCP
+  - to:
+    - ipBlock:
+        cidr: 10.0.10.95/32
+    ports:
+    - port: 8642
+      protocol: TCP
+    - port: 8643
+      protocol: TCP
+  - to:
+    - ipBlock:
+        cidr: 0.0.0.0/0
+        except:
+        - 10.0.0.0/8
+        - 172.16.0.0/12
+        - 192.168.0.0/16
+        - 169.254.0.0/16
+        - 100.64.0.0/10
+    ports:
+    - port: 80
+      protocol: TCP
+    - port: 443
+      protocol: TCP

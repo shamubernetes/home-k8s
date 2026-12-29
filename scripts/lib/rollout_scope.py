@@ -31,16 +31,11 @@ ALWAYS_PROTECTED_NAMESPACES: frozenset[str] = frozenset({
 })
 
 CLUSTER_WIDE_LIVE_PREFIXES: tuple[str, ...] = (
-    "talos/",
     "kubernetes/bootstrap/",
     "kubernetes/components/",
     "kubernetes/flux/",
     "kubernetes/templates/",
 )
-
-NON_LIVE_APPROVAL_FILES: frozenset[str] = frozenset({
-    ".sops.yaml",
-})
 
 DESTRUCTIVE_KINDS: frozenset[str] = frozenset({
     "BackupPolicy",
@@ -87,7 +82,6 @@ class ChangeClassification:
     def is_namespace_scoped(self) -> bool:
         return (
             self.is_live
-            and not self.talos_files
             and not self.cluster_wide_files
             and not self.platform_apps
             and bool(self.workload_apps)
@@ -162,7 +156,12 @@ def classify_changed_files(
     *,
     diff_text: str | None = None,
 ) -> ChangeClassification:
-    """Classify changed paths into live/non-live, workload/platform, and approval gates."""
+    """Classify changed paths for Flux rollout scope and destructive approval gates.
+
+    Non-destructive GitOps changes across both workload and platform categories
+    are pre-authorized for unattended delivery; only destructive storage, backup,
+    or prune-protection removals populate high_risk_reasons / requires_approval.
+    """
     normalized = sorted({normalize_rel_path(p) for p in files if normalize_rel_path(p)})
     live_files: list[str] = []
     talos_files: list[str] = []
@@ -179,16 +178,11 @@ def classify_changed_files(
             high_risk_reasons.append(reason)
 
     for path in normalized:
-        if path in NON_LIVE_APPROVAL_FILES:
-            non_live_files.append(path)
-            add_reason(f"modifies encryption policy ({path})")
-            continue
-
         if path.startswith("talos/"):
-            live_files.append(path)
+            # Merging talos/ files updates Git desired state; Flux does not apply
+            # Talos machine configs (live node applies happen separately via task talos:apply).
             talos_files.append(path)
-            cluster_wide_files.append(path)
-            add_reason(f"modifies Talos machine configuration ({path})")
+            non_live_files.append(path)
             continue
 
         if not path.startswith("kubernetes/"):
@@ -199,23 +193,17 @@ def classify_changed_files(
 
         if any(path.startswith(prefix) for prefix in CLUSTER_WIDE_LIVE_PREFIXES):
             cluster_wide_files.append(path)
-            add_reason(f"modifies cluster-wide GitOps resource ({path})")
             continue
 
         if path == "kubernetes/apps/kustomization.yaml":
             cluster_wide_files.append(path)
-            add_reason(f"modifies root apps registry ({path})")
             continue
 
         cat_match = _CATEGORY_PATH_RE.match(path)
         if cat_match and cat_match.group(2).endswith((".yaml", ".yml")):
             category, filename = cat_match.group(1), cat_match.group(2)
-            if filename == "namespace.yaml":
+            if filename == "namespace.yaml" or category not in WORKLOAD_CATEGORIES:
                 cluster_wide_files.append(path)
-                add_reason(f"modifies namespace manifest ({path})")
-            elif category not in WORKLOAD_CATEGORIES:
-                cluster_wide_files.append(path)
-                add_reason(f"modifies platform category kustomization ({path})")
             continue
 
         app_match = _APP_PATH_RE.match(path)
@@ -225,12 +213,10 @@ def classify_changed_files(
                 workload_apps.add((category, app))
             else:
                 platform_apps.add((category, app))
-                add_reason(f"modifies platform/infrastructure app ({category}/{app})")
             continue
 
-        # Any unrecognized file under kubernetes/ fails closed as cluster-wide high risk.
+        # Any unrecognized file under kubernetes/ runs under cluster-wide maintenance.
         cluster_wide_files.append(path)
-        add_reason(f"modifies unclassified Kubernetes path ({path})")
 
     if diff_text:
         for reason in detect_destructive_diff_reasons(diff_text):

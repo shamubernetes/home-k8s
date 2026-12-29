@@ -22,22 +22,32 @@ in `home-k8s`. Every agent handling a ticket here must read this alongside
   messages, or PR text. Use `${HOME_DOMAIN}` in manifests, IPAM variables for
   gateways, and synthetic domains in fixtures.
 
-## 2. Change Classification and Approval Gates
+## 2. Change Classification, Pre-Authorization, and Approval Gates
 
-Merging to `main` immediately triggers Flux reconciliation via the cluster
-GitHub webhook (`kubernetes/apps/flux-system/webhooks/app/github/receiver.yaml`).
-`scripts/lib/rollout_scope.py` classifies every PR into three tiers enforced by
+Merging `kubernetes/` changes to `main` immediately triggers Flux
+reconciliation via the cluster GitHub webhook
+(`kubernetes/apps/flux-system/webhooks/app/github/receiver.yaml`).
+
+**All non-destructive GitOps PRs for an assigned ticket or Forge run — across
+both workload and platform categories — are pre-authorized for unattended
+delivery through `scripts/pr-deliver <pr> --merge`.** Do not pause to ask the
+owner for merge approval on non-destructive PRs; `scripts/pr-deliver`
+automatically selects the right maintenance window scope and verifies the live
+rollout.
+
+`scripts/lib/rollout_scope.py` classifies every PR into four tiers enforced by
 `scripts/pr-deliver`:
 
 | Tier | Paths / Conditions | Unattended Merge? | Maintenance & Rollout Verification |
 | --- | --- | --- | --- |
-| **Non-live** | `docs/`, `scripts/`, `.github/`, `.taskfiles/`, `AGENTS.md`, `CLAUDE.md` (excluding `.sops.yaml`) | Yes | None (no Flux rollout) |
-| **Workload (unattended-safe)** | `kubernetes/apps/{arrs,games,home-assistant,iot,media,services,tools}/<app>/...` with no destructive storage/backup/pruning removal | Yes, via `scripts/pr-deliver <pr> --merge` | Automatic 30m namespace-scoped silence + exact-SHA `scripts/verify-rollout` + Alertmanager closure |
-| **High-risk (owner approval required)** | `talos/`, `kubernetes/bootstrap/`, `kubernetes/flux/`, `kubernetes/components/`, `kubernetes/templates/`, `kubernetes/apps/kustomization.yaml`, any `namespace.yaml`, any platform category (`database`, `network`, `rook-ceph`, `security`, `flux-system`, `kube-system`, `observability`, `cert-manager`, `external-secrets`, `kopiur-system`, `volsync-system`, `system-upgrade`, `actions-runner-system`, `kyverno`, `adguard-home`, `op`, `openebs-system`, `renovate`), `.sops.yaml`, or any diff removing `kustomize.toolkit.fluxcd.io/prune: disabled` or stateful/backup kinds (`PersistentVolumeClaim`, `ObjectBucketClaim`, `ReplicationSource`, `BackupPolicy`, `Database`, `MariaDB`) | **No** — `scripts/pr-deliver` fails closed until owner explicitly approves and `--approve-high-risk` is passed | Cluster-wide (or approved scoped) maintenance + exact-SHA `scripts/verify-rollout` (plus `task talos:diff` / `apply` / `health` for `talos/`) |
+| **Non-live** | `docs/`, `scripts/`, `.github/`, `.taskfiles/`, `AGENTS.md`, `CLAUDE.md`, `.sops.yaml`, or `talos/`-only Git patches (Flux does not apply `talos/`) | Yes (pre-authorized) | None (no Flux rollout; `talos/` changes print a reminder for separate `task talos:apply`) |
+| **Workload (namespace-scoped)** | `kubernetes/apps/{arrs,games,home-assistant,iot,media,services,tools}/<app>/...` with no destructive storage/backup/pruning removal | Yes (pre-authorized), via `scripts/pr-deliver <pr> --merge` | Automatic 30m **namespace-scoped** silence (`--scope-file`) + exact-SHA `scripts/verify-rollout` + Alertmanager closure |
+| **Platform / shared (cluster-wide)** | Platform categories (`database`, `network`, `rook-ceph`, `security`, `flux-system`, `kube-system`, `observability`, `cert-manager`, `external-secrets`, `kopiur-system`, `volsync-system`, `system-upgrade`, `actions-runner-system`, `kyverno`, `adguard-home`, `op`, `openebs-system`, `renovate`), `kubernetes/bootstrap/`, `kubernetes/flux/`, `kubernetes/components/`, `kubernetes/templates/`, `kubernetes/apps/kustomization.yaml`, `namespace.yaml` (without destructive removals) | Yes (pre-authorized), via `scripts/pr-deliver <pr> --merge` | Automatic 30m **cluster-wide** silence + exact-SHA `scripts/verify-rollout` + Alertmanager closure |
+| **Destructive / host-mutating (owner approval required)** | Any diff removing `kustomize.toolkit.fluxcd.io/prune: disabled` or stateful/backup kinds (`PersistentVolumeClaim`, `ObjectBucketClaim`, `ReplicationSource`, `BackupPolicy`, `Database`, `MariaDB`), retiring incumbent backups/volumes before restore proof, or live host mutations (`task talos:apply`, `talosctl apply-config`, node reboots) | **No** — `scripts/pr-deliver` fails closed until owner explicitly approves and `--approve-destructive` is passed | Cluster-wide (or scoped) maintenance + exact-SHA `scripts/verify-rollout` (plus `task talos:diff` / `apply` / `health` for node applies) |
 
-When a ticket hits a high-risk gate in an unattended run (for example Forge),
-keep the job open in `awaiting-human` with the target, impact, and rollback
-plan, and resume with `--approve-high-risk` only after explicit owner approval.
+Pause in `awaiting-human` **only** when a ticket hits the destructive/host-mutating
+tier above (or an unresolved product/scope conflict), never for ordinary
+non-destructive workload or platform PRs.
 
 ## 3. Mandatory Unattended Delivery and Post-Merge Monitoring
 
@@ -53,18 +63,21 @@ live verification and maintenance closure succeed.
      `git diff --cached --name-only | scripts/talos-image-gate-scope`. Keep
      privileged CI, verifier, policy, runner, and Talos changes in separate PRs
      from application changes.
-2. **Never use async auto-merge for live PRs:**
+2. **Never use async auto-merge for live Flux PRs:**
    - Do not use `gh pr merge --auto` or `scripts/pr-deliver --auto` on any PR
-     touching `kubernetes/` or `talos/`. Merging asynchronously skips
-     maintenance admission and post-merge rollout verification.
+     touching `kubernetes/`. Merging asynchronously skips maintenance
+     admission and post-merge rollout verification.
 3. **Deliver live PRs through `scripts/pr-deliver <pr> --merge`:**
    - Watches required checks on the exact head SHA (discarding stale runs if
      the head moves).
-   - Enforces the high-risk approval gate before touching the cluster or GitHub.
-   - Derives the Flux dependency scope from live `Kustomization` objects and
-     opens an owned, bounded **30-minute** Alertmanager HA silence via
+   - Blocks only destructive storage/backup/prune-protection removals unless
+     `--approve-destructive` is explicitly passed; non-destructive workload and
+     platform PRs proceed automatically.
+   - Opens an owned, bounded **30-minute** Alertmanager HA silence via
      `scripts/cluster-maintenance begin` using an isolated per-PR state file
-     (`~/.local/state/home-k8s/pr-<number>-maintenance.json`).
+     (`~/.local/state/home-k8s/pr-<number>-maintenance.json`), automatically
+     namespace-scoped (`--scope-file`) for ordinary workloads or cluster-wide
+     for platform/shared changes.
    - Merges with `--squash --match-head-commit <verified-sha>` and captures the
      exact 40-character `mergeCommit.oid`.
    - Runs `scripts/verify-rollout --commit <merge-sha>` to prove:

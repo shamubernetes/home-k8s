@@ -20,7 +20,7 @@ tasks:
     desc: Watch one PR head, wrap live merges with maintenance and rollout verification
     summary: |
       pr: Pull request number or URL (required)
-      args: Optional flags passed to scripts/pr-deliver, for example --merge or --merge --approve-high-risk
+      args: Optional flags passed to scripts/pr-deliver, for example --merge or --merge --approve-destructive
     cmd: '{{.ROOT_DIR}}/scripts/pr-deliver {{.pr}} {{.args}}'
     vars:
       args: '{{.args | default ""}}'

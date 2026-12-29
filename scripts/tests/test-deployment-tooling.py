@@ -797,7 +797,7 @@ raise SystemExit(2)
             self.assertIn("--delete-branch", merge)
             self.assertIn("merged shamubernetes/home-k8s#123 at " + "c" * 12, result.stdout)
 
-    def test_pr_deliver_blocks_high_risk_and_auto_on_live_prs(self) -> None:
+    def test_pr_deliver_blocks_destructive_and_auto_on_live_prs(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
             temp = Path(raw)
             events = temp / "events.log"
@@ -836,8 +836,8 @@ raise SystemExit(2)
             )
             maint = self.executable(temp / "maint", "#!/bin/sh\necho forbidden maint >&2\nexit 99\n")
 
-            # Platform change without --approve-high-risk exits 3 before maintenance or merge
-            high_risk = subprocess.run(
+            # Destructive removal without --approve-destructive exits 3 before maintenance or merge
+            destructive = subprocess.run(
                 [str(self.repo / "scripts/pr-deliver"), "456", "--merge", "--interval", "1"],
                 cwd=self.repo,
                 env=clean_subprocess_env(
@@ -845,18 +845,22 @@ raise SystemExit(2)
                         "GH_BIN": str(gh),
                         "CLUSTER_MAINTENANCE_BIN": str(maint),
                         "FAKE_EVENTS": str(events),
-                        "FAKE_FILE": "kubernetes/apps/database/cloudnative-pg/app/helmrelease.yaml",
+                        "FAKE_FILE": "kubernetes/apps/tools/demo/app/pvc.yaml",
+                        "FAKE_DIFF": (
+                            "diff --git a/kubernetes/apps/tools/demo/app/pvc.yaml b/kubernetes/apps/tools/demo/app/pvc.yaml\n"
+                            "-kind: PersistentVolumeClaim\n"
+                        ),
                         "TMPDIR": str(temp),
                     }
                 ),
                 text=True,
                 capture_output=True,
             )
-            self.assertEqual(high_risk.returncode, 3)
-            self.assertIn("--approve-high-risk", high_risk.stderr)
+            self.assertEqual(destructive.returncode, 3)
+            self.assertIn("--approve-destructive", destructive.stderr)
             self.assertNotIn("gh:pr merge", events.read_text())
 
-            # Workload change with --auto exits 2 before merge
+            # Live change with --auto exits 2 before merge
             auto_live = subprocess.run(
                 [str(self.repo / "scripts/pr-deliver"), "456", "--auto", "--interval", "1"],
                 cwd=self.repo,
@@ -875,6 +879,103 @@ raise SystemExit(2)
             self.assertEqual(auto_live.returncode, 2)
             self.assertIn("refusing --auto for live-affecting PR", auto_live.stderr)
             self.assertNotIn("gh:pr merge", events.read_text())
+
+    def test_pr_deliver_platform_pr_runs_unattended_with_cluster_wide_maintenance(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            temp = Path(raw)
+            order_log = temp / "order.jsonl"
+            kubeconfig = temp / "kubeconfig"
+            kubeconfig.write_text("apiVersion: v1\nkind: Config\n", encoding="utf-8")
+            gh = self.executable(
+                temp / "gh",
+                """#!/usr/bin/env python3
+import json, os, sys
+from pathlib import Path
+args = sys.argv[1:]
+if args[:2] == ['repo', 'view']:
+    print('shamubernetes/home-k8s')
+    raise SystemExit(0)
+if args[:2] == ['pr', 'view']:
+    if 'number,title,headRefOid,files' in args:
+        print(json.dumps({
+            'number': 790,
+            'title': 'fix(observability): tune alerts',
+            'headRefOid': 'a' * 40,
+            'files': [{'path': 'kubernetes/apps/observability/kuberhealthy/app/helmrelease.yaml'}],
+        }))
+        raise SystemExit(0)
+    if 'state,headRefOid,mergeCommit' in args:
+        print(json.dumps({
+            'state': 'MERGED',
+            'headRefOid': 'a' * 40,
+            'mergeCommit': {'oid': 'e' * 40},
+        }))
+        raise SystemExit(0)
+    print('a' * 40)
+    raise SystemExit(0)
+if args[:2] == ['pr', 'diff']:
+    print('diff --git a/kubernetes/apps/observability/kuberhealthy/app/helmrelease.yaml b/kubernetes/apps/observability/kuberhealthy/app/helmrelease.yaml\\n+tag: 2.0.0\\n')
+    raise SystemExit(0)
+if args[:2] == ['pr', 'checks']:
+    raise SystemExit(0)
+if args[:2] == ['pr', 'merge']:
+    with Path(os.environ['ORDER_LOG']).open('a') as stream:
+        stream.write(json.dumps({'step': 'merge'}) + '\\n')
+    raise SystemExit(0)
+raise SystemExit(2)
+""",
+            )
+            maint = self.executable(
+                temp / "cluster-maintenance",
+                """#!/usr/bin/env python3
+import json, os, sys
+from pathlib import Path
+args = sys.argv[1:]
+with Path(os.environ['ORDER_LOG']).open('a') as stream:
+    stream.write(json.dumps({'step': 'maint-' + args[0], 'args': args}) + '\\n')
+if args[0] == 'begin':
+    print(json.dumps({'silenceId': 'sil-790', 'state': 'active', 'endsAt': '2026-12-29T16:00:00Z'}))
+elif args[0] == 'end':
+    print(json.dumps({'silenceId': 'sil-790', 'state': 'expired'}))
+""",
+            )
+            verify = self.executable(
+                temp / "verify-rollout",
+                """#!/usr/bin/env python3
+import json, os, sys
+from pathlib import Path
+with Path(os.environ['ORDER_LOG']).open('a') as stream:
+    stream.write(json.dumps({'step': 'verify', 'args': sys.argv[1:]}) + '\\n')
+""",
+            )
+            result = subprocess.run(
+                [
+                    str(self.repo / "scripts/pr-deliver"),
+                    "790",
+                    "--merge",
+                    "--interval",
+                    "1",
+                    "--maintenance-state-file",
+                    str(temp / "pr-790-state.json"),
+                ],
+                cwd=temp,
+                env=clean_subprocess_env(
+                    extra={
+                        "GH_BIN": str(gh),
+                        "CLUSTER_MAINTENANCE_BIN": str(maint),
+                        "VERIFY_ROLLOUT_BIN": str(verify),
+                        "MAINTENANCE_KUBECONFIG": str(kubeconfig),
+                        "ORDER_LOG": str(order_log),
+                        "TMPDIR": str(temp),
+                    }
+                ),
+                text=True,
+                capture_output=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            events = [json.loads(line) for line in order_log.read_text().splitlines()]
+            self.assertEqual([e["step"] for e in events], ["maint-begin", "merge", "verify", "maint-end"])
+            self.assertNotIn("--scope-file", events[0]["args"])
 
     def test_pr_deliver_live_merge_wraps_scoped_maintenance_verify_and_end(self) -> None:
         with tempfile.TemporaryDirectory() as raw:

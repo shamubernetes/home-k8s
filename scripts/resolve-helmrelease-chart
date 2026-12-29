@@ -5,12 +5,12 @@ usage() {
   cat <<'USAGE'
 Usage: scripts/resolve-helmrelease-chart <rendered-manifests.yaml> <release-name> [default-namespace]
 
-Prints three tab-separated fields for a rendered HelmRelease:
-  chart-reference<TAB>version<TAB>repository-url
+Prints a compact JSON object for a rendered HelmRelease:
+  {"chart":"...","version":"...","repository_url":"..."}
 
 Supports inline spec.chart backed by a repository-declared HelmRepository and
 same-namespace OCIRepository spec.chartRef sources. Digest-pinned OCI sources
-are emitted as oci://...@sha256:... with empty version and repository fields.
+are emitted as oci://...@sha256:... with empty version and repository_url fields.
 USAGE
 }
 
@@ -113,6 +113,7 @@ else
       fi
 
       repo_root=$(git rev-parse --show-toplevel)
+      repo_root=$(cd -- "$repo_root" && pwd -P)
       IFS=$'\t' read -r expected_source_name expected_source_namespace < <(
         resolve_flux_git_source_identity "$repo_root"
       )
@@ -220,4 +221,8 @@ if [[ -n $repository_url && ! $repository_url =~ ^https:// ]]; then
   exit 1
 fi
 
-printf '%s\t%s\t%s\n' "$chart" "$version" "$repository_url"
+jq -cn \
+  --arg chart "$chart" \
+  --arg version "$version" \
+  --arg repository_url "$repository_url" \
+  '{chart: $chart, version: $version, repository_url: $repository_url}'

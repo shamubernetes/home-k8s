@@ -6,6 +6,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 import stat
 import subprocess
 import tempfile
@@ -2104,6 +2105,429 @@ fi
                 any("crane" in warning.lower() for warning in doc["warnings"]),
                 doc["warnings"],
             )
+
+    def _create_validate_app_fixture_repo(
+        self,
+        root: Path,
+        *,
+        cluster_settings_data: str = "  KS_GIT_REPO_NAME: home-kubernetes\n  KS_NAMESPACE: flux-system\n",
+        ks_yaml: str | None = None,
+        app_resources: dict[str, str] | None = None,
+    ) -> None:
+        subprocess.run(
+            ["git", "init", "-q"],
+            cwd=root,
+            check=True,
+            env={**clean_subprocess_env(), "GIT_CONFIG_PARAMETERS": "'maintenance.auto=false'"},
+        )
+        subprocess.run(
+            ["git", "remote", "add", "origin", "https://github.com/shamubernetes/home-k8s.git"],
+            cwd=root,
+            check=True,
+            env=clean_subprocess_env(),
+        )
+        (root / "scripts").symlink_to(self.repo / "scripts")
+
+        vars_dir = root / "kubernetes/flux/vars"
+        vars_dir.mkdir(parents=True)
+        (vars_dir / "cluster-settings.yaml").write_text(
+            "apiVersion: v1\n"
+            "kind: ConfigMap\n"
+            "metadata:\n"
+            "  name: cluster-settings\n"
+            "  namespace: flux-system\n"
+            "data:\n"
+            f"{cluster_settings_data}",
+            encoding="utf-8",
+        )
+
+        config_dir = root / "kubernetes/flux/config"
+        config_dir.mkdir(parents=True)
+        (config_dir / "cluster.yaml").write_text(
+            "apiVersion: source.toolkit.fluxcd.io/v1\n"
+            "kind: GitRepository\n"
+            "metadata:\n"
+            "  name: home-kubernetes\n"
+            "  namespace: flux-system\n"
+            "spec:\n"
+            "  url: https://github.com/shamubernetes/home-k8s.git\n"
+            "  ref:\n"
+            "    branch: main\n",
+            encoding="utf-8",
+        )
+
+        helm_repos_dir = root / "kubernetes/flux/repositories/helm"
+        helm_repos_dir.mkdir(parents=True)
+        (helm_repos_dir / "kustomization.yaml").write_text(
+            "apiVersion: kustomize.config.k8s.io/v1beta1\n"
+            "kind: Kustomization\n"
+            "resources:\n"
+            "- ./example.yaml\n",
+            encoding="utf-8",
+        )
+        (helm_repos_dir / "example.yaml").write_text(
+            "apiVersion: source.toolkit.fluxcd.io/v1\n"
+            "kind: HelmRepository\n"
+            "metadata:\n"
+            "  name: example-http\n"
+            "  namespace: flux-system\n"
+            "spec:\n"
+            "  url: https://charts.example.test\n",
+            encoding="utf-8",
+        )
+
+        app_root = root / "kubernetes/apps/tools/demo"
+        app_dir = app_root / "app"
+        app_dir.mkdir(parents=True)
+        if ks_yaml is None:
+            ks_yaml = (
+                "apiVersion: kustomize.toolkit.fluxcd.io/v1\n"
+                "kind: Kustomization\n"
+                "metadata:\n"
+                "  name: demo\n"
+                "  namespace: flux-system\n"
+                "spec:\n"
+                "  path: ./kubernetes/apps/tools/demo/app\n"
+                "  targetNamespace: tools\n"
+            )
+        (app_root / "ks.yaml").write_text(ks_yaml, encoding="utf-8")
+
+        resources = app_resources or {
+            "helmrelease.yaml": (
+                "apiVersion: helm.toolkit.fluxcd.io/v2\n"
+                "kind: HelmRelease\n"
+                "metadata:\n"
+                "  name: demo\n"
+                "spec:\n"
+                "  chart:\n"
+                "    spec:\n"
+                "      chart: demo-chart\n"
+                "      sourceRef:\n"
+                "        kind: HelmRepository\n"
+                "        name: example-http\n"
+                "        namespace: flux-system\n"
+                "  values:\n"
+                "    enabled: true\n"
+            ),
+        }
+        for name, content in resources.items():
+            (app_dir / name).write_text(content, encoding="utf-8")
+        resource_lines = "".join(f"- ./{name}\n" for name in sorted(resources))
+        (app_dir / "kustomization.yaml").write_text(
+            "apiVersion: kustomize.config.k8s.io/v1beta1\n"
+            "kind: Kustomization\n"
+            "resources:\n"
+            f"{resource_lines}",
+            encoding="utf-8",
+        )
+
+    def _write_fake_helm(self, bin_dir: Path, log_path: Path, values_copy: Path | None = None) -> Path:
+        copy_snippet = ""
+        if values_copy is not None:
+            copy_snippet = (
+                f"if '-f' in args:\n"
+                f"    Path({str(values_copy)!r}).write_text(Path(args[args.index('-f') + 1]).read_text(encoding='utf-8'), encoding='utf-8')\n"
+            )
+        return write_executable(
+            bin_dir / "helm",
+            "#!/usr/bin/env python3\n"
+            "import json, sys\n"
+            "from pathlib import Path\n"
+            "args = sys.argv[1:]\n"
+            f"Path({str(log_path)!r}).write_text(json.dumps(args), encoding='utf-8')\n"
+            f"{copy_snippet}"
+            "print('''apiVersion: apps/v1\n"
+            "kind: Deployment\n"
+            "metadata:\n"
+            "  name: demo\n"
+            "spec:\n"
+            "  template:\n"
+            "    spec:\n"
+            "      containers:\n"
+            "      - name: app\n"
+            "        image: ghcr.io/example/demo:1.0.0@sha256:" + "a" * 64 + "\n"
+            "''')\n",
+        )
+
+    def test_validate_app_unversioned_http_helm_repo_preserves_repo_url(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            temp = Path(raw)
+            repo = temp / "repo"
+            repo.mkdir()
+            self._create_validate_app_fixture_repo(repo)
+            bin_dir = temp / "bin"
+            bin_dir.mkdir()
+            helm_log = temp / "helm-args.json"
+            self._write_fake_helm(bin_dir, helm_log)
+
+            result = subprocess.run(
+                [str(repo / "scripts/validate-app"), "--offline", "tools/demo"],
+                cwd=repo,
+                env=clean_subprocess_env(bin_dir),
+                text=True,
+                capture_output=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            helm_args = json.loads(helm_log.read_text(encoding="utf-8"))
+            self.assertIn("--repo", helm_args, f"expected --repo in {helm_args}")
+            self.assertEqual(helm_args[helm_args.index("--repo") + 1], "https://charts.example.test")
+            self.assertNotIn("--version", helm_args, f"unexpected --version in {helm_args}")
+
+    def test_validate_app_isolates_flux_envsubst_preserves_multiline_and_surfaces_kubectl_stderr(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            temp = Path(raw)
+            repo = temp / "repo"
+            repo.mkdir()
+            self._create_validate_app_fixture_repo(
+                repo,
+                cluster_settings_data=(
+                    "  KS_GIT_REPO_NAME: home-kubernetes\n"
+                    "  KS_NAMESPACE: flux-system\n"
+                    "  MULTILINE_CFG: |-\n"
+                    "    first-line\n"
+                    "          second-line\n"
+                    "          third-line\n"
+                    "  KEY_IN_CONTINUATION: |-\n"
+                    "    prefix\n"
+                    "    INJECTED_KEY=from-multiline\n"
+                ),
+                app_resources={
+                    "helmrelease.yaml": (
+                        "apiVersion: helm.toolkit.fluxcd.io/v2\n"
+                        "kind: HelmRelease\n"
+                        "metadata:\n"
+                        "  name: demo\n"
+                        "spec:\n"
+                        "  chart:\n"
+                        "    spec:\n"
+                        "      chart: demo-chart\n"
+                        "      version: 1.0.0\n"
+                        "      sourceRef:\n"
+                        "        kind: HelmRepository\n"
+                        "        name: example-http\n"
+                        "        namespace: flux-system\n"
+                        "  values:\n"
+                        "    hostLeak: \"${HOST_LEAK_VAR}\"\n"
+                        "    hostFallback: \"${HOST_FALLBACK_VAR:-fallback}\"\n"
+                        "    injected: \"${INJECTED_KEY}\"\n"
+                        "    multiline: |-\n"
+                        "      header\n"
+                        "      ${MULTILINE_CFG}\n"
+                    ),
+                },
+            )
+            bin_dir = temp / "bin"
+            bin_dir.mkdir()
+            helm_log = temp / "helm-args.json"
+            captured_values = temp / "values.yaml"
+            self._write_fake_helm(bin_dir, helm_log, captured_values)
+
+            offline_res = subprocess.run(
+                [str(repo / "scripts/validate-app"), "--offline", "tools/demo"],
+                cwd=repo,
+                env=clean_subprocess_env(
+                    bin_dir,
+                    {
+                        "HOST_LEAK_VAR": "leaked-from-host",
+                        "HOST_FALLBACK_VAR": "leaked-fallback",
+                    },
+                ),
+                text=True,
+                capture_output=True,
+            )
+            self.assertEqual(offline_res.returncode, 0, offline_res.stderr)
+            values_doc = json.loads(
+                subprocess.run(
+                    ["yq", "-o=json", ".", str(captured_values)],
+                    text=True,
+                    capture_output=True,
+                    check=True,
+                ).stdout
+            )
+            self.assertEqual(values_doc["hostLeak"], "${HOST_LEAK_VAR}")
+            self.assertEqual(values_doc["hostFallback"], "fallback")
+            self.assertEqual(values_doc["injected"], "${INJECTED_KEY}")
+            self.assertEqual(
+                values_doc["multiline"],
+                "header\nfirst-line\nsecond-line\nthird-line",
+            )
+
+            real_kubectl = shutil.which("kubectl")
+            assert real_kubectl is not None
+            write_executable(
+                bin_dir / "kubectl",
+                f"#!/usr/bin/env python3\n"
+                f"import os, sys\n"
+                f"if sys.argv[1:2] == ['kustomize']:\n"
+                f"    os.execv({real_kubectl!r}, [{real_kubectl!r}] + sys.argv[1:])\n"
+                f"print('boom: cluster-settings unreachable', file=sys.stderr)\n"
+                f"raise SystemExit(1)\n",
+            )
+            online_res = subprocess.run(
+                [str(repo / "scripts/validate-app"), "tools/demo"],
+                cwd=repo,
+                env=clean_subprocess_env(bin_dir),
+                text=True,
+                capture_output=True,
+            )
+            self.assertNotEqual(online_res.returncode, 0)
+            self.assertIn("boom: cluster-settings unreachable", online_res.stderr)
+
+    def test_validate_app_scopes_externalsecret_dependson_warning_to_matching_kustomization(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            temp = Path(raw)
+            repo = temp / "repo"
+            repo.mkdir()
+            ks_sibling_only = (
+                "---\n"
+                "apiVersion: kustomize.toolkit.fluxcd.io/v1\n"
+                "kind: Kustomization\n"
+                "metadata:\n"
+                "  name: demo-prereqs\n"
+                "  namespace: flux-system\n"
+                "spec:\n"
+                "  path: ./kubernetes/apps/tools/demo/prereqs\n"
+                "  targetNamespace: tools\n"
+                "  dependsOn:\n"
+                "  - name: external-secrets-secret-store\n"
+                "---\n"
+                "apiVersion: kustomize.toolkit.fluxcd.io/v1\n"
+                "kind: Kustomization\n"
+                "metadata:\n"
+                "  name: demo\n"
+                "  namespace: flux-system\n"
+                "spec:\n"
+                "  path: ./kubernetes/apps/tools/demo/app\n"
+                "  targetNamespace: tools\n"
+            )
+            self._create_validate_app_fixture_repo(
+                repo,
+                ks_yaml=ks_sibling_only,
+                app_resources={
+                    "externalsecret.yaml": (
+                        "apiVersion: external-secrets.io/v1\n"
+                        "kind: ExternalSecret\n"
+                        "metadata:\n"
+                        "  name: demo-secret\n"
+                        "spec:\n"
+                        "  secretStoreRef:\n"
+                        "    kind: ClusterSecretStore\n"
+                        "    name: op-secret-store\n"
+                    ),
+                },
+            )
+            missing_dep = subprocess.run(
+                [str(repo / "scripts/validate-app"), "--offline", "tools/demo"],
+                cwd=repo,
+                env=clean_subprocess_env(),
+                text=True,
+                capture_output=True,
+            )
+            self.assertEqual(missing_dep.returncode, 0, missing_dep.stderr)
+            self.assertIn(
+                "warning: app contains ExternalSecret but ks.yaml does not depend on external-secrets-secret-store",
+                missing_dep.stderr,
+            )
+
+            ks_matching = (
+                "---\n"
+                "apiVersion: kustomize.toolkit.fluxcd.io/v1\n"
+                "kind: Kustomization\n"
+                "metadata:\n"
+                "  name: demo-prereqs\n"
+                "  namespace: flux-system\n"
+                "spec:\n"
+                "  path: ./kubernetes/apps/tools/demo/prereqs\n"
+                "  targetNamespace: tools\n"
+                "---\n"
+                "apiVersion: kustomize.toolkit.fluxcd.io/v1\n"
+                "kind: Kustomization\n"
+                "metadata:\n"
+                "  name: demo\n"
+                "  namespace: flux-system\n"
+                "spec:\n"
+                "  path: ./kubernetes/apps/tools/demo/app\n"
+                "  targetNamespace: tools\n"
+                "  dependsOn:\n"
+                "  - name: external-secrets-secret-store\n"
+            )
+            (repo / "kubernetes/apps/tools/demo/ks.yaml").write_text(ks_matching, encoding="utf-8")
+            with_dep = subprocess.run(
+                [str(repo / "scripts/validate-app"), "--offline", "tools/demo"],
+                cwd=repo,
+                env=clean_subprocess_env(),
+                text=True,
+                capture_output=True,
+            )
+            self.assertEqual(with_dep.returncode, 0, with_dep.stderr)
+            self.assertNotIn("warning: app contains ExternalSecret", with_dep.stderr)
+
+    def test_validate_yaml_and_validate_app_bash32_empty_array_compatibility(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            temp = Path(raw)
+            called = temp / "called"
+            stub_validate = write_executable(
+                temp / "validate-app",
+                f"#!/bin/sh\nprintf '%s' \"$*\" > {called}\n",
+            )
+            yaml_res = subprocess.run(
+                ["/bin/bash", str(self.repo / "scripts/validate-yaml"), "kubernetes/apps/arrs/chaptarr"],
+                cwd=self.repo,
+                env=clean_subprocess_env(
+                    extra={
+                        "VALIDATE_APP_BIN": str(stub_validate),
+                        "VALIDATE_YAML_APP_MODE": "online",
+                    }
+                ),
+                text=True,
+                capture_output=True,
+            )
+            self.assertEqual(yaml_res.returncode, 0, yaml_res.stderr)
+            self.assertEqual(called.read_text(encoding="utf-8"), "arrs/chaptarr")
+
+            repo = temp / "repo"
+            repo.mkdir()
+            self._create_validate_app_fixture_repo(repo)
+            bin_dir = temp / "bin"
+            bin_dir.mkdir()
+            helm_log = temp / "helm-args.json"
+            self._write_fake_helm(bin_dir, helm_log)
+            real_kubectl = shutil.which("kubectl")
+            assert real_kubectl is not None
+            write_executable(
+                bin_dir / "kubectl",
+                f"#!/usr/bin/env python3\n"
+                f"import json, os, sys\n"
+                f"args = sys.argv[1:]\n"
+                f"if args[:1] == ['kustomize']:\n"
+                f"    os.execv({real_kubectl!r}, [{real_kubectl!r}] + args)\n"
+                f"if 'apply' in args:\n"
+                f"    raise SystemExit(0)\n"
+                f"if 'gitrepository' in args:\n"
+                f"    print('''apiVersion: source.toolkit.fluxcd.io/v1\n"
+                f"kind: GitRepository\n"
+                f"metadata:\n"
+                f"  name: home-kubernetes\n"
+                f"  namespace: flux-system\n"
+                f"spec:\n"
+                f"  url: https://github.com/shamubernetes/home-k8s.git\n"
+                f"  ref:\n"
+                f"    branch: main\n''')\n"
+                f"    raise SystemExit(0)\n"
+                f"print(json.dumps({{'data': {{}}}}))\n",
+            )
+            app_res = subprocess.run(
+                ["/bin/bash", str(repo / "scripts/validate-app"), "tools/demo"],
+                cwd=repo,
+                env=clean_subprocess_env(bin_dir),
+                text=True,
+                capture_output=True,
+            )
+            self.assertEqual(app_res.returncode, 0, app_res.stderr)
 
 
 if __name__ == "__main__":

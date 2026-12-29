@@ -27,15 +27,29 @@ assert_eq() {
 }
 
 actual=$($resolver "$helmreleases" inline tools)
-assert_eq $'app-template\t4.6.2\thttps://bjw-s-labs.github.io/helm-charts' "$actual" 'inline HelmRepository chart'
-IFS=$'\t' read -r inline_chart inline_version inline_repo <<< "$actual"
+assert_eq 'app-template' "$(jq -r '.chart' <<< "$actual")" 'inline HelmRepository chart'
+assert_eq '4.6.2' "$(jq -r '.version' <<< "$actual")" 'inline HelmRepository version'
+assert_eq 'https://bjw-s-labs.github.io/helm-charts' "$(jq -r '.repository_url' <<< "$actual")" 'inline HelmRepository url'
+inline_chart=$(jq -er '.chart' <<< "$actual")
+inline_version=$(jq -r '.version' <<< "$actual")
+inline_repo=$(jq -r '.repository_url' <<< "$actual")
 $helm_template_retry --output "${tmpdir}/inline-render.yaml" -- \
   template inline-test "$inline_chart" --version "$inline_version" --repo "$inline_repo"
 $document_check "${tmpdir}/inline-render.yaml"
 
+yq 'del((select(.kind == "HelmRelease" and .metadata.name == "inline").spec.chart.spec.version))' \
+  "$helmreleases" > "${tmpdir}/inline-unversioned.yaml"
+actual=$($resolver "${tmpdir}/inline-unversioned.yaml" inline tools)
+assert_eq 'app-template' "$(jq -r '.chart' <<< "$actual")" 'unversioned HTTP HelmRepository chart'
+assert_eq '' "$(jq -r '.version' <<< "$actual")" 'unversioned HTTP HelmRepository empty version'
+assert_eq 'https://bjw-s-labs.github.io/helm-charts' "$(jq -r '.repository_url' <<< "$actual")" 'unversioned HTTP HelmRepository url'
+
 actual=$($resolver "$helmreleases" tagged tools)
-assert_eq $'oci://docker.io/envoyproxy/gateway-helm\t1.8.1\t' "$actual" 'tagged OCIRepository chartRef'
-IFS=$'\t' read -r tagged_chart tagged_version _ <<< "$actual"
+assert_eq 'oci://docker.io/envoyproxy/gateway-helm' "$(jq -r '.chart' <<< "$actual")" 'tagged OCIRepository chartRef chart'
+assert_eq '1.8.1' "$(jq -r '.version' <<< "$actual")" 'tagged OCIRepository chartRef version'
+assert_eq '' "$(jq -r '.repository_url' <<< "$actual")" 'tagged OCIRepository chartRef url'
+tagged_chart=$(jq -er '.chart' <<< "$actual")
+tagged_version=$(jq -r '.version' <<< "$actual")
 $helm_template_retry --output "${tmpdir}/tagged-unpinned.yaml" -- \
   template tagged-test "$tagged_chart" --version "$tagged_version"
 if $image_check "${tmpdir}/tagged-unpinned.yaml" >/dev/null 2>&1; then
@@ -49,16 +63,39 @@ $helm_template_retry --output "${tmpdir}/tagged-pinned.yaml" -- \
 $image_check "${tmpdir}/tagged-pinned.yaml"
 
 actual=$($resolver "$helmreleases" digested tools)
-assert_eq $'oci://ghcr.io/maudecode/charts/cowbell@sha256:ec37f48d0b97617c4997cab64779ae9ff8f5c8af7f22eeb3d9a91998cb570fe4\t\t' "$actual" 'digest OCIRepository chartRef'
+assert_eq 'oci://ghcr.io/maudecode/charts/cowbell@sha256:ec37f48d0b97617c4997cab64779ae9ff8f5c8af7f22eeb3d9a91998cb570fe4' \
+  "$(jq -r '.chart' <<< "$actual")" 'digest OCIRepository chartRef chart'
+assert_eq '' "$(jq -r '.version' <<< "$actual")" 'digest OCIRepository chartRef version'
+assert_eq '' "$(jq -r '.repository_url' <<< "$actual")" 'digest OCIRepository chartRef url'
 
 actual=$($resolver "$helmreleases" semver tools)
-assert_eq $'oci://ghcr.io/rafaribe/homelab-assistant-crds\t0.2.x\t' "$actual" 'semver OCIRepository chartRef'
+assert_eq 'oci://ghcr.io/rafaribe/homelab-assistant-crds' "$(jq -r '.chart' <<< "$actual")" 'semver OCIRepository chartRef chart'
+assert_eq '0.2.x' "$(jq -r '.version' <<< "$actual")" 'semver OCIRepository chartRef version'
+assert_eq '' "$(jq -r '.repository_url' <<< "$actual")" 'semver OCIRepository chartRef url'
 
 actual=$($resolver "$helmreleases" local-git tools)
-local_chart="${repo_root}/scripts/tests/fixtures/local-chart"
-assert_eq "${local_chart}"$'\t\t' "$actual" 'current-checkout GitRepository chart'
+local_chart=$(cd -- "${repo_root}/scripts/tests/fixtures/local-chart" && pwd -P)
+assert_eq "$local_chart" "$(jq -r '.chart' <<< "$actual")" 'current-checkout GitRepository chart'
+assert_eq '' "$(jq -r '.version' <<< "$actual")" 'current-checkout GitRepository version'
+assert_eq '' "$(jq -r '.repository_url' <<< "$actual")" 'current-checkout GitRepository url'
 helm template local-git "$local_chart" --skip-tests > "${tmpdir}/local-git-render.yaml"
 $document_check "${tmpdir}/local-git-render.yaml"
+
+symlink_root="${tmpdir}/repo-symlink"
+ln -s "$repo_root" "$symlink_root"
+mkdir -p "${tmpdir}/symlink-git-bin"
+real_git=$(command -v git)
+cat > "${tmpdir}/symlink-git-bin/git" <<SH
+#!/usr/bin/env bash
+if [[ "\$*" == "rev-parse --show-toplevel" ]]; then
+  printf '%s\n' "${symlink_root}"
+  exit 0
+fi
+exec "${real_git}" "\$@"
+SH
+chmod +x "${tmpdir}/symlink-git-bin/git"
+actual=$(PATH="${tmpdir}/symlink-git-bin:${PATH}" $resolver "$helmreleases" local-git tools)
+assert_eq "$local_chart" "$(jq -r '.chart' <<< "$actual")" 'symlinked checkout GitRepository chart'
 
 RELEASE_NAME=local-git yq 'select(.kind == "HelmRelease" and .metadata.name == strenv(RELEASE_NAME))' \
   "$helmreleases" > "${tmpdir}/local-git-hr.yaml"
@@ -239,6 +276,53 @@ if PATH="${tmpdir}/kubectl-transient:${PATH}" \
   exit 1
 fi
 
+cat > "${tmpdir}/optional-sops-values.yaml" <<'YAML'
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: sops-optional-test
+  namespace: tools
+spec:
+  valuesFrom:
+  - kind: Secret
+    name: optional-sops-secret
+    optional: true
+  values:
+    replicaCount: 3
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: optional-sops-secret
+  namespace: tools
+data:
+  values.yaml: ENC[AES256_GCM,data:deadbeef,type:str]
+sops:
+  version: 3.9.0
+YAML
+PATH="${tmpdir}/kubectl-notfound:${PATH}" \
+  /bin/bash "$values_resolver" "${tmpdir}/optional-sops-values.yaml" sops-optional-test tools "${tmpdir}/sops-optional-out.yaml"
+assert_eq '3' "$(yq -r '.replicaCount' "${tmpdir}/sops-optional-out.yaml")" 'optional SOPS secret NotFound skipped and Bash 3.2 empty target_assignments guarded'
+if PATH="${tmpdir}/kubectl-transient:${PATH}" \
+  /bin/bash "$values_resolver" "${tmpdir}/optional-sops-values.yaml" sops-optional-test tools "${tmpdir}/sops-transient-out.yaml" \
+  >/dev/null 2>&1; then
+  echo 'FAIL optional SOPS secret accepted a transient cluster read failure' >&2
+  exit 1
+fi
+
+cat > "${tmpdir}/no-targetpath-values.yaml" <<'YAML'
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: no-targetpath
+  namespace: tools
+spec:
+  values:
+    replicaCount: 1
+YAML
+/bin/bash "$values_resolver" --offline "${tmpdir}/no-targetpath-values.yaml" no-targetpath tools "${tmpdir}/no-targetpath-out.yaml"
+assert_eq '1' "$(yq -r '.replicaCount' "${tmpdir}/no-targetpath-out.yaml")" 'Bash 3.2 values resolver without targetPath'
+
 invalid_yaml="${tmpdir}/invalid.yaml"
 printf 'apiVersion: [\n' > "$invalid_yaml"
 if $document_check "$invalid_yaml" >/dev/null 2>&1; then
@@ -268,6 +352,35 @@ SH
 chmod +x "${tmpdir}/bin/find"
 if PATH="${tmpdir}/bin:${PATH}" $image_check "$find_root" >/dev/null 2>&1; then
   echo 'FAIL image-pin discovery accepted a producer failure' >&2
+  exit 1
+fi
+
+cat_root="${tmpdir}/category-root"
+mkdir -p "${cat_root}/demo/app"
+cat > "${cat_root}/kustomization.yaml" <<'YAML'
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+- ./demo/ks.yaml
+YAML
+cat > "${cat_root}/demo/ks.yaml" <<'YAML'
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: demo
+  namespace: flux-system
+spec:
+  path: ./demo/app
+YAML
+cp "$fixtures/images-unpinned.yaml" "${cat_root}/demo/app/workload.yaml"
+cat > "${cat_root}/demo/app/kustomization.yaml" <<'YAML'
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+- workload.yaml
+YAML
+if $image_check "$cat_root" >/dev/null 2>&1; then
+  echo 'FAIL category directory check-image-pins skipped nested unpinned app workload' >&2
   exit 1
 fi
 

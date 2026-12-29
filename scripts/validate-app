@@ -86,31 +86,49 @@ helm_sources="${tmpdir}/helm-sources.yaml"
 current_git_source="${tmpdir}/current-git-source.yaml"
 app_context="${tmpdir}/app-context.yaml"
 chart_context="${tmpdir}/chart-context.yaml"
-subst_file="${tmpdir}/subst.env"
-recursive_keys="${tmpdir}/recursive-substitution-keys"
-ks_subst="${tmpdir}/kustomization-substitute.env"
+subst_file="${tmpdir}/subst.json"
+recursive_keys="${tmpdir}/recursive-substitution-keys.json"
+ks_subst="${tmpdir}/kustomization-substitute.json"
 
 printf '==> kustomize %s\n' "$app_path"
 kubectl kustomize "$abs_app_path" > "$app_rendered"
 
-: > "$subst_file"
-: > "$recursive_keys"
-printf 'APP=%s\nNAMESPACE=%s\n' "$app_name" "$namespace" >> "$subst_file"
+jq -n --arg app "$app_name" --arg namespace "$namespace" \
+  '{APP: $app, NAMESPACE: $namespace}' > "$subst_file"
+printf '[]\n' > "$recursive_keys"
+
+merge_subst_json() {
+  local incoming=$1
+  [[ -s $incoming ]] || return 0
+  local merged="${tmpdir}/subst.merged.json"
+  jq -s 'reduce .[] as $item ({}; . * $item)' "$subst_file" "$incoming" > "$merged"
+  mv "$merged" "$subst_file"
+}
 add_cm_subst() {
   local name=$1
-  kubectl -n flux-system get cm "$name" -o json 2>/dev/null \
-    | yq -r '.data // {} | to_entries[] | .key + "=" + .value' >> "$subst_file"
+  local raw="${tmpdir}/cm-${name}.raw.json"
+  local patch="${tmpdir}/cm-${name}.json"
+  kubectl -n flux-system get cm "$name" -o json > "$raw"
+  jq '(.data // {}) | with_entries(.value |= tostring)' "$raw" > "$patch"
+  merge_subst_json "$patch"
 }
 add_secret_subst() {
   local name=$1
-  kubectl -n flux-system get secret "$name" -o json 2>/dev/null \
-    | python3 -c '
+  local raw="${tmpdir}/secret-${name}.raw.json"
+  local patch="${tmpdir}/secret-${name}.json"
+  kubectl -n flux-system get secret "$name" -o json > "$raw"
+  python3 -c '
 import base64
 import json
 import sys
-for key, value in json.load(sys.stdin).get("data", {}).items():
-    print(f"{key}={base64.b64decode(value, validate=True).decode()}")
-' >> "$subst_file"
+data = json.load(sys.stdin).get("data") or {}
+decoded = {
+    key: base64.b64decode(value, validate=True).decode()
+    for key, value in data.items()
+}
+json.dump(decoded, sys.stdout)
+' < "$raw" > "$patch"
+  merge_subst_json "$patch"
 }
 if [[ $offline == false ]]; then
   add_cm_subst cluster-settings
@@ -118,39 +136,44 @@ if [[ $offline == false ]]; then
   add_cm_subst volsync-schedules
   add_secret_subst cluster-secrets
 else
-  yq -r '.data // {} | to_entries[] | .key + "=" + .value' \
-    "${repo_root}/kubernetes/flux/vars/cluster-settings.yaml" >> "$subst_file"
+  local_settings="${tmpdir}/cluster-settings.json"
+  yq -o=json '(.data // {}) | with_entries(.value |= tostring)' \
+    "${repo_root}/kubernetes/flux/vars/cluster-settings.yaml" > "$local_settings"
+  merge_subst_json "$local_settings"
 fi
 if [[ -f $ks_path ]]; then
-  APP_PATH="./${app_path}" yq -r '
+  APP_PATH="./${app_path}" yq -o=json '
     select(.kind == "Kustomization" and .spec.path == strenv(APP_PATH)) |
     explode(.) |
-    .spec.postBuild.substitute // {} |
-    to_entries[] |
-    .key + "=" + (.value | tostring)
+    (.spec.postBuild.substitute // {}) |
+    with_entries(.value |= tostring)
   ' "$ks_path" > "$ks_subst"
-  cat "$ks_subst" >> "$subst_file"
-  cut -d= -f1 "$ks_subst" >> "$recursive_keys"
+  if [[ -s $ks_subst ]]; then
+    merge_subst_json "$ks_subst"
+    jq -s '[.[] | keys[]] | unique' "$ks_subst" > "$recursive_keys"
+  fi
 fi
 
 substitute_file() {
   local in=$1 out=$2
   python3 - "$subst_file" "$recursive_keys" "$in" "$out" "$offline" <<'PY'
-import os
+import json
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 
-environment = os.environ.copy()
-recursive_keys = set(Path(sys.argv[2]).read_text().splitlines())
-managed_keys = []
-for line in Path(sys.argv[1]).read_text().splitlines():
-    if '=' in line:
-        k, v = line.split('=', 1)
-        environment[k] = v
-        if k in recursive_keys:
-            managed_keys.append(k)
+flux_bin = shutil.which('flux')
+if flux_bin is None:
+    raise SystemExit('missing required command: flux')
+
+environment = {
+    str(k): str(v)
+    for k, v in json.loads(Path(sys.argv[1]).read_text()).items()
+}
+recursive_keys = set(json.loads(Path(sys.argv[2]).read_text()))
+managed_keys = [k for k in environment if k in recursive_keys]
 
 offline = sys.argv[5] == 'true'
 
@@ -160,7 +183,7 @@ def render_text(text):
         for name in re.findall(r'(?<!\$)\$\{([A-Za-z_][A-Za-z0-9_]*)\}', text):
             substitution_environment.setdefault(name, '${' + name + '}')
     return subprocess.run(
-        ['flux', 'envsubst'],
+        [flux_bin, 'envsubst'],
         input=text,
         text=True,
         stdout=subprocess.PIPE,
@@ -173,10 +196,11 @@ def render_text(text):
 for _ in range(len(managed_keys) + 1):
     changed = False
     for key in managed_keys:
-        value = render_text(environment[key])
-        if value.endswith('\n'):
+        original = environment[key]
+        value = render_text(original)
+        if not original.endswith('\n') and value.endswith('\n'):
             value = value[:-1]
-        if value != environment[key]:
+        if value != original:
             environment[key] = value
             changed = True
     if not changed:
@@ -201,7 +225,11 @@ PY
 substitute_file "$app_rendered" "$app_substituted"
 
 if yq -e 'select(.kind == "ExternalSecret")' "$app_substituted" >/dev/null 2>&1; then
-  if [[ ! -f "$ks_path" ]] || ! yq -e '.spec.dependsOn[]? | select(.name == "external-secrets-secret-store")' "$ks_path" >/dev/null 2>&1; then
+  if [[ ! -f "$ks_path" ]] || ! APP_PATH="./${app_path}" yq -e '
+    select(.kind == "Kustomization" and .spec.path == strenv(APP_PATH)) |
+    .spec.dependsOn[]? |
+    select(.name == "external-secrets-secret-store")
+  ' "$ks_path" >/dev/null 2>&1; then
     echo "warning: app contains ExternalSecret but ks.yaml does not depend on external-secrets-secret-store" >&2
   fi
 fi
@@ -280,16 +308,18 @@ while IFS= read -r release_name; do
   runtime="${tmpdir}/runtime-${idx}"
   "${repo_root}/scripts/resolve-helmrelease-runtime" "$hr" "$namespace" > "$runtime"
   IFS=$'\t' read -r namespace_for_hr target_namespace tests_enabled < "$runtime"
-  resolution="${tmpdir}/chart-resolution-${idx}"
+  resolution="${tmpdir}/chart-resolution-${idx}.json"
   "${repo_root}/scripts/resolve-helmrelease-chart" \
     "$chart_context" "$release_name" "$namespace_for_hr" > "$resolution"
-  IFS=$'\t' read -r chart_ref version repository_url < "$resolution"
+  chart_ref=$(jq -er '.chart' "$resolution")
+  version=$(jq -r '.version // ""' "$resolution")
+  repository_url=$(jq -r '.repository_url // ""' "$resolution")
 
   value_args=()
   if [[ $offline == true ]]; then
     value_args+=(--offline)
   fi
-  "${repo_root}/scripts/resolve-helmrelease-values" "${value_args[@]}" \
+  "${repo_root}/scripts/resolve-helmrelease-values" ${value_args[@]+"${value_args[@]}"} \
     "$chart_context" "$release_name" "$namespace_for_hr" "$values"
   substitute_file "$values" "$values_subst"
 

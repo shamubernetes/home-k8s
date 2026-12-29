@@ -66,17 +66,9 @@ for input in "$@"; do
     continue
   fi
 
-  if [[ -f $input/kustomization.yaml || -f $input/kustomization.yml || -f $input/Kustomization ]]; then
-    rendered="${tmpdir}/render-${index}.yaml"
-    kubectl kustomize "$input" > "$rendered"
-    check_manifest "$rendered" "$input"
-    index=$((index + 1))
-    continue
-  fi
-
   found=false
   kustomizations="${tmpdir}/kustomizations-${index}.list"
-  if ! find "$input" -type f \
+  if ! find -H "$input" -type f \
     \( -name kustomization.yaml -o -name kustomization.yml -o -name Kustomization \) \
     -print | sort > "$kustomizations"; then
     printf 'failed to discover kustomizations under: %s\n' "$input" >&2

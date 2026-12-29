@@ -26,15 +26,11 @@ if (( $# != 1 )); then
   exit 1
 fi
 
-need() {
-  command -v "$1" >/dev/null 2>&1 || {
-    printf 'missing required command: %s\n' "$1" >&2
-    exit 1
-  }
-}
-for command in cmp git helm jq kubectl tar yq; do
-  need "$command"
-done
+script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+# shellcheck source=scripts/lib/common.sh
+source "${script_dir}/lib/common.sh"
+
+need cmp git helm jq kubectl tar yq
 
 base=$1
 repo_root=$(git rev-parse --show-toplevel)
@@ -145,22 +141,7 @@ for path in "${changed_yaml[@]}"; do
       exit 1
     fi
 
-    http_sources="${tmpdir}/http-sources-${handoffs}.yaml"
-    kubectl kustomize "${source_root}/kubernetes/flux/repositories/helm" > "$http_sources"
-    HTTP_SOURCE_NAME=$http_source_name HTTP_SOURCE_NAMESPACE=$http_source_namespace \
-      yq 'select(
-        .kind == "HelmRepository" and
-        .metadata.name == strenv(HTTP_SOURCE_NAME) and
-        (.metadata.namespace // "flux-system") == strenv(HTTP_SOURCE_NAMESPACE)
-      )' "$http_sources" > "${tmpdir}/http-source-${handoffs}.yaml"
-    http_source="${tmpdir}/http-source-${handoffs}.yaml"
-    http_source_count=$(yq -r '[select(.kind == "HelmRepository")] | length' "$http_source")
-    if [[ $http_source_count != 1 ]]; then
-      printf 'expected one HTTP HelmRepository %s/%s for %s, found %s\n' \
-        "$http_source_namespace" "$http_source_name" "$release_name" "$http_source_count" >&2
-      exit 1
-    fi
-    repository_url=$(yq -r 'select(.kind == "HelmRepository") | .spec.url // ""' "$http_source")
+    repository_url=$(resolve_flux_helm_repo "$source_root" "$http_source_name" "$http_source_namespace" "$release_name")
     if [[ $repository_url != https://* && $repository_url != oci://* ]]; then
       printf 'OCI handoff for %s requires an HTTPS or OCI HelmRepository, got %s\n' \
         "$release_name" "$repository_url" >&2

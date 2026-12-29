@@ -12,6 +12,7 @@ mkdir -p \
   "${fixture}/kubernetes/flux/repositories/helm" \
   "${tmpdir}/bin"
 cp "${repo_root}/scripts/check-oci-source-handoffs" "${fixture}/scripts/check-oci-source-handoffs"
+cp -R "${repo_root}/scripts/lib" "${fixture}/scripts/lib"
 chmod +x "${fixture}/scripts/check-oci-source-handoffs"
 
 cat > "${fixture}/kubernetes/flux/repositories/helm/kustomization.yaml" <<'YAML'

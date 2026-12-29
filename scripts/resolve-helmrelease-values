@@ -22,14 +22,11 @@ if (( $# != 4 )); then
   exit 1
 fi
 
-need() {
-  command -v "$1" >/dev/null 2>&1 || {
-    echo "missing required command: $1" >&2
-    exit 1
-  }
-}
-need yq
-need python3
+script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+# shellcheck source=scripts/lib/common.sh
+source "${script_dir}/lib/common.sh"
+
+need yq python3
 if [[ $offline == false ]]; then
   need kubectl
 fi

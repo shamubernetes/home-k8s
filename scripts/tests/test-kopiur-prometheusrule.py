@@ -184,10 +184,16 @@ class KopiurSnapshotFailureTests(unittest.TestCase):
         else:
             chart = load_yaml(RELEASE.with_name('ocirepository.yaml'))['spec']
             url, version = chart['url'], chart['ref']['tag']
-            rendered = subprocess.check_output([
-                'helm', 'template', 'kopiur-controller', url, '--version', version,
-                '--set', 'monitoring.prometheusRule.enabled=true',
-            ], text=True)
+            with tempfile.TemporaryDirectory(prefix='kopiur-chart-render-') as chart_tmp:
+                rendered_path = Path(chart_tmp) / 'rendered.yaml'
+                subprocess.run([
+                    str(ROOT / 'scripts/helm-template-retry'),
+                    '--output', str(rendered_path),
+                    '--',
+                    'template', 'kopiur-controller', url, '--version', version,
+                    '--set', 'monitoring.prometheusRule.enabled=true',
+                ], check=True)
+                rendered = rendered_path.read_text()
             detail = load_yaml(
                 text=rendered,
                 expression=(

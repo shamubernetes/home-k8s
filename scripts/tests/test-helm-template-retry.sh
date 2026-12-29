@@ -50,4 +50,7 @@ fi
 
 grep -Fq 'scripts/helm-template-retry' scripts/validate-app
 grep -Fq 'scripts/helm-template-retry' scripts/tests/test-validation.sh
+grep -Fq 'scripts/helm-template-retry' scripts/tests/test-arc-capacity.sh
+grep -Fq 'scripts/helm-template-retry' scripts/tests/test-tuppr-osd-alerts.py
+grep -Fq 'scripts/helm-template-retry' scripts/tests/test-kopiur-prometheusrule.py
 printf 'ok: Helm rendering retries producer failures and publishes atomically\n'

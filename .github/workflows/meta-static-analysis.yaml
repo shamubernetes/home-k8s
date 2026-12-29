@@ -138,7 +138,7 @@ jobs:
         username: ${{ vars.GHCR_READ_USERNAME }}
         token: ${{ secrets.GHCR_READ_TOKEN }}
 
-    - name: Test Tuppr Ceph alerts against the rendered chart
+    - name: Test Prometheus alerting rules with promtool
       run: |
         archive=prometheus-3.13.2.linux-amd64.tar.gz
         curl --fail --silent --show-error --location --retry 2 \
@@ -146,22 +146,61 @@ jobs:
         printf '%s  %s\n' 0e8c4d46101bd025ea8265e377d2caabc57f488fc1be1c367f37db69ea41be6f "$RUNNER_TEMP/$archive" | sha256sum -c -
         tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP" prometheus-3.13.2.linux-amd64/promtool
         PROMTOOL="$RUNNER_TEMP/prometheus-3.13.2.linux-amd64/promtool" python scripts/tests/test-tuppr-osd-alerts.py
+        PROMTOOL="$RUNNER_TEMP/prometheus-3.13.2.linux-amd64/promtool" python scripts/tests/test-kopiur-prometheusrule.py
 
     - name: Run validation fixtures
       run: |
+        python scripts/tests/test-ci-test-discovery.py
         python scripts/tests/test_backup_cadence.py
         python scripts/tests/test-cluster-maintenance.py
         python scripts/tests/test-github-labels.py
         python scripts/tests/test-home-assistant-renovate-guard.py
         python scripts/tests/test-renovate-ceph-guard.py
+        node --test scripts/tests/test-renovate-fast-updates.cjs
+        node scripts/tests/test-renovate-homarr-original-guard.cjs
         node scripts/tests/test-renovate-n8n-guard.cjs
         node scripts/tests/test-renovate-ceph-csi-api-guard.cjs
         node scripts/tests/test-renovate-cnpg-and-labels.cjs
+        node scripts/tests/test-renovate-producer-lookups.cjs
         python scripts/tests/test-renovate-group-precedence.py
         python scripts/tests/test-renovate-queue-precheck.py
         python scripts/tests/test-renovate-ci-quota-hardening.py
+        python scripts/tests/test-rustdesk-protocol.py
         python scripts/tests/test-deployment-tooling.py
         python scripts/tests/test-talos-config-migration.py
+
+        PYTHONPATH=scripts/tests python -m unittest \
+          test_k92_adguard_native \
+          test_k92_current_original_inputs \
+          test_k92_grimmory_database_api \
+          test_k92_online_recovery_reader \
+          test_k92_plex_links \
+          test_k92_plex_wal_snapshot \
+          test_k92_radarr_whisparr_online_capture.RenderTests \
+          test_k92_sabnzbd_native_proof \
+          test_k92_sabnzbd_runtime \
+          test_k92_tunarr_original_catalog \
+          test_k92_vm_native_capture \
+          test_kopiur_bazarr_books_mount \
+          test_kopiur_bazarr_original \
+          test_kopiur_chaptarr_startup \
+          test_kopiur_cohort_d_sabnzbd_qualification \
+          test_kopiur_cwa_bdl_startup \
+          test_kopiur_cwa_startup_hold \
+          test_kopiur_grimmory_fence \
+          test_kopiur_grimmory_original \
+          test_kopiur_grimmory_retention \
+          test_kopiur_grimmory_runtime \
+          test_kopiur_mover_deadlines \
+          test_kopiur_pds_capture \
+          test_kopiur_pds_online \
+          test_kopiur_pds_original \
+          test_kopiur_postgres \
+          test_kopiur_radarr_original \
+          test_kopiur_radarr_recurring \
+          test_kopiur_radarr_transport \
+          test_kopiur_sqlite_cohort \
+          test_kopiur_whisparr
 
         scripts/tests/test-validation.sh
         scripts/tests/test-flate-render.sh

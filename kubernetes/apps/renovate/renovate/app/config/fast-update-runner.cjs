@@ -169,7 +169,7 @@ function kget(kind, namespace, name, selector) {
   return JSON.parse(execFileSync(kubectl, ['--kubeconfig', configPath, '--cache-dir', path.join(WORK, 'kube-cache'), '--request-timeout=15s', '-n', namespace, 'get', kind, ...(name ? [name] : []), ...(selector ? ['--selector', selector] : []), '-o', 'json'], { timeout: 30000, maxBuffer: 4 * 1024 * 1024, encoding: 'utf8' }));
 }
 
-async function github(url, token, method = 'GET', body) {
+async function github(url, token, method = 'GET', body, options = {}) {
   try { return await githubRequest(url, token, method, body); }
   catch (error) {
     const { operation, httpStatus, causeCodes } = failureDetails(error);
@@ -181,7 +181,7 @@ async function github(url, token, method = 'GET', body) {
     const retryCodes = causeCodes.filter(code => allowed.includes(code));
     if (!retryCodes.length) throw error;
     report({ phase: operation + '-retry', operation, causeCodes: retryCodes });
-    await sleep(250);
+    await (options.pause || sleep)(250);
     return githubRequest(url, token, method, body);
   }
 }

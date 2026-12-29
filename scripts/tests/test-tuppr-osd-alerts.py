@@ -73,8 +73,15 @@ def main():
         source = yaml_obj(CLUSTER / 'ocirepository.yaml')['spec']
         values = yaml_obj(CLUSTER / 'helmrelease.yaml')['spec']['values']
         (tmp / 'values.json').write_text(json.dumps(values))
-        rendered = cmd('helm', 'template', 'rook-ceph-cluster', source['url'], '--version', source['ref']['tag'],
-                       '-n', 'rook-ceph', '-f', str(tmp / 'values.json'))
+        rendered_path = tmp / 'rendered.yaml'
+        cmd(
+            str(ROOT / 'scripts/helm-template-retry'),
+            '--output', str(rendered_path),
+            '--',
+            'template', 'rook-ceph-cluster', source['url'], '--version', source['ref']['tag'],
+            '-n', 'rook-ceph', '-f', str(tmp / 'values.json'),
+        )
+        rendered = rendered_path.read_text()
         upstream = load_yaml(
             text=rendered,
             expression='select(.kind == "PrometheusRule" and .metadata.name == "prometheus-ceph-rules")',

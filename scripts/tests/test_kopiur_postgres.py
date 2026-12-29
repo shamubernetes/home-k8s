@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import runpy
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -126,6 +127,85 @@ class ManifestTests(unittest.TestCase):
         result = subprocess.run(["flux", "envsubst", "--strict"], input=script, capture_output=True, check=True)
         self.assertEqual(result.stdout, script)
         subprocess.run(["sh", "-n"], input=script, check=True)
+
+    def test_capture_removes_previous_and_traps_complete_tmp(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            config = base / "config"
+            config.mkdir()
+            (config / "config.xml").write_text("<Config>fixture</Config>\n")
+            fakebin = base / "bin"
+            fakebin.mkdir()
+            def add_stub(name, body):
+                target = fakebin / name
+                target.write_text(body)
+                target.chmod(0o755)
+            add_stub("flock", "#!/bin/sh\nexit 0\n")
+            add_stub("psql", (
+                "#!/bin/sh\n"
+                "case \"$*\" in\n"
+                "  *rolsuper*) printf 'f\\n' ;;\n"
+                "  *server_version_num*) printf '170002\\n' ;;\n"
+                "  *pg_tables*) printf '3\\n' ;;\n"
+                "  *) exit 1 ;;\n"
+                "esac\n"
+            ))
+            add_stub("pg_dump", (
+                "#!/bin/sh\n"
+                "for arg in \"$@\"; do\n"
+                "  case \"$arg\" in\n"
+                "    --file=*) printf 'dump\\n' >\"${arg#--file=}\" ;;\n"
+                "  esac\n"
+                "done\n"
+            ))
+            add_stub("pg_restore", "#!/bin/sh\nprintf 'toc\\n'\n")
+            add_stub("sync", (
+                "#!/bin/sh\n"
+                "if [ \"${FAIL_SYNC_COMPLETE_TMP:-0}\" = 1 ]; then\n"
+                "  case \"$*\" in *COMPLETE.tmp*) exit 1 ;; esac\n"
+                "fi\n"
+                "exit 0\n"
+            ))
+            if sys.platform == "darwin":
+                gstat = shutil.which("gstat")
+                if gstat:
+                    (fakebin / "stat").symlink_to(gstat)
+                else:
+                    add_stub("stat", (
+                        f"#!{sys.executable}\n"
+                        "import os, sys\n"
+                        "if sys.argv[1:3] == ['-c', '%h']:\n"
+                        "    print(os.lstat(sys.argv[3]).st_nlink)\n"
+                        "else:\n"
+                        "    os.execv('/usr/bin/stat', sys.argv)\n"
+                    ))
+            script = MODULE["CAPTURE"].read_text().replace("/config", str(config))
+            env = {
+                "PATH": f"{fakebin}:{os.environ['PATH']}",
+                "PGHOST": "127.0.0.1",
+                "PGUSER": "fixture",
+                "PGPASSWORD": "fixture-not-a-secret",
+                "PGDATABASES": "radarr_main",
+                "CONFIG_FILE": str(config / "config.xml"),
+                "CAPTURE_MODE": "legacy",
+            }
+            for _ in range(2):
+                res = subprocess.run(["sh", "-c", script], env=env, capture_output=True, text=True, timeout=15)
+                self.assertEqual(res.returncode, 0, res.stderr)
+            root = config / ".kopiur-postgres"
+            self.assertTrue((root / "COMPLETE").exists())
+            self.assertFalse((root / "previous").exists(), "stale previous/ retained after COMPLETE publish")
+
+            failed = subprocess.run(
+                ["sh", "-c", script],
+                env=env | {"FAIL_SYNC_COMPLETE_TMP": "1"},
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
+            self.assertNotEqual(failed.returncode, 0)
+            self.assertFalse((root / "COMPLETE.tmp").exists(), "COMPLETE.tmp leaked on EXIT")
+            self.assertFalse((root / "pending").exists())
 
     def assert_capture_activation(self, app, policy, schedule, replication, *,
                                   qualification_suspended=False, schedule_suspended=False):

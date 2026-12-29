@@ -4,31 +4,31 @@ set -eu
 
 # Policy-set sorts ignore rules. Keep native whitelist order in .kopiaignore.
 # The paired archive contains the complete stopped-writer application tree.
-configure_bundle_ignore() {
+configure_bundle_ignore() (
   config=$1
   mode=$2
-  case "$mode" in install|remove) ;; *) return 1 ;; esac
-  [ -d "$config" ] && [ ! -L "$config" ] || return 1
+  case "$mode" in install|remove) ;; *) exit 1 ;; esac
+  [ -d "$config" ] && [ ! -L "$config" ] || exit 1
   ignore="$config/.kopiaignore"
+  ignore_tmp=
+  trap '[ -z "$ignore_tmp" ] || rm -f "$ignore_tmp"' EXIT
+  trap 'exit 1' HUP INT TERM
   ignore_tmp=$(mktemp "$config/.kopiur-ignore.XXXXXX")
   printf '%s\n' '# Kopiur Whisparr paired native recovery bundle.' \
     '/*' '!/.kopiur-postgres' '/.kopiur-postgres/*' \
     '!/.kopiur-postgres/COMPLETE' '!/.kopiur-postgres/current' >"$ignore_tmp"
-  result=0
   if [ -e "$ignore" ] || [ -L "$ignore" ]; then
     # Never replace an unknown user file, symlink, hardlink or special file.
     if [ -f "$ignore" ] && [ ! -L "$ignore" ] && \
       [ "$(stat -c %h "$ignore")" = 1 ] && cmp -s "$ignore_tmp" "$ignore"; then
-      if [ "$mode" = remove ]; then rm "$ignore" || result=1; fi
+      if [ "$mode" = remove ]; then rm "$ignore"; fi
     else
-      result=1
+      exit 1
     fi
   elif [ "$mode" = install ]; then
-    ln "$ignore_tmp" "$ignore" || result=1
+    mv "$ignore_tmp" "$ignore"
   fi
-  rm -f "$ignore_tmp"
-  return "$result"
-}
+)
 
 state=$(printenv QUIESCENCE_STATE_DIR || printf /kopiur-quiescence)
 helper=$(printenv QUIESCENCE_HELPER || printf /kopiur/recurring.sh)

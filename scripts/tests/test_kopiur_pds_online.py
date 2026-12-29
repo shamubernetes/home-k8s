@@ -70,7 +70,7 @@ class OnlineTests(unittest.TestCase):
         self.assertEqual(current.stat().st_mode & 0o777, 0o700)
         self.assertEqual(json.loads((current / 'runtime.json').read_text())['PDS_JWT_SECRET'], 'fixture-jwt')
 
-    def test_upgrade_retains_private_legacy_generation(self):
+    def test_upgrade_replaces_private_legacy_generation_and_cleans_previous(self):
         self.bundle.mkdir(mode=0o700)
         current = self.bundle / 'current'
         current.mkdir(mode=0o700)
@@ -80,7 +80,8 @@ class OnlineTests(unittest.TestCase):
         (self.bundle / 'capture.lock').chmod(0o644)
         (self.bundle / 'COMPLETE').write_text('complete\n')
         self.capture()
-        self.assertEqual((self.bundle / 'previous/application-state.tar').read_bytes(), b'legacy-tar-fixture')
+        self.assertFalse((self.bundle / 'previous').exists())
+        self.assertFalse((self.bundle / 'current/application-state.tar').exists())
         self.assertEqual((self.bundle / 'capture.lock').stat().st_mode & 0o777, 0o600)
 
     def test_unpaired_tampered_and_legacy_generations_rejected(self):

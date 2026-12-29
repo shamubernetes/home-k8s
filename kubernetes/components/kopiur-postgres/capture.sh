@@ -62,9 +62,9 @@ done
 config=$CONFIG_FILE
 [ -f "$config" ] && [ ! -L "$config" ] && [ -s "$config" ]
 # These directories are solely owned by this helper, never application state.
-rm -rf "$root/pending" "$root/previous"
+rm -rf "$root/pending" "$root/previous" "$root/COMPLETE.tmp"
 mkdir "$root/pending"
-trap 'rm -rf "$root/pending"' EXIT
+trap 'rm -rf "$root/pending" "$root/COMPLETE.tmp"' EXIT
 trap 'exit 1' HUP INT TERM
 export PGCONNECT_TIMEOUT=10 PGOPTIONS='-c default_transaction_read_only=on -c statement_timeout=540000'
 started=$(date -u +%Y-%m-%dT%H:%M:%SZ)
@@ -96,31 +96,31 @@ esac
 if "$exclude_text_logs"; then
   printf 'filetree_stability_excludes=diagnostic-text-logs; all-log-bytes-archived\n' >>"$root/pending/metadata"
 fi
-configure_bundle_ignore() {
+configure_bundle_ignore() (
   ignore_config=$1
   mode=$2
-  case "$mode" in install|remove) ;; *) return 1 ;; esac
-  [ -d "$ignore_config" ] && [ ! -L "$ignore_config" ] || return 1
+  case "$mode" in install|remove) ;; *) exit 1 ;; esac
+  [ -d "$ignore_config" ] && [ ! -L "$ignore_config" ] || exit 1
   ignore="$ignore_config/.kopiaignore"
+  ignore_tmp=
+  trap '[ -z "$ignore_tmp" ] || rm -f "$ignore_tmp"' EXIT
+  trap 'exit 1' HUP INT TERM
   ignore_tmp=$(mktemp "$ignore_config/.kopiur-ignore.XXXXXX")
   printf '%s\n' '# Kopiur Whisparr paired native recovery bundle.' \
     '/*' '!/.kopiur-postgres' '/.kopiur-postgres/*' \
     '!/.kopiur-postgres/COMPLETE' '!/.kopiur-postgres/current' >"$ignore_tmp"
-  result=0
   if [ -e "$ignore" ] || [ -L "$ignore" ]; then
     # Never replace an unknown user file, symlink, hardlink or special file.
     if [ -f "$ignore" ] && [ ! -L "$ignore" ] && \
       [ "$(stat -c %h "$ignore")" = 1 ] && cmp -s "$ignore_tmp" "$ignore"; then
-      if [ "$mode" = remove ]; then rm "$ignore" || result=1; fi
+      if [ "$mode" = remove ]; then rm "$ignore"; fi
     else
-      result=1
+      exit 1
     fi
   elif [ "$mode" = install ]; then
-    ln "$ignore_tmp" "$ignore" || result=1
+    mv "$ignore_tmp" "$ignore"
   fi
-  rm -f "$ignore_tmp"
-  return "$result"
-}
+)
 if "$bundle_ignore"; then
   # Preserve the existing owned bundle filter and its explicit rollback mode.
   case "$(printenv KOPIUR_BUNDLE_ONLY || printf true)" in
@@ -243,6 +243,8 @@ sync -f "$root"
 printf 'complete\n' >"$root/COMPLETE.tmp"
 sync -f "$root/COMPLETE.tmp"
 mv "$root/COMPLETE.tmp" "$root/COMPLETE"
+sync -f "$root"
+rm -rf "$root/previous"
 sync -f "$root"
 printf 'native PostgreSQL recovery bundle complete\n'
   )

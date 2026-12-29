@@ -83,6 +83,55 @@ class WhisparrTests(unittest.TestCase):
             self.assertEqual(list(config.glob('.kopiur-ignore.*')), [])
             self.assertNotEqual(self.configure_bundle_ignore(config, 'typo').returncode, 0)
 
+    def test_configure_bundle_ignore_interruption_does_not_strand_hardlink(self):
+        sources = {
+            'whisparr-driver': (
+                (MODULE['ROOT'] / 'scripts/kopiur-whisparr-recurring-capture')
+                .read_text().split('state=$(printenv', 1)[0]
+            ),
+            'shared-capture': (
+                'set -eu\nconfigure_bundle_ignore()' +
+                MODULE['CAPTURE'].read_text()
+                .split('configure_bundle_ignore()', 1)[1]
+                .split('if "$bundle_ignore"; then', 1)[0]
+            ),
+        }
+        for name, script in sources.items():
+            if sys.platform == 'darwin':
+                script = script.replace('stat -c %h', 'stat -f %l')
+            for point in ('after-publish', 'after-mktemp'):
+                with self.subTest(source=name, point=point), tempfile.TemporaryDirectory() as temporary:
+                    config = Path(temporary)
+                    if point == 'after-publish':
+                        # Simulate SIGTERM immediately after publish (ln or mv) before manual cleanup.
+                        wrapper = (
+                            'ln() { command ln "$@"; kill -TERM 0; }\n'
+                            'mv() { command mv "$@"; kill -TERM 0; }\n'
+                        )
+                    else:
+                        # Simulate SIGTERM right after mktemp creates .kopiur-ignore.XXXXXX.
+                        wrapper = (
+                            'printf() { kill -TERM 0; }\n'
+                        )
+                    interrupted = subprocess.run(
+                        ['sh', '-c', wrapper + script + '\nconfigure_bundle_ignore "$1" install',
+                         'interrupt-test', str(config)],
+                        capture_output=True,
+                        start_new_session=True,
+                    )
+                    self.assertNotEqual(interrupted.returncode, 0)
+                    self.assertEqual(list(config.glob('.kopiur-ignore.*')), [])
+                    ignore = config / '.kopiaignore'
+                    if ignore.exists():
+                        self.assertEqual(ignore.lstat().st_nlink, 1)
+                    followup = subprocess.run(
+                        ['sh', '-c', script + '\nconfigure_bundle_ignore "$1" install',
+                         'followup-test', str(config)],
+                        capture_output=True,
+                    )
+                    self.assertEqual(followup.returncode, 0, followup.stderr)
+                    self.assertEqual(ignore.lstat().st_nlink, 1)
+
     def test_bundle_requires_exact_ordered_two_database_inventory(self):
         for databases, accepted in ((['whisparrv3_main', 'whisparrv3_logs'], True),
                                     (['whisparrv3_main'], False),

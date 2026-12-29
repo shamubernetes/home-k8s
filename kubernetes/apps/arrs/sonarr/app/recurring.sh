@@ -5,6 +5,7 @@ umask 077
 state=$(printenv QUIESCENCE_STATE_DIR || printf /kopiur-quiescence)
 max_hold=1800
 valid_number() {
+  [ "$#" -gt 0 ] || return 1
   case "$1" in ''|0*|*[!0-9]*|???????????*) return 1 ;; esac
 }
 regular() {
@@ -12,7 +13,7 @@ regular() {
 }
 valid_state() {
   [ -d "$state" ] && [ ! -L "$state" ] || return 1
-  for file in boot request active pending client-pending capture-owner capture-owner-pending; do
+  for file in boot request active pending client-pending capture-owner capture-owner-pending acquire-lock; do
     regular "$state/$file" || return 1
   done
 }
@@ -33,6 +34,7 @@ check_hold() {
   [ "$remaining" -ge "$minimum" ] && [ -f "$state/active" ] || return 1
   cmp -s "$state/request" "$state/active"
 }
+[ "$#" -gt 0 ] || exit 2
 case "$1" in
   supervise)
     shift
@@ -86,6 +88,12 @@ case "$1" in
       done
       kill_group KILL "$child" 2>/dev/null || true
       wait "$child" 2>/dev/null || true
+      # Allow brief teardown grace for grandchildren exiting on SIGKILL before failing closed.
+      ticks=0
+      while kill_group 0 "$child" 2>/dev/null && [ "$ticks" -lt 20 ]; do
+        sleep 0.25
+        ticks=$((ticks + 1))
+      done
       # Reject residual descendants. Never acknowledge a live writer.
       if kill_group 0 "$child" 2>/dev/null; then exit 1; fi
       child=
@@ -119,10 +127,18 @@ case "$1" in
     ;;
   acquire)
     valid_state || exit 1
+    if [ -e "$state/acquire-lock" ]; then
+      [ -f "$state/acquire-lock" ] && [ ! -L "$state/acquire-lock" ] && [ "$(stat -c %h "$state/acquire-lock")" = 1 ] || exit 1
+    fi
+    exec 9>>"$state/acquire-lock"
+    flock -n 9 || exit 1
     [ -f "$state/boot" ] && [ ! -e "$state/request" ] && [ ! -e "$state/active" ] || exit 1
     generation=$(cat "$state/boot")
-    token=$(tr -d '-' </proc/sys/kernel/random/uuid)
-    [ "$#" -lt 2 ] || token=$2
+    if [ "$#" -ge 2 ]; then
+      token=$2
+    else
+      token=$(tr -d '-' </proc/sys/kernel/random/uuid)
+    fi
     case "$token" in ''|*[!a-f0-9]*|?????????????????????????????????*) exit 1 ;; esac
     hold=$max_hold
     minimum=1320
@@ -147,6 +163,7 @@ case "$1" in
     exit 1
     ;;
   check)
+    [ "$#" -eq 2 ] || exit 2
     check_hold "$2"
     ;;
   release)

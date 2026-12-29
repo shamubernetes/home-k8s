@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 """Local gates for the app-local fence, with real Linux behavior proved on ARC."""
 import ast
+import os
 from pathlib import Path
+import stat
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -97,6 +100,136 @@ class FenceContract(unittest.TestCase):
         self.assertEqual(subprocess.run(['sh', '-c', code, 'expiry', str(deadline), '10500', '0']).returncode, 0)
         self.assertNotEqual(subprocess.run(['sh', '-c', code, 'expiry', str(deadline), '10500', '1']).returncode, 0)
         self.assertNotEqual(subprocess.run(['sh', '-c', code, 'expiry', str(deadline), '10000', '0']).returncode, 0)
+
+    def test_acquire_and_supervise_use_separate_staging_files(self):
+        pod_uid = '00000000-0000-4000-8000-000000000001'
+        boot_id = '00000000-0000-4000-8000-000000000002'
+        token_uuid = '11111111-2222-3333-4444-555555555555'
+        deadline = int(time.time()) + 120
+        with tempfile.TemporaryDirectory(prefix='grimm-stage-') as temp:
+            base = Path(temp)
+            state = base / 'state'
+            state.mkdir(mode=0o700)
+            # Pre-seed stale $state/pending (as left by an interrupted run) and $state/supervisor-pending.
+            (state / 'pending').write_text('stale-pending\n')
+            (state / 'supervisor-pending').write_text('supervisor-write\n')
+            uuid_file = base / 'uuid'
+            uuid_file.write_text(token_uuid + '\n')
+            boot_file = base / 'boot_id'
+            boot_file.write_text(boot_id + '\n')
+            fakebin = base / 'bin'
+            fakebin.mkdir()
+            for name, body in (
+                ('id', '#!/bin/sh\nprintf "0\\n"\n'),
+                ('flock', '#!/bin/sh\nexit 0\n'),
+            ):
+                p = fakebin / name
+                p.write_text(body)
+                p.chmod(0o755)
+            # Extract acquire body from fence.sh and run with stubbed secure/read_child/check/monotonic.
+            prefix = self.source.split('case ${1:-} in', 1)[0]
+            acquire_body = self.source.split('  acquire)\n', 1)[1].split('  check)\n', 1)[0].rsplit(';;', 1)[0]
+            program = (
+                prefix.replace('state=/runtime-escrow/fence', f'state={state}')
+                + '\nsecure() { return 0; }\n'
+                + 'read_child() { return 0; }\n'
+                + 'monotonic() { printf 10000; }\n'
+                + 'check() { cp "$state/request" "$state/active"; return 0; }\n'
+                + acquire_body
+                    .replace('/proc/sys/kernel/random/uuid', str(uuid_file))
+                    .replace('/proc/sys/kernel/random/boot_id', str(boot_file))
+            )
+            env = {
+                'PATH': f'{fakebin}:{os.environ["PATH"]}',
+                'KOPIUR_POD_UID': pod_uid,
+            }
+            res = subprocess.run(
+                ['sh', '-c', program, str(FENCE), 'acquire', str(deadline), '10'],
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertEqual((state / 'supervisor-pending').read_text(), 'supervisor-write\n')
+            self.assertEqual(list(state.glob('client-pending-*')), [])
+
+            # Also verify acquire cleans up its client-pending-$token file if interrupted before mv.
+            (state / 'request').unlink()
+            (state / 'active').unlink()
+            interrupt_program = program.replace(
+                'secure() { return 0; }',
+                'secure() { return 0; }\nmv() { kill -TERM 0; }',
+            )
+            interrupted = subprocess.run(
+                ['sh', '-c', interrupt_program, str(FENCE), 'acquire', str(deadline), '10'],
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=10,
+                start_new_session=True,
+            )
+            self.assertNotEqual(interrupted.returncode, 0)
+            self.assertEqual(list(state.glob('client-pending-*')), [])
+
+    def test_supervise_resumes_java_when_request_expires_mid_stop(self):
+        pod_uid = '00000000-0000-4000-8000-000000000001'
+        boot_id = '00000000-0000-4000-8000-000000000002'
+        token = 'a' * 32
+        deadline = int(time.time()) + 60
+        with tempfile.TemporaryDirectory(prefix='grimm-midstop-') as temp:
+            base = Path(temp)
+            state = base / 'state'
+            state.mkdir(mode=0o700)
+            boot_file = base / 'boot_id'
+            boot_file.write_text(boot_id + '\n')
+            req_line = f'{pod_uid} {token} {deadline} 60000 {boot_id}\n'
+            (state / 'request').write_text(req_line)
+            sig_log = base / 'signals.log'
+            loop_body = (
+                self.source.split('    while child_alive; do\n', 1)[1]
+                .split('    wait "$child"\n', 1)[0]
+            )
+            prefix = self.source.split('birth() {', 1)[0]
+            harness = (
+                prefix.replace('state=/runtime-escrow/fence', f'state={state}')
+                + f'\nboot_file={boot_file}\n'
+                + f'sig_log={sig_log}\n'
+                + 'child=4242\nchild_birth=1\nfenced=0\n'
+                + 'cleanup() {\n'
+                + '  if [ "$fenced" = 1 ]; then printf "KILL\\n" >>"$sig_log"; fi\n'
+                + '}\n'
+                + 'trap cleanup EXIT\n'
+                + 'signal_group() { printf "%s\\n" "$1" >>"$sig_log"; }\n'
+                + 'sleep() { :; }\n'
+                + 'iter=0\n'
+                + 'child_alive() { iter=$((iter + 1)); [ "$iter" -le 2 ]; }\n'
+                + 'req_calls=0\n'
+                + 'read_request() {\n'
+                + '  req_calls=$((req_calls + 1))\n'
+                + '  if [ "$req_calls" -eq 1 ]; then\n'
+                + f'    pod={pod_uid}; epoch={boot_id}; return 0\n'
+                + '  fi\n'
+                + '  rm -f "$state/request"\n'
+                + '  return 1\n'
+                + '}\n'
+                + 'stopped_group() { return 1; }\n'
+                + 'while child_alive; do\n'
+                + loop_body.replace('/proc/sys/kernel/random/boot_id', str(boot_file))
+                + 'printf "FENCED=%s\\n" "$fenced"\n'
+            )
+            res = subprocess.run(
+                ['sh', '-c', harness, str(FENCE)],
+                env={**os.environ, 'KOPIUR_POD_UID': pod_uid},
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            signals = sig_log.read_text().splitlines()
+            self.assertEqual(signals, ['STOP', 'CONT'])
+            self.assertIn('FENCED=0', res.stdout)
+            self.assertFalse((state / 'active').exists())
 
     def test_real_native_not_assert_or_external(self):
         native = NATIVE.read_text()

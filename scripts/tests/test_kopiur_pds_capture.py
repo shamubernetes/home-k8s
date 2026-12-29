@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import signal
 import sqlite3
 import subprocess
 import tempfile
@@ -104,6 +105,106 @@ class CaptureTests(unittest.TestCase):
         (self.store / '.kopiur-pds/pending').symlink_to(self.base / 'absent')
         self.assertNotEqual(self.run_capture().returncode, 0)
         self.assertFalse((self.store / '.kopiur-pds/COMPLETE').exists())
+
+    def test_previous_directory_removed_after_complete(self):
+        self.assertEqual(self.run_capture().returncode, 0)
+        self.assertEqual(self.run_capture().returncode, 0)
+        bundle = self.store / '.kopiur-pds'
+        self.assertTrue((bundle / 'COMPLETE').exists())
+        self.assertFalse((bundle / 'previous').exists())
+        self.assertEqual(self.run_capture('verify').returncode, 0)
+
+    def test_concurrent_capture_rejected_without_touching_staging(self):
+        self.assertEqual(self.run_capture().returncode, 0)
+        preload = self.base / 'hold-pending.cjs'
+        preload.write_text(
+            "const fs = require('node:fs');\n"
+            "const path = require('node:path');\n"
+            "const orig = fs.mkdirSync;\n"
+            "fs.mkdirSync = function(p, opts) {\n"
+            "  const res = orig.call(this, p, opts);\n"
+            "  if (String(p).endsWith('/pending')) {\n"
+            "    fs.writeFileSync(path.join(p, 'active-holder'), 'held', {mode: 0o600});\n"
+            "    fs.writeSync(1, 'READY\\n');\n"
+            "    fs.readSync(0, Buffer.alloc(1), 0, 1, null);\n"
+            "  }\n"
+            "  return res;\n"
+            "};\n"
+        )
+        holder = subprocess.Popen(
+            ['node', str(SCRIPT), 'capture'],
+            env=self.env | {'NODE_OPTIONS': '--require=' + str(preload)},
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            start_new_session=True,
+        )
+        def stop_holder():
+            if holder.stdin and not holder.stdin.closed:
+                holder.stdin.close()
+            if holder.poll() is None:
+                try:
+                    os.killpg(holder.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                holder.wait(timeout=5)
+            for stream in (holder.stdout, holder.stderr):
+                if stream and not stream.closed:
+                    stream.close()
+        self.addCleanup(stop_holder)
+        assert holder.stdout is not None and holder.stdin is not None
+        ready = holder.stdout.readline().strip()
+        self.assertEqual(ready, 'READY')
+        sentinel = self.store / '.kopiur-pds/pending/active-holder'
+        self.assertTrue(sentinel.exists())
+        rival = subprocess.run(
+            ['node', str(SCRIPT), 'capture'],
+            env=self.env,
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        self.assertNotEqual(rival.returncode, 0)
+        self.assertTrue(sentinel.exists(), 'concurrent capture wiped active pending staging tree')
+        holder.stdin.close()
+        holder.wait(timeout=15)
+        self.assertEqual(holder.returncode, 0, holder.stderr.read() if holder.stderr else '')
+        self.assertTrue((self.store / '.kopiur-pds/COMPLETE').exists())
+
+    def test_digest_streams_in_fixed_chunks_without_readfilesync(self):
+        counter = self.base / 'readsync-count.txt'
+        preload = self.base / 'stream-spy.cjs'
+        preload.write_text(
+            "const fs = require('node:fs');\n"
+            "const origReadFile = fs.readFileSync;\n"
+            "const origRead = fs.readSync;\n"
+            "let chunks = 0;\n"
+            "fs.readFileSync = function(p, ...rest) {\n"
+            "  if (String(p).endsWith('/runtime.json')) {\n"
+            "    throw new Error('readFileSync called on hashed file: ' + p);\n"
+            "  }\n"
+            "  return origReadFile.call(this, p, ...rest);\n"
+            "};\n"
+            "fs.readSync = function(...args) {\n"
+            "  const n = origRead.apply(this, args);\n"
+            "  if (n > 0) chunks += 1;\n"
+            "  return n;\n"
+            "};\n"
+            "process.on('exit', () => {\n"
+            f"  fs.writeFileSync({json.dumps(str(counter))}, String(chunks));\n"
+            "});\n"
+        )
+        env = self.env | {
+            'PDS_LARGE_FIXTURE': 'x' * (150 * 1024),
+            'NODE_OPTIONS': '--require=' + str(preload),
+        }
+        cap = subprocess.run(['node', str(SCRIPT), 'capture'], env=env, capture_output=True, text=True, timeout=15)
+        self.assertEqual(cap.returncode, 0, cap.stderr)
+        self.assertGreaterEqual(int(counter.read_text()), 3)
+        ver = subprocess.run(['node', str(SCRIPT), 'verify'], env=env, capture_output=True, text=True, timeout=15)
+        self.assertEqual(ver.returncode, 0, ver.stderr)
+        self.assertGreaterEqual(int(counter.read_text()), 3)
 
     def test_live_helper_has_no_writer_control(self):
         source = SCRIPT.read_text()

@@ -11,9 +11,7 @@
       description: "OCI Helm charts cannot be pinned with digests",
       matchDatasources: ["docker"],
       matchPackageNames: [
-        "ghcr.io/home-operations/charts/tuppr",
         "ghcr.io/rafaribe/homelab-assistant-crds",
-        "docker.io/envoyproxy/gateway-helm",
         "n8n-operator",
         "ghcr.io/shamubernetes/charts/n8n-operator",
       ],
@@ -21,10 +19,6 @@
     },
     {
       matchPackageNames: ["ghcr.io/fluxcd/flux-manifests"],
-      pinDigests: false
-    },
-    {
-      matchPackageNames: ["/gha-runner-scale-set/"],
       pinDigests: false
     },
     {

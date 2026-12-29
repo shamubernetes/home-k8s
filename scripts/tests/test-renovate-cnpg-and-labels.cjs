@@ -247,15 +247,15 @@ async function main() {
     assert.ok(ciliumRule, "cilium group rule must exist");
     assert.equal(ciliumRule.matchDepNames, undefined, "cilium rule must use matchPackageNames, not matchDepNames");
 
-    const gha = await applyPackageRules({
-      depName: "ghcr.io/actions/actions-runner-controller-charts/gha-runner-scale-set",
-      packageName: "ghcr.io/actions/actions-runner-controller-charts/gha-runner-scale-set",
+    const spegel = await applyPackageRules({
+      depName: "ghcr.io/spegel-org/helm-charts/spegel",
+      packageName: "ghcr.io/spegel-org/helm-charts/spegel",
       datasource: "docker",
       manager: "flux",
       pinDigests: true,
       packageRules: noPinConfig.packageRules,
     });
-    assert.equal(gha.pinDigests, false, "gha-runner-scale-set chart must keep pinDigests: false");
+    assert.equal(spegel.pinDigests, false, "spegel chart must keep pinDigests: false");
 
     const cilium = await applyPackageRules({
       depName: "quay.io/cilium/cilium",
@@ -266,6 +266,35 @@ async function main() {
       packageRules: packageRulesConfig.packageRules,
     });
     assert.equal(cilium.groupName, "cilium", "cilium group rule must match via matchPackageNames");
+  });
+
+  // 7. Core infrastructure OCIRepository sources maintain pinDigests: true while ordinary OCI sources stay tag-only
+  await check("Core infrastructure OCIRepository sources maintain digest pinning in Renovate", async () => {
+    const coreOciSources = [
+      ["kubernetes/apps/kube-system/cilium/app/ocirepository.yaml", "quay.io/cilium/charts/cilium"],
+      ["kubernetes/apps/kyverno/kyverno/app/ocirepository.yaml", "ghcr.io/kyverno/charts/kyverno"],
+      ["kubernetes/apps/external-secrets/external-secrets/app/ocirepository.yaml", "ghcr.io/external-secrets/charts/external-secrets"],
+      ["kubernetes/apps/network/envoy-gateway/controller/ocirepository.yaml", "docker.io/envoyproxy/gateway-helm"],
+      ["kubernetes/apps/actions-runner-system/ghar-controller/app/ocirepository.yaml", "ghcr.io/actions/actions-runner-controller-charts/gha-runner-scale-set-controller"],
+      ["kubernetes/apps/actions-runner-system/ghar-scale-set/arc-zoo/ocirepository.yaml", "ghcr.io/actions/actions-runner-controller-charts/gha-runner-scale-set"],
+      ["kubernetes/apps/actions-runner-system/ghar-scale-set/arc-maudecode/ocirepository.yaml", "ghcr.io/actions/actions-runner-controller-charts/gha-runner-scale-set"],
+      ["kubernetes/apps/op/onepassword-connect/app/ocirepository.yaml", "ghcr.io/1password/connect"],
+      ["kubernetes/apps/system-upgrade/tuppr/app/ocirepository.yaml", "ghcr.io/home-operations/charts/tuppr"],
+      ["kubernetes/apps/rook-ceph/rook-ceph/app/ocirepository.yaml", "ghcr.io/rook/rook-ceph"],
+      ["kubernetes/apps/rook-ceph/rook-ceph/cluster/ocirepository.yaml", "ghcr.io/rook/rook-ceph-cluster"],
+    ];
+    for (const [file, depName] of coreOciSources) {
+      const resolved = await resolveDep(file, depName, "docker", "flux");
+      assert.equal(resolved.pinDigests, true, `${file} must maintain pinDigests: true`);
+    }
+
+    const ordinaryOci = await resolveDep(
+      "kubernetes/apps/games/romm/app/ocirepository.yaml",
+      "ghcr.io/bjw-s-labs/helm/app-template",
+      "docker",
+      "flux",
+    );
+    assert.equal(ordinaryOci.pinDigests, false, "non-core OCIRepository sources must keep pinDigests: false");
   });
 
   if (failures.length > 0) {

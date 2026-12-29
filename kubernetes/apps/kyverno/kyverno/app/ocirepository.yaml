@@ -10,6 +10,7 @@ spec:
   url: oci://ghcr.io/kyverno/charts/kyverno
   ref:
     tag: 3.8.2
+    digest: sha256:2d267f9a36a0cf42efb735f5e984acac8a9f5eabe501f48138825f1cf07efafe
   layerSelector:
     mediaType: application/vnd.cncf.helm.chart.content.v1.tar+gzip
     operation: copy

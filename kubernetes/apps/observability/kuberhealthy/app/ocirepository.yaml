@@ -17,4 +17,4 @@ spec:
     provider: cosign
     matchOIDCIdentity:
     - issuer: ^https://token.actions.githubusercontent.com$
-      subject: ^https://github.com/shamubernetes/charts-mirror.*$
+      subject: ^https://github.com/shamubernetes/charts-mirror/\.github/workflows/app-builder\.yaml@refs/heads/main$

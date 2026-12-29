@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import importlib
 import io
 import json
 import os
@@ -337,6 +338,8 @@ class ClusterMaintenanceTest(unittest.TestCase):
         cls.repo_root = REPO_ROOT
         cls.command = cls.repo_root / "scripts" / "cluster-maintenance"
         cls.module = load_script_module("cluster_maintenance_under_test", cls.command)
+        cls.lock_module = importlib.import_module("scripts.lib.maintenance.lock")
+        cls.lifecycle_module = importlib.import_module("scripts.lib.maintenance.lifecycle")
 
     def setUp(self):
         self.alertmanager = FakeAlertmanager()
@@ -573,9 +576,9 @@ class ClusterMaintenanceTest(unittest.TestCase):
 
     def test_independent_window_requires_identical_definitions_on_both_members(self):
         existing = self.alertmanager.add_managed_silence('other-window')
-        with mock.patch.object(self.module, 'begin_lock') as lock, \
-             mock.patch.object(self.module, 'active_owned_silences', return_value=[self.alertmanager.silences[existing]]), \
-             mock.patch.object(self.module, 'owned_silences') as read:
+        with mock.patch.object(self.lifecycle_module, 'begin_lock') as lock, \
+             mock.patch.object(self.lifecycle_module, 'active_owned_silences', return_value=[self.alertmanager.silences[existing]]), \
+             mock.patch.object(self.lifecycle_module, 'owned_silences') as read:
             lock.return_value.__enter__.return_value = types.SimpleNamespace(assert_healthy=lambda: None)
             original = self.alertmanager.silences[existing]
             divergent = json.loads(json.dumps(original))
@@ -775,7 +778,7 @@ class ClusterMaintenanceTest(unittest.TestCase):
             }
             with mock.patch.dict(os.environ, env), \
                  mock.patch.object(
-                     self.module,
+                     self.lifecycle_module,
                      "write_state",
                      side_effect=self.module.MaintenanceError("disk full"),
                  ):
@@ -1424,7 +1427,7 @@ class ClusterMaintenanceTest(unittest.TestCase):
         lock.acquired = True
         failure = types.SimpleNamespace(returncode=1, stdout="", stderr="temporary failure")
         stderr = io.StringIO()
-        with mock.patch.object(self.module, "run_kubectl", return_value=failure):
+        with mock.patch.object(self.lock_module, "run_kubectl", return_value=failure):
             with redirect_stderr(stderr):
                 lock.__exit__(None, None, None)
         self.assertIn("will expire safely", stderr.getvalue())
@@ -1451,7 +1454,7 @@ class ClusterMaintenanceTest(unittest.TestCase):
             types.SimpleNamespace(returncode=0, stdout=json.dumps(lease), stderr=""),
             types.SimpleNamespace(returncode=0, stdout="", stderr=""),
         ]
-        with mock.patch.object(self.module, "run_kubectl", side_effect=responses) as run:
+        with mock.patch.object(self.lock_module, "run_kubectl", side_effect=responses) as run:
             lock.__exit__(None, None, None)
         args, payload = run.call_args_list[1].args
         released = json.loads(payload)
@@ -1470,7 +1473,7 @@ class ClusterMaintenanceTest(unittest.TestCase):
         response = types.SimpleNamespace(
             returncode=0, stdout=json.dumps(lease), stderr=""
         )
-        with mock.patch.object(self.module, "run_kubectl", return_value=response) as run:
+        with mock.patch.object(self.lock_module, "run_kubectl", return_value=response) as run:
             lock.__exit__(None, None, None)
         self.assertEqual(run.call_count, 1)
 
@@ -1498,7 +1501,7 @@ class ClusterMaintenanceTest(unittest.TestCase):
             types.SimpleNamespace(returncode=0, stdout=json.dumps(lease), stderr=""),
             types.SimpleNamespace(returncode=0, stdout="", stderr=""),
         ]
-        with mock.patch.object(self.module, "run_kubectl", side_effect=responses) as run:
+        with mock.patch.object(self.lock_module, "run_kubectl", side_effect=responses) as run:
             lock.renew_loop()
         self.assertIsNone(lock.renewal_error)
         args, payload = run.call_args_list[1].args
@@ -1528,7 +1531,7 @@ class ClusterMaintenanceTest(unittest.TestCase):
                     ]
                 )
                 stderr = io.StringIO()
-                with mock.patch.object(self.module, "run_kubectl", side_effect=side_effect):
+                with mock.patch.object(self.lock_module, "run_kubectl", side_effect=side_effect):
                     with redirect_stderr(stderr):
                         lock.__exit__(None, None, None)
                 self.assertIn("warning:", stderr.getvalue())
@@ -1590,10 +1593,10 @@ class ClusterMaintenanceTest(unittest.TestCase):
             "STATUS_API_KEY": "test-key",
         }
         with mock.patch.dict(os.environ, env), \
-             mock.patch.object(self.module, "begin_lock", return_value=RecordingLock()), \
-             mock.patch.object(self.module, "load_state", side_effect=record_load), \
-             mock.patch.object(self.module, "write_state", side_effect=record_write), \
-             mock.patch.object(self.module, "verify_coverage", side_effect=record_verify), \
+             mock.patch.object(self.lifecycle_module, "begin_lock", return_value=RecordingLock()), \
+             mock.patch.object(self.lifecycle_module, "load_state", side_effect=record_load), \
+             mock.patch.object(self.lifecycle_module, "write_state", side_effect=record_write), \
+             mock.patch.object(self.lifecycle_module, "verify_coverage", side_effect=record_verify), \
              mock.patch.object(cluster, "put_silence", side_effect=record_put):
             status_api = self.module.StatusApi()
             orig_begin_notice = status_api.begin_notice
@@ -1630,7 +1633,7 @@ class ClusterMaintenanceTest(unittest.TestCase):
         Path(self.tmpdir.name, "maintenance.json").unlink()
         with mock.patch.dict(os.environ, env), \
              mock.patch.object(
-                 self.module, "begin_lock", return_value=RecordingLock(fail_before_put=True)
+                 self.lifecycle_module, "begin_lock", return_value=RecordingLock(fail_before_put=True)
              ), \
              mock.patch.object(cluster, "put_silence", side_effect=record_put):
             status_api = self.module.StatusApi()
@@ -1802,6 +1805,31 @@ class ClusterMaintenanceTest(unittest.TestCase):
                 ],
             )
         self.assertEqual(spy.call_count, 1)
+
+    def test_cli_help_runs_outside_repo_cwd(self):
+        for args in (
+            ("--help",),
+            ("begin", "--help"),
+            ("renew", "--help"),
+            ("status", "--help"),
+            ("end", "--help"),
+            ("repair", "--help"),
+            ("probe", "--help"),
+        ):
+            with self.subTest(args=args):
+                result = subprocess.run(
+                    [str(self.command), *args],
+                    cwd=self.tmpdir.name,
+                    text=True,
+                    capture_output=True,
+                    timeout=15,
+                )
+                self.assertEqual(
+                    result.returncode,
+                    0,
+                    msg=f"stdout:\n{result.stdout}\nstderr:\n{result.stderr}",
+                )
+                self.assertIn("usage:", result.stdout)
 
 
 if __name__ == "__main__":

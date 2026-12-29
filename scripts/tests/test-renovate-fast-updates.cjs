@@ -463,3 +463,47 @@ test('every required exact-head GitHub Actions check must pass', () => {
   assert.equal(runner.checksPass(checks, 'd'.repeat(40)), false);
   for (const changed of [{ app: { id: 1 } }, { conclusion: 'failure' }, { status: 'in_progress' }, { conclusion: 'skipped' }]) assert.equal(runner.checksPass([{ ...checks[0], ...changed }, ...checks.slice(1)], sha), false);
 });
+
+test('staging the maintenance helper fetches its package layout at the same revision and executes cleanly', async t => {
+  const scratch = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'maintenance-stage-'));
+  t.after(() => fs.rmSync(scratch, { recursive: true, force: true }));
+  const revision = 'a'.repeat(40);
+  const staleFile = path.join(scratch, 'maintenance-helper/scripts/lib/maintenance/stale.py');
+  fs.mkdirSync(path.dirname(staleFile), { recursive: true });
+  fs.writeFileSync(staleFile, 'raise RuntimeError("stale")');
+
+  const packageDir = path.join(root, 'scripts/lib/maintenance');
+  const packageEntries = fs.readdirSync(packageDir).filter(name => name.endsWith('.py')).sort().map(name => ({
+    name, path: `scripts/lib/maintenance/${name}`, type: 'file'
+  }));
+  const readCalls = [];
+  const api = async url => {
+    assert.equal(url, `/repos/shamubernetes/home-k8s/contents/scripts/lib/maintenance?ref=${revision}`);
+    return packageEntries;
+  };
+  const read = async (file, sha) => {
+    assert.equal(sha, revision);
+    readCalls.push(file);
+    return fs.readFileSync(path.join(root, file), 'utf8');
+  };
+
+  const helper = await runner.stageMaintenanceHelper(revision, 'synthetic-token', { workDir: scratch, api, read });
+  assert.equal(fs.existsSync(staleFile), false);
+  assert(readCalls.includes('scripts/cluster-maintenance'));
+  assert(readCalls.includes('scripts/lib/__init__.py'));
+  assert(readCalls.includes('scripts/lib/maintenance/__init__.py'));
+  const help = execFileSync('python3', [helper, '--help'], { cwd: scratch, encoding: 'utf8' });
+  assert(help.includes('usage:'));
+
+  for (const badEntries of [
+    {},
+    [{ name: 'state.py', path: 'scripts/lib/maintenance/state.py', type: 'file' }],
+    [{ name: '__init__.py', path: 'scripts/lib/maintenance/__init__.py', type: 'file' }, { name: '../evil.py', path: 'scripts/lib/maintenance/../evil.py', type: 'file' }],
+    [{ name: '__init__.py', path: 'scripts/lib/maintenance/__init__.py', type: 'file' }, { name: 'state.py', path: 'other/state.py', type: 'file' }],
+    [{ name: '__init__.py', path: 'scripts/lib/maintenance/__init__.py', type: 'dir' }],
+  ]) {
+    await assert.rejects(
+      runner.stageMaintenanceHelper(revision, 'synthetic-token', { workDir: scratch, api: async () => badEntries, read })
+    );
+  }
+});

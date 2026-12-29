@@ -427,10 +427,36 @@ async function main() {
   report({ phase: 'complete', result: 'deployed and verified', ...(window ? { silenceId: window.silenceId } : {}) });
 }
 
+async function stageMaintenanceHelper(baseSha, token, options = {}) {
+  const workDir = options.workDir || WORK;
+  const api = options.api || github;
+  const read = options.read || readFileAt;
+  const stageDir = path.join(workDir, 'maintenance-helper');
+  const scriptsDir = path.join(stageDir, 'scripts');
+  const libDir = path.join(scriptsDir, 'lib');
+  const maintenanceDir = path.join(libDir, 'maintenance');
+  fs.rmSync(stageDir, { recursive: true, force: true });
+  fs.mkdirSync(maintenanceDir, { recursive: true, mode: 0o700 });
+  const helper = path.join(scriptsDir, 'cluster-maintenance');
+  fs.writeFileSync(helper, await read('scripts/cluster-maintenance', baseSha, token), { mode: 0o700 });
+  fs.writeFileSync(path.join(libDir, '__init__.py'), await read('scripts/lib/__init__.py', baseSha, token), { mode: 0o600 });
+  const entries = await api(`/repos/$${REPOSITORY}/contents/scripts/lib/maintenance?ref=$${encodeURIComponent(baseSha)}`, token);
+  assert(Array.isArray(entries), 'Maintenance package directory listing must be an array');
+  const pyEntries = entries.filter(entry => entry && typeof entry.name === 'string' && entry.name.endsWith('.py'));
+  assert(pyEntries.some(entry => entry.name === '__init__.py'), 'Maintenance package is missing __init__.py');
+  for (const entry of pyEntries) {
+    assert.equal(entry.type, 'file', 'Maintenance module entry must be a file');
+    assert(/^[A-Za-z0-9_]+\.py$/.test(entry.name), 'Invalid maintenance module name');
+    const expectedPath = `scripts/lib/maintenance/$${entry.name}`;
+    assert.equal(entry.path, expectedPath, 'Unexpected maintenance module path');
+    fs.writeFileSync(path.join(maintenanceDir, entry.name), await read(expectedPath, baseSha, token), { mode: 0o600 });
+  }
+  return helper;
+}
+
 async function openWindow(candidate, baseSha, token) {
   try {
-    const helper = path.join(WORK, 'cluster-maintenance');
-    fs.writeFileSync(helper, await readFileAt('scripts/cluster-maintenance', baseSha, token), { mode: 0o700 });
+    const helper = await stageMaintenanceHelper(baseSha, token);
     const scope = await operation('resolve-maintenance-scope', () => maintenanceScope(candidate.target, kget('kustomizations.kustomize.toolkit.fluxcd.io', 'flux-system').items));
     const scopeFile = path.join(WORK, 'maintenance-scope.json');
     fs.writeFileSync(scopeFile, JSON.stringify(scope), { mode: 0o600 });
@@ -459,7 +485,7 @@ function refusal(error) {
   return line ? { refusal: line.slice(0, 500) } : {};
 }
 
-module.exports = { targetsFromPreset, buildConfig, pinOnlyPatch, imageOnlyChange, checksPass, REQUIRED_CHECKS, installationToken, maintenanceScope, verifyRollout, inClusterConfig, failureDetails, github, readyPull };
+module.exports = { targetsFromPreset, buildConfig, pinOnlyPatch, imageOnlyChange, checksPass, REQUIRED_CHECKS, installationToken, maintenanceScope, stageMaintenanceHelper, verifyRollout, inClusterConfig, failureDetails, github, readyPull };
 if (require.main === module) main().catch(error => {
   // Error objects from HTTP clients or child processes can contain credentials.
   report({ phase: 'failed', ...failureDetails(error), message: 'Fast-update run failed; inspect operation and cause codes' });

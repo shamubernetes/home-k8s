@@ -36,11 +36,16 @@ spec:
                 cpu: 15m
                 memory: 256M
             securityContext:
-              runAsNonRoot: false
-              runAsUser: 0
-              runAsGroup: 0
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities:
+                drop: ["ALL"]
     defaultPodOptions:
+      automountServiceAccountToken: false
       securityContext:
+        runAsNonRoot: true
+        runAsUser: 568
+        runAsGroup: 568
         fsGroup: 568
         fsGroupChangePolicy: OnRootMismatch
         supplementalGroups: [10000]
@@ -57,3 +62,7 @@ spec:
         globalMounts:
         - path: /config
           subPath: v2
+      tmp:
+        type: emptyDir
+        globalMounts:
+        - path: /tmp

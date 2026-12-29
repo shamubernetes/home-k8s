@@ -55,6 +55,7 @@ spec:
                   failureThreshold: 30
                   periodSeconds: 10
             securityContext:
+              # LinuxServer s6 /init starts as root to initialize services and drop to PUID/PGID 568.
               allowPrivilegeEscalation: false
               readOnlyRootFilesystem: false
               capabilities:
@@ -66,6 +67,7 @@ spec:
               limits:
                 memory: 2Gi
     defaultPodOptions:
+      automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: false
         runAsUser: 0

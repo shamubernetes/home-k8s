@@ -41,7 +41,15 @@ spec:
                   failureThreshold: 30
                   periodSeconds: 5
             securityContext:
-              allowPrivilegeEscalation: true
+              # AdGuard Home owns 0600 root:root conf/work state and binds DNS port 53.
+              runAsNonRoot: false
+              runAsUser: 0
+              runAsGroup: 0
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities:
+                drop: ["ALL"]
+                add: ["NET_BIND_SERVICE"]
             resources:
               requests:
                 cpu: 100m
@@ -108,17 +116,20 @@ spec:
               REPLICA2_AUTO_SETUP: "true"
               CRON: "*/10 * * * *"
             securityContext:
+              allowPrivilegeEscalation: false
               readOnlyRootFilesystem: true
+              capabilities:
+                drop: ["ALL"]
         pod:
-          labels:
           securityContext:
             runAsNonRoot: true
-    # defaultPodOptions:
-    #   securityContext:
-    #     runAsNonRoot: true
-    #     runAsUser: 65534
-    #     runAsGroup: 65534
-    #     seccompProfile: {type: RuntimeDefault}
+            runAsUser: 1001
+            runAsGroup: 1001
+            seccompProfile: {type: RuntimeDefault}
+    defaultPodOptions:
+      automountServiceAccountToken: false
+      securityContext:
+        seccompProfile: {type: RuntimeDefault}
     service:
       sync:
         controller: sync
@@ -167,3 +178,8 @@ spec:
           apps.kubernetes.io/pod-index: "2"
         annotations:
           io.cilium/lb-ipam-ips: "${IPAM_IP_ADGUARD_2}"
+    persistence:
+      tmp:
+        type: emptyDir
+        globalMounts:
+        - path: /tmp

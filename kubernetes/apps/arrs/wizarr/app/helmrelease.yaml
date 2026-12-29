@@ -23,20 +23,32 @@ spec:
               tag: v2026.12.2@sha256:078d754c15b2f0ea64c0930884e7c183da81df7a104d84e2d9029902805dacef
             env:
               TZ: ${TIMEZONE}
+              HOME: /tmp
+              UV_CACHE_DIR: /tmp/uv-cache
+              XDG_CACHE_HOME: /tmp/.cache
+              PYTHONDONTWRITEBYTECODE: "1"
+            securityContext:
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities:
+                drop: ["ALL"]
             resources:
               requests:
                 cpu: 15m
                 memory: 180M
               limits:
                 memory: 600M
-    # defaultPodOptions:
-    #   securityContext:
-    #     runAsNonRoot: true
-    #     runAsUser: 568
-    #     runAsGroup: 568
-    #     fsGroup: 568
-    #     fsGroupChangePolicy: OnRootMismatch
-    #     seccompProfile: { type: RuntimeDefault }
+    defaultPodOptions:
+      automountServiceAccountToken: false
+      securityContext:
+        # UID/GID 1000 matches image wizarruser, existing /data/database ownership,
+        # and kopiur-policy.yaml beforeSnapshot / mover UID 1000.
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile: {type: RuntimeDefault}
     service:
       app:
         controller: *app
@@ -48,3 +60,7 @@ spec:
         existingClaim: *app
         globalMounts:
         - path: /data/database
+      tmp:
+        type: emptyDir
+        globalMounts:
+        - path: /tmp

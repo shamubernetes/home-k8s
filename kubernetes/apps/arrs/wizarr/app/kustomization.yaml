@@ -4,6 +4,7 @@ kind: Kustomization
 resources:
 - ./ocirepository.yaml
 - ./helmrelease.yaml
+- ./networkpolicy.yaml
 - ./kopiur-original-restores.yaml
 - ./kopiur-native-originals.yaml
 - ../../../../templates/gatus/external

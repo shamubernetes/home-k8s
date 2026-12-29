@@ -60,6 +60,10 @@ spec:
                   periodSeconds: 10
                   failureThreshold: 60
             securityContext:
+              # Upstream TubeArchivist runs nginx, gunicorn, and celery workers inside one container as root.
+              runAsNonRoot: false
+              runAsUser: 0
+              runAsGroup: 0
               allowPrivilegeEscalation: false
               readOnlyRootFilesystem: false
               capabilities:
@@ -72,6 +76,7 @@ spec:
               limits:
                 memory: 4Gi
         pod:
+          automountServiceAccountToken: false
           securityContext:
             fsGroup: 568
             fsGroupChangePolicy: OnRootMismatch

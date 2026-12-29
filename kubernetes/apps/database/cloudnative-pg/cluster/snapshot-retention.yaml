@@ -48,9 +48,26 @@ spec:
         spec:
           serviceAccountName: snapshot-retention
           restartPolicy: OnFailure
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1001
+            runAsGroup: 1001
+            seccompProfile:
+              type: RuntimeDefault
           containers:
             - name: retention
               image: docker.io/bitnami/kubectl:latest@sha256:0f8dfc72d1fd8731347148ad1cb821c5053af1defea41d1500b37e5af9d61316
+              env:
+                - name: HOME
+                  value: /tmp
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              volumeMounts:
+                - name: tmp
+                  mountPath: /tmp
               command:
                 - /bin/sh
                 - -c
@@ -83,3 +100,6 @@ spec:
                     fi
                   done
                   echo "Deleted $${BACKUP_DELETED} Backup objects"
+          volumes:
+            - name: tmp
+              emptyDir: {}

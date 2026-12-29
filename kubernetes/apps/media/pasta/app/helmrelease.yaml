@@ -20,6 +20,7 @@ spec:
             env:
               # Preserve the browser-only workflow without server-side tokens or automation.
               PASTA_MODE: client
+              PORT: "3001"
             probes:
               liveness: &probes
                 enabled: true
@@ -27,7 +28,7 @@ spec:
                 spec:
                   httpGet:
                     path: /
-                    port: &port 80
+                    port: &port 3001
                   initialDelaySeconds: 15
                   periodSeconds: 30
                   timeoutSeconds: 5
@@ -35,9 +36,9 @@ spec:
               readiness: *probes
             securityContext:
               allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
               capabilities:
                 drop: ["ALL"]
-                add: ["SETUID", "SETGID"]
             resources:
               requests:
                 cpu: 10m
@@ -45,11 +46,21 @@ spec:
               limits:
                 memory: 128Mi
     defaultPodOptions:
+      automountServiceAccountToken: false
       securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
         seccompProfile: {type: RuntimeDefault}
     service:
       app:
         controller: pasta
         ports:
           http:
-            port: *port
+            port: 80
+            targetPort: *port
+    persistence:
+      tmp:
+        type: emptyDir
+        globalMounts:
+        - path: /tmp

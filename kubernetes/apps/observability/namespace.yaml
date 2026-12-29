@@ -3,6 +3,11 @@ apiVersion: v1
 kind: Namespace
 metadata:
   name: observability
+  labels:
+    # node-exporter, smartctl-exporter, and victoria-logs-collector require hostPath/hostNetwork/privileged.
+    pod-security.kubernetes.io/enforce: privileged
+    pod-security.kubernetes.io/warn: restricted
+    pod-security.kubernetes.io/audit: restricted
   annotations:
     kustomize.toolkit.fluxcd.io/prune: disabled
     volsync.backube/privileged-movers: "true"

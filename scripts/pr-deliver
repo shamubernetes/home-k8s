@@ -26,6 +26,39 @@ from lib.rollout_scope import (  # noqa: E402
 )
 
 _SHA40_RE = re.compile(r"^[0-9a-f]{40}$")
+_PR_NUMBER_RE = re.compile(r"^#?(\d+)$")
+_PR_URL_RE = re.compile(r"^https?://[^/\s]+/([^/\s]+/[^/\s]+)/pull/(\d+)(?:[/?#].*)?$")
+
+
+def resolve_pr_target(raw_pr: str, repo_arg: str | None, gh: str) -> tuple[str, str]:
+    """Normalize a PR number, GitHub PR URL, or branch ref to (owner/repo, canonical integer PR number)."""
+    candidate = raw_pr.strip()
+    url_match = _PR_URL_RE.fullmatch(candidate)
+    if url_match:
+        url_repo, number_str = url_match.group(1), url_match.group(2)
+        pr_int = int(number_str)
+        if pr_int <= 0:
+            raise ValueError(f"invalid pull request number: {raw_pr}")
+        if repo_arg and repo_arg.lower() != url_repo.lower():
+            raise ValueError(f"PR URL repo {url_repo} does not match --repo {repo_arg}")
+        repo = repo_arg or url_repo
+        return repo, str(pr_int)
+
+    repo = repo_arg or value(gh, ["repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"])
+    if not re.fullmatch(r"[^/\s]+/[^/\s]+", repo):
+        raise ValueError(f"invalid GitHub repository: {repo}")
+
+    num_match = _PR_NUMBER_RE.fullmatch(candidate)
+    if num_match:
+        pr_int = int(num_match.group(1))
+        if pr_int <= 0:
+            raise ValueError(f"invalid pull request number: {raw_pr}")
+        return repo, str(pr_int)
+
+    resolved = value(gh, ["pr", "view", candidate, "--repo", repo, "--json", "number", "--jq", ".number"])
+    if not re.fullmatch(r"\d+", resolved) or int(resolved) <= 0:
+        raise ValueError(f"could not resolve pull request number for {raw_pr!r}")
+    return repo, str(int(resolved))
 
 
 def parser() -> argparse.ArgumentParser:
@@ -263,7 +296,10 @@ def main(argv: list[str] | None = None) -> int:
     repo_root = resolve_repo_root()
 
     try:
-        repo = args.repo or value(gh, ["repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"])
+        repo, pr_ref = resolve_pr_target(args.pr, args.repo, gh)
+    except ValueError as exc:
+        print(exc, file=sys.stderr)
+        return 2
     except RuntimeError as exc:
         print(exc, file=sys.stderr)
         return 1
@@ -271,13 +307,14 @@ def main(argv: list[str] | None = None) -> int:
         print(f"invalid GitHub repository: {repo}", file=sys.stderr)
         return 2
 
-    lock_name = re.sub(r"[^A-Za-z0-9_.-]+", "-", f"{repo}-{args.pr}")
+    lock_name = re.sub(r"[^A-Za-z0-9_.-]+", "-", f"{repo.lower()}-{pr_ref}")
     lock_path = Path(tempfile.gettempdir()) / f"home-k8s-pr-deliver-{lock_name}.lock"
-    lock = lock_path.open("w")
+    lock = lock_path.open("a+")
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
-        print(f"another watcher already owns {repo}#{args.pr}", file=sys.stderr)
+        lock.close()
+        print(f"another watcher already owns {repo}#{pr_ref}", file=sys.stderr)
         return 2
 
     try:
@@ -285,18 +322,18 @@ def main(argv: list[str] | None = None) -> int:
             try:
                 before = value(
                     gh,
-                    ["pr", "view", args.pr, "--repo", repo, "--json", "headRefOid", "--jq", ".headRefOid"],
+                    ["pr", "view", pr_ref, "--repo", repo, "--json", "headRefOid", "--jq", ".headRefOid"],
                 )
             except RuntimeError as exc:
                 print(exc, file=sys.stderr)
                 return 1
-            print(f"watching {repo}#{args.pr} at {before[:12]}", flush=True)
+            print(f"watching {repo}#{pr_ref} at {before[:12]}", flush=True)
             checks = run(
                 gh,
                 [
                     "pr",
                     "checks",
-                    args.pr,
+                    pr_ref,
                     "--repo",
                     repo,
                     "--required",
@@ -308,7 +345,7 @@ def main(argv: list[str] | None = None) -> int:
             try:
                 after = value(
                     gh,
-                    ["pr", "view", args.pr, "--repo", repo, "--json", "headRefOid", "--jq", ".headRefOid"],
+                    ["pr", "view", pr_ref, "--repo", repo, "--json", "headRefOid", "--jq", ".headRefOid"],
                 )
             except RuntimeError as exc:
                 print(exc, file=sys.stderr)
@@ -327,7 +364,7 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
         try:
-            pr_meta = fetch_pr_metadata(gh, args.pr, repo)
+            pr_meta = fetch_pr_metadata(gh, pr_ref, repo)
         except (RuntimeError, json.JSONDecodeError) as exc:
             print(f"pr-deliver: {exc}", file=sys.stderr)
             return 1
@@ -339,7 +376,7 @@ def main(argv: list[str] | None = None) -> int:
             )
             return 1
 
-        pr_number = int(pr_meta.get("number") or 0) or args.pr
+        pr_number = int(pr_meta.get("number") or 0) or int(pr_ref)
         pr_title = str(pr_meta.get("title") or f"PR #{pr_number}")
         changed_files = [
             str(entry["path"])
@@ -349,7 +386,7 @@ def main(argv: list[str] | None = None) -> int:
         diff_text = None
         if any(path.startswith("kubernetes/") for path in changed_files):
             try:
-                diff_text = fetch_pr_diff(gh, args.pr, repo)
+                diff_text = fetch_pr_diff(gh, pr_ref, repo)
             except RuntimeError as exc:
                 print(f"pr-deliver: {exc}", file=sys.stderr)
                 return 1
@@ -377,7 +414,7 @@ def main(argv: list[str] | None = None) -> int:
             merge_cmd = [
                 "pr",
                 "merge",
-                args.pr,
+                pr_ref,
                 "--repo",
                 repo,
                 "--squash",
@@ -394,7 +431,7 @@ def main(argv: list[str] | None = None) -> int:
             merge_cmd = [
                 "pr",
                 "merge",
-                args.pr,
+                pr_ref,
                 "--repo",
                 repo,
                 "--squash",
@@ -407,7 +444,7 @@ def main(argv: list[str] | None = None) -> int:
             if merge_result.returncode:
                 return merge_result.returncode
             try:
-                merge_sha = wait_for_merge_commit(gh, args.pr, repo, after, args.interval, args.merge_timeout)
+                merge_sha = wait_for_merge_commit(gh, pr_ref, repo, after, args.interval, args.merge_timeout)
             except RuntimeError as exc:
                 print(f"pr-deliver: {exc}", file=sys.stderr)
                 return 1
@@ -438,7 +475,7 @@ def main(argv: list[str] | None = None) -> int:
                 kubectl_bin=kubectl_bin,
                 repo_root=repo_root,
                 yq_bin=yq_bin,
-                pr_number=int(pr_number) if str(pr_number).isdigit() else 0,
+                pr_number=pr_number,
                 pr_title=pr_title,
                 changed_files=changed_files,
                 is_namespace_scoped=classification.is_namespace_scoped,
@@ -465,7 +502,7 @@ def main(argv: list[str] | None = None) -> int:
         merge_cmd = [
             "pr",
             "merge",
-            args.pr,
+            pr_ref,
             "--repo",
             repo,
             "--squash",
@@ -488,7 +525,7 @@ def main(argv: list[str] | None = None) -> int:
             return merge_result.returncode
 
         try:
-            merge_sha = wait_for_merge_commit(gh, args.pr, repo, after, args.interval, args.merge_timeout)
+            merge_sha = wait_for_merge_commit(gh, pr_ref, repo, after, args.interval, args.merge_timeout)
         except RuntimeError as exc:
             print(
                 f"pr-deliver: {exc} (silence {silence_id} remains active until {ends_at}; state: {state_file})",
@@ -546,10 +583,6 @@ def main(argv: list[str] | None = None) -> int:
     finally:
         fcntl.flock(lock, fcntl.LOCK_UN)
         lock.close()
-        try:
-            lock_path.unlink()
-        except FileNotFoundError:
-            pass
 
 
 if __name__ == "__main__":

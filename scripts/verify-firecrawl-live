@@ -15,32 +15,96 @@ digest=$(yq -er '.spec.ref.digest' "$manifest")
   exit 1
 }
 
+poll_interval=${FIRECRAWL_POLL_INTERVAL:-10}
+git_timeout=${FIRECRAWL_GIT_TIMEOUT:-1200}
+ks_timeout=${FIRECRAWL_KS_TIMEOUT:-1200}
+oci_timeout=${FIRECRAWL_OCI_TIMEOUT:-600}
+helm_timeout=${FIRECRAWL_HELM_TIMEOUT:-900}
+
+for setting in "$poll_interval" "$git_timeout" "$ks_timeout" "$oci_timeout" "$helm_timeout"; do
+  if [[ ! $setting =~ ^[0-9]+$ ]]; then
+    printf 'invalid polling duration setting: %s\n' "$setting" >&2
+    exit 2
+  fi
+done
+
+sleep_poll() {
+  if [[ $poll_interval != 0 ]]; then
+    sleep "$poll_interval"
+  fi
+}
+
+resource_state() {
+  local namespace=$1
+  local kind=$2
+  local name=$3
+  local field_expr=$4
+  kubectl -n "$namespace" get "$kind" "$name" \
+    -o "jsonpath={.metadata.generation}|{.status.observedGeneration}|{.status.conditions[?(@.type==\"Ready\")].status}|${field_expr}" \
+    2>/dev/null || true
+}
+
 if [[ -n $expected_git_revision ]]; then
-  deadline=$((SECONDS + 1200))
-  until kubectl -n flux-system get gitrepository home-kubernetes \
-    -o jsonpath='{.status.artifact.revision}' | grep -F "$expected_git_revision" >/dev/null; do
+  deadline=$((SECONDS + git_timeout))
+  while true; do
+    state=$(resource_state flux-system gitrepository home-kubernetes '{.status.artifact.revision}')
+    IFS='|' read -r gen obs_gen ready git_revision <<<"$state"
+    if [[ $ready == "True" && ( -z $gen || $obs_gen == "$gen" ) && $git_revision == *"$expected_git_revision"* ]]; then
+      break
+    fi
     if (( SECONDS >= deadline )); then
-      printf 'timed out waiting for home-kubernetes Git revision %s\n' "$expected_git_revision" >&2
+      printf 'timed out waiting for home-kubernetes Git revision %s (ready=%s, revision=%s)\n' \
+        "$expected_git_revision" "${ready:-unknown}" "${git_revision:-missing}" >&2
       exit 1
     fi
-    sleep 10
+    sleep_poll
   done
 fi
 
-kubectl -n flux-system wait --for=condition=Ready kustomization/firecrawl --timeout=1200s
-kubectl -n tools wait --for=condition=Ready ocirepository/firecrawl --timeout=600s
-source_revision=$(kubectl -n tools get ocirepository firecrawl -o jsonpath='{.status.artifact.revision}')
-[[ $source_revision == "$digest" || $source_revision == "${version}@${digest}" ]] || {
-  printf 'unexpected Firecrawl source revision: %s\n' "$source_revision" >&2
-  exit 1
-}
+deadline=$((SECONDS + ks_timeout))
+while true; do
+  state=$(resource_state flux-system kustomization firecrawl '{.status.lastAppliedRevision}')
+  IFS='|' read -r gen obs_gen ready ks_revision <<<"$state"
+  if [[ $ready == "True" && ( -z $gen || $obs_gen == "$gen" ) && ( -z $expected_git_revision || $ks_revision == *"$expected_git_revision"* ) ]]; then
+    break
+  fi
+  if (( SECONDS >= deadline )); then
+    printf 'timed out waiting for kustomization/firecrawl convergence (ready=%s, revision=%s)\n' \
+      "${ready:-unknown}" "${ks_revision:-missing}" >&2
+    exit 1
+  fi
+  sleep_poll
+done
 
-kubectl -n tools wait --for=condition=Ready helmrelease/firecrawl --timeout=900s
-chart_version=$(kubectl -n tools get helmrelease firecrawl -o jsonpath='{.status.history[0].chartVersion}')
-[[ $chart_version == "$version" || $chart_version == "${version}+"* ]] || {
-  printf 'unexpected live Firecrawl chart version: %s\n' "$chart_version" >&2
-  exit 1
-}
+deadline=$((SECONDS + oci_timeout))
+while true; do
+  state=$(resource_state tools ocirepository firecrawl '{.status.artifact.revision}')
+  IFS='|' read -r gen obs_gen ready source_revision <<<"$state"
+  if [[ $ready == "True" && ( -z $gen || $obs_gen == "$gen" ) && ( $source_revision == "$digest" || $source_revision == "${version}@${digest}" ) ]]; then
+    break
+  fi
+  if (( SECONDS >= deadline )); then
+    printf 'unexpected Firecrawl source revision: %s (ready=%s)\n' \
+      "${source_revision:-missing}" "${ready:-unknown}" >&2
+    exit 1
+  fi
+  sleep_poll
+done
+
+deadline=$((SECONDS + helm_timeout))
+while true; do
+  state=$(resource_state tools helmrelease firecrawl '{.status.history[0].chartVersion}')
+  IFS='|' read -r gen obs_gen ready chart_version <<<"$state"
+  if [[ $ready == "True" && ( -z $gen || $obs_gen == "$gen" ) && ( $chart_version == "$version" || $chart_version == "${version}+"* ) ]]; then
+    break
+  fi
+  if (( SECONDS >= deadline )); then
+    printf 'unexpected live Firecrawl chart version: %s (ready=%s)\n' \
+      "${chart_version:-missing}" "${ready:-unknown}" >&2
+    exit 1
+  fi
+  sleep_poll
+done
 
 for deployment in \
   firecrawl-api \
@@ -89,7 +153,7 @@ Promise.all(targets.map(([host, port]) => new Promise((resolve, reject) => {
 });
 JS
 
-status=$(curl --retry 5 --retry-delay 2 --silent --show-error --output /dev/null \
+status=$(curl --connect-timeout 10 --max-time 30 --retry 5 --retry-delay 2 --silent --show-error --output /dev/null \
   --write-out '%{http_code}' https://firecrawl.thezoo.house)
 [[ $status == 200 ]] || { printf 'Firecrawl route returned HTTP %s\n' "$status" >&2; exit 1; }
 

@@ -104,6 +104,48 @@ class ReconcileAppTests(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("missing ks.yaml", result.stderr)
 
+    def test_reconcile_app_resolves_repo_root_from_subdirectory_under_system_bash(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            temp = Path(raw)
+            git_env = {**clean_subprocess_env(), "GIT_CONFIG_PARAMETERS": "'maintenance.auto=false'"}
+            subprocess.run(["git", "init", "-q"], cwd=temp, env=git_env, check=True)
+            self._make_demo_root(temp)
+
+            bin_dir = temp / "bin"
+            bin_dir.mkdir()
+            write_executable(bin_dir / "kubectl", "#!/bin/sh\nexit 0\n")
+            write_executable(bin_dir / "yq", "#!/bin/sh\nexit 0\n")
+            fake_verify = write_executable(
+                bin_dir / "verify-rollout",
+                """#!/usr/bin/env python3
+import json, os, sys
+from pathlib import Path
+Path(os.environ["FAKE_VERIFY_LOG"]).write_text(
+    json.dumps({"argv": sys.argv[1:], "repo_root": os.environ.get("HOME_K8S_REPO_ROOT")}),
+    encoding="utf-8",
+)
+""",
+            )
+            log_path = temp / "verify-args.json"
+            subdir = temp / "kubernetes/apps/tools/demo/app"
+            sha = "b" * 40
+            bash_bin = "/bin/bash" if Path("/bin/bash").is_file() else "bash"
+
+            result = subprocess.run(
+                [bash_bin, str(SCRIPT), "--commit", sha, "tools/demo"],
+                cwd=subdir,
+                env=clean_subprocess_env(
+                    bin_dir,
+                    {"VERIFY_ROLLOUT_BIN": str(fake_verify), "FAKE_VERIFY_LOG": str(log_path)},
+                ),
+                text=True,
+                capture_output=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            recorded = json.loads(log_path.read_text(encoding="utf-8"))
+            self.assertEqual(recorded["argv"], ["--app", "tools/demo", "--commit", sha])
+            self.assertEqual(Path(recorded["repo_root"]).resolve(), temp.resolve())
+
 
 if __name__ == "__main__":
     unittest.main()

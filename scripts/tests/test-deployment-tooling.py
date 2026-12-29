@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import re
+import shlex
 import stat
 import subprocess
 import tempfile
@@ -124,7 +126,7 @@ class DeploymentToolingTest(unittest.TestCase):
             )
             pin = self.executable(
                 temp / "pin-image",
-                "#!/bin/sh\nprintf '%s\\n' 'ghcr.io/example/app@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'\n",
+                "#!/bin/sh\nprintf '%s\\n' 'ghcr.io/example/app:1.0.0@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'\n",
             )
             crane = self.executable(
                 temp / "crane",
@@ -1654,7 +1656,7 @@ with Path(os.environ["FAKE_KUBECTL_LOG"]).open("a") as stream:
                 self.assertEqual(accepted.returncode, 0, accepted.stderr)
                 self.assertEqual(
                     accepted.stdout.strip(),
-                    f"127.0.0.1:{registry_server.server_port}/demo/app@{digest}",
+                    f"{image_ref}@{digest}",
                 )
             finally:
                 token_server.shutdown()
@@ -1789,6 +1791,319 @@ else:
             self.assertIn("\nFLATE_REPORT_EOF\n", out1["body"])
             self.assertIn("\ninjected=evil\n", out1["body"])
             self.assertEqual(set(out2.keys()), {"body"})
+
+    def test_pr_deliver_normalizes_url_lock_and_preserves_lock_file(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            temp = Path(raw)
+            gh = self.executable(
+                temp / "gh",
+                """#!/usr/bin/env python3
+import sys
+args = sys.argv[1:]
+if args[:2] == ['repo', 'view']:
+    print('shamubernetes/home-k8s')
+    raise SystemExit(0)
+if args[:2] == ['pr', 'view']:
+    print('a' * 40)
+    raise SystemExit(0)
+if args[:2] == ['pr', 'checks']:
+    raise SystemExit(0)
+raise SystemExit(2)
+""",
+            )
+            env = clean_subprocess_env(extra={"GH_BIN": str(gh), "TMPDIR": str(temp)})
+            canonical_lock = temp / "home-k8s-pr-deliver-shamubernetes-home-k8s-123.lock"
+            with canonical_lock.open("a+") as held:
+                fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                try:
+                    blocked = subprocess.run(
+                        [
+                            str(self.repo / "scripts/pr-deliver"),
+                            "https://github.com/shamubernetes/home-k8s/pull/123/files",
+                            "--repo",
+                            "shamubernetes/home-k8s",
+                            "--interval",
+                            "1",
+                        ],
+                        cwd=self.repo,
+                        env=env,
+                        text=True,
+                        capture_output=True,
+                    )
+                finally:
+                    fcntl.flock(held, fcntl.LOCK_UN)
+
+            self.assertEqual(blocked.returncode, 2, blocked.stdout + blocked.stderr)
+            self.assertIn("another watcher already owns shamubernetes/home-k8s#123", blocked.stderr)
+
+            orig_ino = canonical_lock.stat().st_ino
+            ok = subprocess.run(
+                [
+                    str(self.repo / "scripts/pr-deliver"),
+                    "https://github.com/shamubernetes/home-k8s/pull/123",
+                    "--repo",
+                    "shamubernetes/home-k8s",
+                    "--interval",
+                    "1",
+                ],
+                cwd=self.repo,
+                env=env,
+                text=True,
+                capture_output=True,
+            )
+            self.assertEqual(ok.returncode, 0, ok.stderr)
+            self.assertTrue(canonical_lock.exists(), "pr-deliver must not unlink its flock lock file")
+            self.assertEqual(canonical_lock.stat().st_ino, orig_ino)
+
+            mismatch = subprocess.run(
+                [
+                    str(self.repo / "scripts/pr-deliver"),
+                    "https://github.com/other/repo/pull/123",
+                    "--repo",
+                    "shamubernetes/home-k8s",
+                    "--interval",
+                    "1",
+                ],
+                cwd=self.repo,
+                env=env,
+                text=True,
+                capture_output=True,
+            )
+            self.assertEqual(mismatch.returncode, 2)
+            self.assertIn("does not match --repo", mismatch.stderr)
+
+    def test_pin_image_port_tag_validation_digest_check_and_python_fallback(self) -> None:
+        import http.server
+        import ssl
+        import threading
+
+        digest = "sha256:" + "b" * 64
+
+        with tempfile.TemporaryDirectory() as raw:
+            temp = Path(raw)
+            crane_dir = temp / "crane-bin"
+            crane_dir.mkdir()
+            write_executable(
+                crane_dir / "crane",
+                "#!/bin/sh\nprintf '%s\\n' \"$FAKE_CRANE_OUT\"\n",
+            )
+
+            # Registry port without image tag must be rejected
+            no_tag = subprocess.run(
+                [str(self.repo / "scripts/pin-image"), "localhost:5000/app"],
+                cwd=self.repo,
+                env=clean_subprocess_env(crane_dir, {"FAKE_CRANE_OUT": digest}),
+                text=True,
+                capture_output=True,
+            )
+            self.assertNotEqual(no_tag.returncode, 0, no_tag.stdout)
+            self.assertIn("expected image:tag without digest", no_tag.stderr)
+
+            # Invalid digest format must be rejected
+            bad_digest = subprocess.run(
+                [str(self.repo / "scripts/pin-image"), "localhost:5000/app:1.0"],
+                cwd=self.repo,
+                env=clean_subprocess_env(crane_dir, {"FAKE_CRANE_OUT": "not-a-digest"}),
+                text=True,
+                capture_output=True,
+            )
+            self.assertNotEqual(bad_digest.returncode, 0, bad_digest.stdout)
+            self.assertIn("unexpected digest", bad_digest.stderr)
+
+            # Tag must be preserved in output (matching scripts/new-app)
+            preserved = subprocess.run(
+                [str(self.repo / "scripts/pin-image"), "localhost:5000/app:1.0"],
+                cwd=self.repo,
+                env=clean_subprocess_env(crane_dir, {"FAKE_CRANE_OUT": digest}),
+                text=True,
+                capture_output=True,
+            )
+            self.assertEqual(preserved.returncode, 0, preserved.stderr)
+            self.assertEqual(preserved.stdout.strip(), f"localhost:5000/app:1.0@{digest}")
+
+            # Python fallback: OAuth2 access_token, no library/ prefix for non-Docker-Hub,
+            # and missing Docker-Content-Digest guard
+            cert = temp / "cert.pem"
+            key = temp / "key.pem"
+            subprocess.run(
+                [
+                    "openssl",
+                    "req",
+                    "-x509",
+                    "-newkey",
+                    "rsa:2048",
+                    "-keyout",
+                    str(key),
+                    "-out",
+                    str(cert),
+                    "-days",
+                    "1",
+                    "-nodes",
+                    "-subj",
+                    "/CN=127.0.0.1",
+                    "-addext",
+                    "subjectAltName=IP:127.0.0.1",
+                ],
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            mode = {"send_digest": True, "paths": []}
+
+            class AccessTokenRegistryHandler(http.server.BaseHTTPRequestHandler):
+                def do_GET(self) -> None:  # noqa: N802
+                    mode["paths"].append(self.path)
+                    if self.path.startswith("/token"):
+                        payload = json.dumps({"access_token": "oauth2-access-token"}).encode("utf-8")
+                        self.send_response(200)
+                        self.send_header("Content-Type", "application/json")
+                        self.send_header("Content-Length", str(len(payload)))
+                        self.end_headers()
+                        self.wfile.write(payload)
+                        return
+                    if self.headers.get("Authorization") == "Bearer oauth2-access-token":
+                        self.send_response(200)
+                        if mode["send_digest"]:
+                            self.send_header("Docker-Content-Digest", digest)
+                        self.send_header("Content-Length", "2")
+                        self.end_headers()
+                        self.wfile.write(b"{}")
+                        return
+                    self.send_response(401)
+                    self.send_header(
+                        "WWW-Authenticate",
+                        f'Bearer realm="https://127.0.0.1:{self.server.server_port}/token",service="reg"',
+                    )
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+
+                def log_message(self, format: str, *args: object) -> None:
+                    return
+
+            server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), AccessTokenRegistryHandler)
+            ssl_ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            ssl_ctx.load_cert_chain(certfile=str(cert), keyfile=str(key))
+            server.socket = ssl_ctx.wrap_socket(server.socket, server_side=True)
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                bin_dir = isolated_bin_dir(temp / "py-bin", ("bash", "python3"))
+                env = clean_subprocess_env(bin_dir, {"SSL_CERT_FILE": str(cert)}, isolate_path=True)
+                image_ref = f"127.0.0.1:{server.server_port}/app:2.0"
+
+                ok = subprocess.run(
+                    [str(self.repo / "scripts/pin-image"), image_ref],
+                    cwd=self.repo,
+                    env=env,
+                    text=True,
+                    capture_output=True,
+                )
+                self.assertEqual(ok.returncode, 0, ok.stderr)
+                self.assertEqual(ok.stdout.strip(), f"{image_ref}@{digest}")
+                self.assertIn("/v2/app/manifests/2.0", mode["paths"])
+                self.assertNotIn("/v2/library/app/manifests/2.0", mode["paths"])
+
+                mode["send_digest"] = False
+                missing_header = subprocess.run(
+                    [str(self.repo / "scripts/pin-image"), image_ref],
+                    cwd=self.repo,
+                    env=env,
+                    text=True,
+                    capture_output=True,
+                )
+                self.assertNotEqual(missing_header.returncode, 0, missing_header.stdout)
+                self.assertIn("Docker-Content-Digest", missing_header.stderr)
+            finally:
+                server.shutdown()
+                server.server_close()
+                thread.join(timeout=5)
+
+    def test_preflight_new_app_auth_quoting_single_arch_and_missing_crane(self) -> None:
+        digest = "c" * 64
+        image = f"ghcr.io/example/app:1.0.0@sha256:{digest}"
+        with tempfile.TemporaryDirectory() as raw:
+            temp = Path(raw)
+            single_arch_crane = self.executable(
+                temp / "crane",
+                """#!/bin/sh
+if [ "$1" = manifest ]; then
+  printf '%s\n' '{"schemaVersion":2,"mediaType":"application/vnd.oci.image.manifest.v1+json","config":{"digest":"sha256:0"}}'
+else
+  printf '%s\n' '{"os":"linux","architecture":"arm64","variant":"v8","config":{"ExposedPorts":{"8080/tcp":{}}}}'
+fi
+""",
+            )
+
+            # Single-arch manifest derives platform from config, external auth maps to --external,
+            # and shell metacharacters in --health-path are safely shell-quoted.
+            for auth_mode, expected_flag in (
+                ("internal", "--internal"),
+                ("browser-oidc", "--external"),
+                ("split-api", "--external"),
+                ("public", "--external"),
+            ):
+                with self.subTest(auth=auth_mode):
+                    res = subprocess.run(
+                        [
+                            str(self.repo / "scripts/preflight-new-app"),
+                            "tools/example",
+                            "--image",
+                            image,
+                            "--port",
+                            "8080",
+                            "--health-path",
+                            "/health?a=1&b=2",
+                            "--persistence",
+                            "none",
+                            "--database",
+                            "none",
+                            "--auth",
+                            auth_mode,
+                            "--json",
+                        ],
+                        cwd=self.repo,
+                        env=clean_subprocess_env(extra={"CRANE_BIN": str(single_arch_crane)}),
+                        text=True,
+                        capture_output=True,
+                    )
+                    self.assertEqual(res.returncode, 0, res.stderr)
+                    doc = json.loads(res.stdout)
+                    self.assertEqual(doc["imageMetadata"]["platforms"], ["linux/arm64/v8"])
+                    cmd = doc["scaffoldCommand"]
+                    tokens = shlex.split(cmd)
+                    self.assertEqual(tokens[-1], expected_flag)
+                    self.assertIn("'/health?a=1&b=2'", cmd)
+                    self.assertIn("/health?a=1&b=2", tokens)
+
+            # Missing CRANE_BIN raises OSError inside crane_metadata and must degrade to a warning
+            missing_crane = subprocess.run(
+                [
+                    str(self.repo / "scripts/preflight-new-app"),
+                    "tools/example",
+                    "--image",
+                    image,
+                    "--port",
+                    "8080",
+                    "--no-health-endpoint",
+                    "--persistence",
+                    "none",
+                    "--database",
+                    "none",
+                    "--auth",
+                    "internal",
+                    "--json",
+                ],
+                cwd=self.repo,
+                env=clean_subprocess_env(extra={"CRANE_BIN": str(temp / "nonexistent-crane")}),
+                text=True,
+                capture_output=True,
+            )
+            self.assertEqual(missing_crane.returncode, 0, missing_crane.stderr)
+            doc = json.loads(missing_crane.stdout)
+            self.assertTrue(
+                any("crane" in warning.lower() for warning in doc["warnings"]),
+                doc["warnings"],
+            )
 
 
 if __name__ == "__main__":

@@ -26,15 +26,19 @@ with Path(os.environ["FAKE_KUBECTL_LOG"]).open("a", encoding="utf-8") as stream:
     stream.write(json.dumps({"argv": args, "stdin": stdin_data}) + "\\n")
 
 if args[:4] == ["-n", "flux-system", "get", "gitrepository"]:
-    print(os.environ["FAKE_GIT_REV"])
+    print(f"1|1|True|{os.environ['FAKE_GIT_REV']}")
+    raise SystemExit(0)
+
+if args[:4] == ["-n", "flux-system", "get", "kustomization"]:
+    print(f"1|1|True|{os.environ['FAKE_GIT_REV']}")
     raise SystemExit(0)
 
 if args[:4] == ["-n", "tools", "get", "ocirepository"]:
-    print(os.environ["FAKE_OCI_REV"])
+    print(f"1|1|True|{os.environ['FAKE_OCI_REV']}")
     raise SystemExit(0)
 
 if args[:4] == ["-n", "tools", "get", "helmrelease"]:
-    print(os.environ["FAKE_CHART_VERSION"])
+    print(f"1|1|True|{os.environ['FAKE_CHART_VERSION']}")
     raise SystemExit(0)
 
 if args[:3] == ["-n", "tools", "get"] and len(args) == 4:
@@ -110,6 +114,11 @@ class VerifyFirecrawlLiveTests(unittest.TestCase):
                     "FAKE_CHART_VERSION": chart_version if chart_version is not None else self.version,
                     "FAKE_BUNDLED_PRESENT": bundled_present,
                     "FAKE_HTTP_STATUS": http_status,
+                    "FIRECRAWL_POLL_INTERVAL": "0",
+                    "FIRECRAWL_GIT_TIMEOUT": "0",
+                    "FIRECRAWL_KS_TIMEOUT": "0",
+                    "FIRECRAWL_OCI_TIMEOUT": "0",
+                    "FIRECRAWL_HELM_TIMEOUT": "0",
                 },
             )
             res = subprocess.run(
@@ -184,6 +193,147 @@ class VerifyFirecrawlLiveTests(unittest.TestCase):
         self.assertEqual(res.returncode, 1)
         self.assertIn("Firecrawl route returned HTTP 503", res.stderr)
         self.assertEqual(len(curl_calls), 1)
+
+    def test_polls_past_stale_ready_revisions_and_sets_curl_timeouts(self) -> None:
+        expected_sha = "f" * 40
+        stale_sha = "0" * 40
+        stale_digest = "sha256:" + "0" * 64
+
+        with tempfile.TemporaryDirectory() as raw:
+            temp = Path(raw)
+            bin_dir = temp / "bin"
+            bin_dir.mkdir()
+            state_path = temp / "state.json"
+            state_path.write_text(
+                json.dumps({"git": 0, "ks": 0, "oci": 0, "hr": 0}),
+                encoding="utf-8",
+            )
+            curl_log = temp / "curl.jsonl"
+            write_executable(
+                bin_dir / "kubectl",
+                f"""#!/usr/bin/env python3
+import json, os, sys
+from pathlib import Path
+
+args = sys.argv[1:]
+state_file = Path(os.environ["FAKE_STATE"])
+state = json.loads(state_file.read_text(encoding="utf-8"))
+
+def bump(key):
+    state[key] += 1
+    state_file.write_text(json.dumps(state), encoding="utf-8")
+    return state[key]
+
+def emit_obj(obj):
+    if "-o" in args:
+        fmt = args[args.index("-o") + 1]
+        if fmt == "json":
+            print(json.dumps(obj))
+            raise SystemExit(0)
+        if fmt.startswith("jsonpath="):
+            expr = fmt[len("jsonpath="):]
+            if "lastAppliedRevision" in expr:
+                ready = obj["status"]["conditions"][0]["status"]
+                rev = obj["status"]["lastAppliedRevision"]
+                if "|" in expr:
+                    print(f"{{obj['metadata']['generation']}}|{{obj['status']['observedGeneration']}}|{{ready}}|{{rev}}")
+                else:
+                    print(rev)
+                raise SystemExit(0)
+            if "artifact.revision" in expr:
+                ready = obj["status"]["conditions"][0]["status"]
+                rev = obj["status"]["artifact"]["revision"]
+                if "|" in expr:
+                    print(f"{{obj['metadata']['generation']}}|{{obj['status']['observedGeneration']}}|{{ready}}|{{rev}}")
+                else:
+                    print(rev)
+                raise SystemExit(0)
+            if "chartVersion" in expr:
+                ready = obj["status"]["conditions"][0]["status"]
+                cv = obj["status"]["history"][0]["chartVersion"]
+                if "|" in expr:
+                    print(f"{{obj['metadata']['generation']}}|{{obj['status']['observedGeneration']}}|{{ready}}|{{cv}}")
+                else:
+                    print(cv)
+                raise SystemExit(0)
+    raise SystemExit(0)
+
+if args[:4] == ["-n", "flux-system", "get", "gitrepository"]:
+    n = bump("git")
+    rev = "main@sha1:{stale_sha}" if n == 1 else "main@sha1:{expected_sha}"
+    emit_obj({{
+        "metadata": {{"generation": 1}},
+        "status": {{"observedGeneration": 1, "conditions": [{{"type": "Ready", "status": "True"}}], "artifact": {{"revision": rev}}}},
+    }})
+
+if args[:4] == ["-n", "flux-system", "get", "kustomization"]:
+    n = bump("ks")
+    rev = "main@sha1:{stale_sha}" if n == 1 else "main@sha1:{expected_sha}"
+    emit_obj({{
+        "metadata": {{"generation": 2}},
+        "status": {{"observedGeneration": 2, "conditions": [{{"type": "Ready", "status": "True"}}], "lastAppliedRevision": rev}},
+    }})
+
+if args[:4] == ["-n", "tools", "get", "ocirepository"]:
+    n = bump("oci")
+    rev = "0.0.1-old@{stale_digest}" if n == 1 else "{self.version}@{self.digest}"
+    emit_obj({{
+        "metadata": {{"generation": 3}},
+        "status": {{"observedGeneration": 3, "conditions": [{{"type": "Ready", "status": "True"}}], "artifact": {{"revision": rev}}}},
+    }})
+
+if args[:4] == ["-n", "tools", "get", "helmrelease"]:
+    n = bump("hr")
+    cv = "0.0.1-old" if n == 1 else "{self.version}+deadbeef"
+    emit_obj({{
+        "metadata": {{"generation": 4}},
+        "status": {{"observedGeneration": 4, "conditions": [{{"type": "Ready", "status": "True"}}], "history": [{{"chartVersion": cv}}]}},
+    }})
+
+if args[:3] == ["-n", "tools", "get"] and len(args) == 4:
+    raise SystemExit(1)
+
+if "exec" in args:
+    sys.stdin.read()
+    raise SystemExit(0)
+
+raise SystemExit(0)
+""",
+            )
+            write_executable(bin_dir / "curl", FAKE_CURL)
+            bash_bin = "/bin/bash" if Path("/bin/bash").is_file() else "bash"
+            env = clean_subprocess_env(
+                bin_dir,
+                {
+                    "FAKE_STATE": str(state_path),
+                    "FAKE_CURL_LOG": str(curl_log),
+                    "FAKE_HTTP_STATUS": "200",
+                    "FIRECRAWL_POLL_INTERVAL": "0",
+                    "FIRECRAWL_GIT_TIMEOUT": "10",
+                    "FIRECRAWL_KS_TIMEOUT": "10",
+                    "FIRECRAWL_OCI_TIMEOUT": "10",
+                    "FIRECRAWL_HELM_TIMEOUT": "10",
+                },
+            )
+            res = subprocess.run(
+                [bash_bin, str(SCRIPT), expected_sha],
+                cwd=REPO_ROOT,
+                env=env,
+                text=True,
+                capture_output=True,
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            state = json.loads(state_path.read_text(encoding="utf-8"))
+            self.assertGreaterEqual(state["git"], 2)
+            self.assertGreaterEqual(state["ks"], 2)
+            self.assertGreaterEqual(state["oci"], 2)
+            self.assertGreaterEqual(state["hr"], 2)
+            curl_calls = [json.loads(line) for line in curl_log.read_text(encoding="utf-8").splitlines()]
+            self.assertEqual(len(curl_calls), 1)
+            self.assertIn("--connect-timeout", curl_calls[0])
+            self.assertEqual(curl_calls[0][curl_calls[0].index("--connect-timeout") + 1], "10")
+            self.assertIn("--max-time", curl_calls[0])
+            self.assertEqual(curl_calls[0][curl_calls[0].index("--max-time") + 1], "30")
 
 
 if __name__ == "__main__":

@@ -59,7 +59,22 @@ category=$(awk -F/ '{print $1}' <<<"$input")
 app=$(awk -F/ '{print $2}' <<<"$input")
 namespace=${args[1]:-}
 
-[[ -f "kubernetes/apps/${category}/${app}/ks.yaml" ]] || { echo "missing ks.yaml for ${input}" >&2; exit 1; }
+if [[ -z $category || -z $app ]]; then
+  echo "invalid app target: ${args[0]} (expected <category>/<app>)" >&2
+  exit 2
+fi
+
+if [[ -n ${HOME_K8S_REPO_ROOT:-} ]]; then
+  repo_root=$HOME_K8S_REPO_ROOT
+elif [[ -d kubernetes/apps ]]; then
+  repo_root=$PWD
+elif git_root=$(git rev-parse --show-toplevel 2>/dev/null) && [[ -d "${git_root}/kubernetes/apps" ]]; then
+  repo_root=$git_root
+else
+  repo_root=$PWD
+fi
+
+[[ -f "${repo_root}/kubernetes/apps/${category}/${app}/ks.yaml" ]] || { echo "missing ks.yaml for ${input}" >&2; exit 1; }
 
 verify_bin=${VERIFY_ROLLOUT_BIN:-"${script_dir}/verify-rollout"}
 cmd=("$verify_bin" --app "${category}/${app}")
@@ -73,4 +88,4 @@ if [[ -n $namespace ]]; then
   cmd+=(--namespace "$namespace")
 fi
 
-exec "${cmd[@]}"
+HOME_K8S_REPO_ROOT="$repo_root" exec "${cmd[@]}"

@@ -6,6 +6,7 @@ import argparse
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -97,10 +98,23 @@ def resolve_image(image: str, repo_root: Path) -> str:
         raise ValueError("image must include a tag or sha256 digest")
     command = os.environ.get("PIN_IMAGE_BIN", str(repo_root / "scripts" / "pin-image"))
     resolved = run([command, image])
-    digest = resolved.rsplit("@", 1)[-1]
+    if "@sha256:" not in resolved:
+        raise ValueError(f"pin-image returned an invalid digest reference: {resolved}")
+    prefix, digest = resolved.rsplit("@", 1)
     if not re.fullmatch(r"sha256:[a-fA-F0-9]{64}", digest):
         raise ValueError(f"pin-image returned an invalid digest reference: {resolved}")
-    return f"{image}@{digest}"
+    if prefix != image:
+        raise ValueError(f"pin-image returned unexpected image reference: {resolved}")
+    return resolved
+
+
+def format_platform(document: dict[str, Any]) -> str | None:
+    os_name = document.get("os")
+    arch = document.get("architecture")
+    if not os_name or not arch or os_name == "unknown" or arch == "unknown":
+        return None
+    variant = document.get("variant")
+    return "/".join(part for part in (os_name, arch, variant) if part)
 
 
 def crane_metadata(image: str) -> tuple[dict[str, Any], list[str]]:
@@ -112,39 +126,36 @@ def crane_metadata(image: str) -> tuple[dict[str, Any], list[str]]:
     try:
         manifest = json.loads(run([crane, "manifest", image]))
         platforms = []
-        for item in manifest.get("manifests", []):
-            platform = item.get("platform", {})
-            if (
-                platform.get("os")
-                and platform.get("architecture")
-                and platform.get("os") != "unknown"
-                and platform.get("architecture") != "unknown"
-            ):
-                platforms.append(
-                    "/".join(
-                        part
-                        for part in (
-                            platform.get("os"),
-                            platform.get("architecture"),
-                            platform.get("variant"),
-                        )
-                        if part
-                    )
-                )
+        if isinstance(manifest, dict):
+            for item in manifest.get("manifests", []):
+                if isinstance(item, dict):
+                    formatted = format_platform(item.get("platform", {}) if isinstance(item.get("platform"), dict) else {})
+                    if formatted:
+                        platforms.append(formatted)
         metadata["platforms"] = sorted(set(platforms))
+    except OSError as exc:
+        warnings.append(f"could not invoke crane ({crane}): {exc}")
+        return metadata, warnings
     except (subprocess.CalledProcessError, json.JSONDecodeError) as exc:
         warnings.append(f"could not inspect image manifest with crane: {exc}")
     try:
         config_document = json.loads(run([crane, "config", image]))
-        config = config_document.get("config", config_document)
-        metadata["entrypoint"] = config.get("Entrypoint") or []
-        metadata["command"] = config.get("Cmd") or []
-        metadata["exposedPorts"] = sorted((config.get("ExposedPorts") or {}).keys())
-        metadata["volumes"] = sorted((config.get("Volumes") or {}).keys())
-        metadata["environmentNames"] = sorted(
-            item.split("=", 1)[0] for item in config.get("Env") or [] if "=" in item
-        )
-    except (subprocess.CalledProcessError, json.JSONDecodeError) as exc:
+        if isinstance(config_document, dict):
+            if not metadata.get("platforms"):
+                single_platform = format_platform(config_document)
+                if single_platform:
+                    metadata["platforms"] = [single_platform]
+            config = config_document.get("config", config_document)
+            if not isinstance(config, dict):
+                config = {}
+            metadata["entrypoint"] = config.get("Entrypoint") or []
+            metadata["command"] = config.get("Cmd") or []
+            metadata["exposedPorts"] = sorted((config.get("ExposedPorts") or {}).keys())
+            metadata["volumes"] = sorted((config.get("Volumes") or {}).keys())
+            metadata["environmentNames"] = sorted(
+                item.split("=", 1)[0] for item in config.get("Env") or [] if "=" in item
+            )
+    except (subprocess.CalledProcessError, json.JSONDecodeError, OSError) as exc:
         warnings.append(f"could not inspect image config with crane: {exc}")
     return metadata, warnings
 
@@ -219,7 +230,7 @@ def main() -> int:
     try:
         resolved_image = resolve_image(args.image, repo_root)
         image_metadata, warnings = crane_metadata(resolved_image)
-    except (ValueError, subprocess.CalledProcessError) as exc:
+    except (ValueError, subprocess.CalledProcessError, OSError) as exc:
         print(f"image preflight failed: {exc}", file=sys.stderr)
         return 1
 
@@ -263,6 +274,22 @@ def main() -> int:
     else:
         warnings.append("no upstream source checkout supplied; declared runtime contract was not source-verified")
 
+    category, app_name = args.app.split("/", 1)
+    scaffold_args = [
+        "scripts/new-app",
+        category,
+        app_name,
+        "--image",
+        resolved_image,
+        "--port",
+        str(args.port),
+    ]
+    if args.health_path:
+        scaffold_args.extend(["--health-path", args.health_path])
+    else:
+        scaffold_args.append("--no-health-endpoint")
+    scaffold_args.append("--internal" if args.auth == "internal" else "--external")
+
     result = {
         "app": args.app,
         "image": resolved_image,
@@ -276,12 +303,7 @@ def main() -> int:
         "imageMetadata": image_metadata,
         "sourceEvidence": source_result,
         "warnings": warnings,
-        "scaffoldCommand": (
-            f"scripts/new-app {args.app.replace('/', ' ', 1)} --image {resolved_image} "
-            f"--port {args.port} "
-            + (f"--health-path {args.health_path}" if args.health_path else "--no-health-endpoint")
-            + " --internal"
-        ),
+        "scaffoldCommand": shlex.join(scaffold_args),
         "followUp": [
             item
             for item in (

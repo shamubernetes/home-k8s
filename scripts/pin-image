@@ -17,7 +17,8 @@ if [[ ${1:-} == "-h" || ${1:-} == "--help" || $# -ne 1 ]]; then
 fi
 
 image=$1
-if [[ $image != *:* || $image == *@* ]]; then
+last_segment=${image##*/}
+if [[ $image == *@* || $image == *[[:space:]]* || ! $last_segment =~ ^[^:]+:[^:]+$ ]]; then
   echo "expected image:tag without digest, got: $image" >&2
   exit 1
 fi
@@ -43,7 +44,7 @@ else:
     registry, remainder = 'registry-1.docker.io', image
 if registry == 'docker.io':
     registry = 'registry-1.docker.io'
-if '/' not in remainder:
+if registry == 'registry-1.docker.io' and '/' not in remainder:
     remainder = 'library/' + remainder
 repo, tag = remainder.rsplit(':', 1)
 accept = ', '.join([
@@ -76,14 +77,26 @@ except urllib.error.HTTPError as exc:
         raise ValueError(f'refusing non-HTTPS Bearer auth realm: {realm!r}')
     query = urllib.parse.urlencode(params)
     token_url = f'{realm}{"&" if parsed_realm.query else "?"}{query}' if query else realm
-    token = json.load(urllib.request.urlopen(token_url, timeout=30)).get('token')
+    with urllib.request.urlopen(token_url, timeout=30) as token_resp:
+        token_data = json.load(token_resp)
+    token = token_data.get('token') or token_data.get('access_token')
+    if not token:
+        raise ValueError(f'Bearer token response for {image} missing token/access_token')
     headers['Authorization'] = f'Bearer {token}'
     resp = request(headers)
 
 with resp:
-    print(resp.headers['Docker-Content-Digest'])
+    digest = resp.headers.get('Docker-Content-Digest')
+    if not digest:
+        raise ValueError(f'registry response for {image} missing Docker-Content-Digest header')
+    print(digest)
 PY
 )
 fi
 
-printf '%s@%s\n' "${image%:*}" "$digest"
+if [[ ! $digest =~ ^sha256:[[:xdigit:]]{64}$ ]]; then
+  echo "unexpected digest for ${image}: ${digest}" >&2
+  exit 1
+fi
+
+printf '%s@%s\n' "$image" "$digest"

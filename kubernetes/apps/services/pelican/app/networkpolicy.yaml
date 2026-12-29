@@ -1,0 +1,25 @@
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/kubernetes/master/networkpolicy-networking-v1.json
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: pelican
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: pelican
+      app.kubernetes.io/instance: pelican
+  policyTypes:
+  - Ingress
+  # Only envoy-external may reach Pelican so arbitrary pods cannot spoof
+  # headers trusted via TRUSTED_PROXIES: 10.69.0.0/16.
+  ingress:
+  - from:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: network
+      podSelector:
+        matchLabels:
+          gateway.envoyproxy.io/owning-gateway-name: envoy-external
+    ports:
+    - protocol: TCP
+      port: 80

@@ -4,4 +4,5 @@ kind: Kustomization
 resources:
 - ./ocirepository.yaml
 - ./helmrelease.yaml
+- ./securitypolicy-metrics.yaml
 - ../../../../templates/gatus/external

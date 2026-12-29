@@ -63,4 +63,20 @@ for resource in httproute-envoy-api-hermes.yaml securitypolicy-hermes-machine.ya
   }
 done
 
+# Ensure envoy-internal never trusts pod-CIDR X-Forwarded-For headers that could spoof 10.0.10.95/32.
+envoy_config=$(kubectl kustomize kubernetes/apps/network/envoy-gateway/config)
+printf '%s\n' "$envoy_config" | yq -o=json -N eval-all '[.]' - | jq -e '
+  [ .[] | select(.kind == "ClientTrafficPolicy" and .metadata.name == "envoy-internal") ] |
+  length == 1 and
+  .[0].spec.targetSelectors == null and
+  (.[0].spec.targetRefs | length) == 1 and
+  .[0].spec.targetRefs[0].kind == "Gateway" and
+  .[0].spec.targetRefs[0].name == "envoy-internal" and
+  .[0].spec.clientIPDetection.xForwardedFor == null and
+  .[0].spec.clientIPDetection.directSourceIP != null
+' >/dev/null || {
+  printf 'error: ClientTrafficPolicy/envoy-internal must use directSourceIP without trusting X-Forwarded-For\n' >&2
+  exit 1
+}
+
 printf 'ok: Profilarr Hermes machine route contract (header-gated-mac-only)\n'

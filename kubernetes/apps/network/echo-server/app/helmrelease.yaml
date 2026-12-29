@@ -80,3 +80,12 @@ spec:
         - name: envoy-external
           namespace: network
           sectionName: https
+        rules:
+        - name: block-metrics
+          matches:
+          - path:
+              type: PathPrefix
+              value: /metrics
+        - backendRefs:
+          - identifier: app
+            port: *port

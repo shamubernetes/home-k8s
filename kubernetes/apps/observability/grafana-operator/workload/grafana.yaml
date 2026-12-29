@@ -1,4 +1,4 @@
-# yaml-language-server: $schema=https://raw.githubusercontent.com/grafana/grafana-operator/v5.24.0/deploy/kustomize/base/crds/grafana.integreatly.org_grafanas.yaml
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/grafana.integreatly.org/grafana_v1beta1.json
 apiVersion: grafana.integreatly.org/v1beta1
 kind: Grafana
 metadata:

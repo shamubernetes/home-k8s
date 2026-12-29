@@ -1,4 +1,4 @@
-# yaml-language-server: $schema=https://k8s-schemas.pages.dev/kubernetes/apps/v1/deployment.json
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/kubernetes/master/deployment-apps-v1.json
 apiVersion: apps/v1
 kind: Deployment
 metadata:

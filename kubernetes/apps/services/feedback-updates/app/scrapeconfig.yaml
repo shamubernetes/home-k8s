@@ -1,5 +1,5 @@
-# The off-cluster relays' installed release and own counters, read through the Tailscale egress Service.
 # yaml-language-server: $schema=https://k8s-schemas.pages.dev/monitoring.coreos.com/scrapeconfig_v1alpha1.json
+# The off-cluster relays' installed release and own counters, read through the Tailscale egress Service.
 apiVersion: monitoring.coreos.com/v1alpha1
 kind: ScrapeConfig
 metadata:

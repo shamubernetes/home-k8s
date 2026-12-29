@@ -1,4 +1,4 @@
-# yaml-language-server: $schema=https://k8s-schemas.pages.dev/kubernetes/master/job-v1.json
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/kubernetes/master/job-batch-v1.json
 # Disposable native consumers, exact original PVCs read-only. No production runtime Secret or media mounts.
 apiVersion: batch/v1
 kind: Job

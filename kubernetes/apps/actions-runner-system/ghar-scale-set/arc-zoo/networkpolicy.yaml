@@ -7,12 +7,106 @@ spec:
   endpointSelector:
     matchLabels:
       actions.github.com/scale-set-name: ghar-set-zoo
+    matchExpressions:
+    - key: app.kubernetes.io/component
+      operator: NotIn
+      values:
+      - runner-scale-set-listener
   egress:
+  - toEndpoints:
+    - matchLabels:
+        k8s:io.kubernetes.pod.namespace: kube-system
+        k8s-app: kube-dns
+    toPorts:
+    - ports:
+      - port: "53"
+        protocol: UDP
+      - port: "53"
+        protocol: TCP
+  # Required by .github/workflows/publish-schemas.yaml to extract cluster CRDs
+  # over the Talos kube-apiserver VIP (10.100.47.10:6443) and API endpoints.
   - toEntities:
-    - all
+    - kube-apiserver
+    toPorts:
+    - ports:
+      - port: "6443"
+        protocol: TCP
+  - toCIDR:
+    - 10.100.47.10/32
+    toPorts:
+    - ports:
+      - port: "6443"
+        protocol: TCP
+  - toCIDRSet:
+    - cidr: 0.0.0.0/0
+      except:
+      - 10.0.0.0/8
+      - 172.16.0.0/12
+      - 192.168.0.0/16
+      - 100.64.0.0/10
+      - 169.254.0.0/16
   egressDeny:
   - toCIDR:
     - 10.96.51.110/32 # default/talos; endpoint in generated Talos service-account config
+    - 10.100.47.35/32
+    - 10.100.47.48/32
+    - 10.100.47.49/32
+    - 10.100.47.50/32
+    - 10.100.47.51/32
+    toPorts:
+    - ports:
+      - port: "50000"
+        protocol: TCP
+  - toEntities:
+    - host
+    - remote-node
+    toPorts:
+    - ports:
+      - port: "50000"
+        protocol: TCP
+---
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/cilium.io/ciliumnetworkpolicy_v2.json
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: ghar-set-zoo-listener
+spec:
+  endpointSelector:
+    matchLabels:
+      actions.github.com/scale-set-name: ghar-set-zoo
+      app.kubernetes.io/component: runner-scale-set-listener
+  egress:
+  - toEndpoints:
+    - matchLabels:
+        k8s:io.kubernetes.pod.namespace: kube-system
+        k8s-app: kube-dns
+    toPorts:
+    - ports:
+      - port: "53"
+        protocol: UDP
+      - port: "53"
+        protocol: TCP
+  - toEntities:
+    - kube-apiserver
+    toPorts:
+    - ports:
+      - port: "6443"
+        protocol: TCP
+  - toCIDRSet:
+    - cidr: 0.0.0.0/0
+      except:
+      - 10.0.0.0/8
+      - 172.16.0.0/12
+      - 192.168.0.0/16
+      - 100.64.0.0/10
+      - 169.254.0.0/16
+    toPorts:
+    - ports:
+      - port: "443"
+        protocol: TCP
+  egressDeny:
+  - toCIDR:
+    - 10.96.51.110/32
     - 10.100.47.35/32
     - 10.100.47.48/32
     - 10.100.47.49/32

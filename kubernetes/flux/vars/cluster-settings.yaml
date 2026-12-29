@@ -12,4 +12,3 @@ data:
   KS_RETRY_INTERVAL: "1m"
   KS_TIMEOUT: "5m"
   KS_GIT_REPO_NAME: "home-kubernetes"
-  REPO_NAMESPACE: "flux-system"

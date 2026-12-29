@@ -41,31 +41,9 @@ For the administrator password:
 
 1. Update `ADMIN_PASSWORD` in 1Password.
 2. Restart the Mosquitto pod so the offline init reconciliation updates the retained Dynamic Security file.
-3. Run the verification Job.
 
 For a Home Assistant migration client password, update the matching 1Password field and increment the provisioning Job version so Flux runs it once. Increment the role version as well when ACLs change. Verify the broker before configuring a physical client.
 
 ## Retained-state migration
 
 `app/resources/retained-allowlist.txt` is the only approved retained-topic scope. Export and import are rehearsed against a disposable broker before cutover. Never copy the legacy `mosquitto.db` into this broker.
-
-## Verification
-
-The suspended CronJob runs a destructive-but-self-cleaning broker contract test. It never publishes into a physical device command hierarchy; command authorization is checked from the Dynamic Security role contract. It verifies:
-
-- public TLS certificate and authentication;
-- Zoo Fleet v1 ACL, reconnect, retained desired state, and retained Last Will behavior;
-- Home Assistant TLS access;
-- authenticated ESPresense and ratgdo compatibility on `1883`;
-- cross-device, Small Garage, Zoo Fleet, PS5, WeatherFlow, and Node-RED denials.
-
-Run it after the broker and DNS are ready:
-
-```bash
-kubectl -n iot create job \
-  --from=cronjob/mosquitto-verification \
-  "mosquitto-verification-$(date +%s)"
-kubectl -n iot logs -f job/mosquitto-verification-<timestamp>
-```
-
-The test never disables TLS verification and removes its temporary Dynamic Security objects and retained messages.

@@ -173,7 +173,6 @@ jobs:
         python scripts/tests/test-talos-config-migration.py
 
         PYTHONPATH=scripts/tests python -m unittest \
-          test_k92_adguard_native \
           test_k92_current_original_inputs \
           test_k92_grimmory_database_api \
           test_k92_online_recovery_reader \

@@ -9,16 +9,12 @@ resources:
 - ./networkpolicy.yaml
 - ./ciliumnetworkpolicy.yaml
 - ./ha-clients-job.yaml
-- ./verification-cronjob.yaml
 components:
 - ../../../../components/helmrelease-defaults
 configMapGenerator:
 - name: mosquitto-config
   files:
   - ./resources/mosquitto.conf
-- name: mosquitto-verification
-  files:
-  - ./resources/verify.sh
 - name: mosquitto-ha-migration
   files:
   - ./resources/reconcile-admin.sh

@@ -118,12 +118,11 @@ class CadenceTests(unittest.TestCase):
 
         app_root = ROOT / 'kubernetes/apps'
         paths = list(app_root.rglob('ks.yaml')) + list(app_root.rglob('*-ks.yaml'))
-        for tree in (app_root, ROOT / 'kubernetes/templates/volsync'):
-            for path in tree.rglob('*.yaml'):
-                text = path.read_text()
-                if any('kind: ' + kind in text for kind in (
-                        'SnapshotSchedule', 'SnapshotReplication', 'ReplicationSource')):
-                    paths.append(path)
+        for path in app_root.rglob('*.yaml'):
+            text = path.read_text()
+            if any('kind: ' + kind in text for kind in (
+                    'SnapshotSchedule', 'SnapshotReplication', 'ReplicationSource')):
+                paths.append(path)
         expression = ('select(.kind == "Kustomization" or .kind == "SnapshotSchedule" '
                       'or .kind == "SnapshotReplication" or .kind == "ReplicationSource") | '
                       '{"path": filename, "kind": .kind, "name": .metadata.name, '

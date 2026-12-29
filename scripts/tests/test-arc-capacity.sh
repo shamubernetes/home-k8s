@@ -20,8 +20,9 @@ for set in zoo maudecode; do
   yq '.spec.values' "$app/helmrelease.yaml" > "$tmpdir/values.yaml"
   chart_url=$(yq -r '.spec.url' "$app/ocirepository.yaml")
   chart_version=$(yq -r '.spec.ref.tag' "$app/ocirepository.yaml")
-  helm template "ghar-set-${set}" "$chart_url" --version "$chart_version" \
-    --namespace actions-runner-system -f "$tmpdir/values.yaml" > "$tmpdir/rendered.yaml"
+  scripts/helm-template-retry --output "$tmpdir/rendered.yaml" -- \
+    template "ghar-set-${set}" "$chart_url" --version "$chart_version" \
+    --namespace actions-runner-system -f "$tmpdir/values.yaml"
   SET_NAME="ghar-set-${set}" yq \
     'select(.kind == "AutoscalingRunnerSet" and .metadata.name == strenv(SET_NAME))' \
     "$tmpdir/rendered.yaml" > "$tmpdir/runner-set.yaml"

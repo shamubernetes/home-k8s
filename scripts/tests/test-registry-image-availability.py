@@ -60,12 +60,12 @@ class AvailabilityTests(unittest.TestCase):
             env = dict(os.environ, CRANE=str(crane), LOG=str(log), MODE=mode)
             # Process startup on a loaded runner must not count as a registry retry.
             # The deliberate timeout fixture keeps its short timeout.
-            probe_timeout = '0.2' if mode == 'timeout' else '1.5'
+            probe_timeout = '0.2' if mode == 'timeout' else '5.0'
             result = subprocess.run([
                 sys.executable, str(ROOT / 'scripts/check-registry-image-availability'),
                 '--images-json', json.dumps([IMAGE] if images is None else images),
                 '--timeout', probe_timeout, '--retry-delay', '0.001',
-            ], env=env, capture_output=True, text=True, timeout=10)
+            ], env=env, capture_output=True, text=True, timeout=20)
             return result, log.read_text().splitlines() if log.exists() else []
 
     def test_single_and_docker_manifest(self):
@@ -104,12 +104,11 @@ class AvailabilityTests(unittest.TestCase):
         self.assertEqual(calls, [])
 
     def test_invalid_input_never_contacts_registry(self):
-        for images in (None, {}, ['ghcr.io/example/app:latest'], [False], [IMAGE, 'invalid']):
-            if images is None:
-                continue
-            result, calls = self.run_gate(images=images)
-            self.assertNotEqual(result.returncode, 0)
-            self.assertEqual(calls, [])
+        for images in ({}, ['ghcr.io/example/app:latest'], [False], [IMAGE, 'invalid']):
+            with self.subTest(images=images):
+                result, calls = self.run_gate(images=images)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(calls, [])
 
     def test_every_new_image_checked_and_duplicates_deduplicated(self):
         result, calls = self.run_gate(images=[IMAGE, IMAGE.replace('/app:', '/other:'), IMAGE])

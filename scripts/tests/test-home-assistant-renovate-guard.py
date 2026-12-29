@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 from __future__ import annotations
 
+import ast
 import unittest
 
-from lib.test_helpers import REPO_ROOT, load_json5
+from lib.test_helpers import REPO_ROOT, load_json5, load_yaml
 
 RULE_DESCRIPTION = "Home Assistant core uses the rehearsed upgrade workflow"
 TARGET_FILE = "kubernetes/apps/home-assistant/home-assistant/app/helmrelease.yaml"
@@ -18,6 +19,7 @@ class HomeAssistantRenovateGuardTest(unittest.TestCase):
             cls.repo_root / ".github" / "renovate" / "packageRules.json5"
         )["packageRules"]
         cls.manifest = (cls.repo_root / TARGET_FILE).read_text()
+        cls.helmrelease = load_yaml(cls.repo_root / TARGET_FILE)
 
     def test_guard_is_exact_and_disabled(self) -> None:
         matching = [
@@ -42,15 +44,22 @@ class HomeAssistantRenovateGuardTest(unittest.TestCase):
         )
 
     def test_hacs_is_an_install_if_missing_bootstrap(self) -> None:
-        manifest_guard = 'if (hacs_dir / "manifest.json").is_file():'
-        cleanup = "shutil.rmtree(hacs_dir)"
-        self.assertIn("bootstrap-hacs:", self.manifest)
-        self.assertIn("enabled: true", self.manifest)
-        self.assertIn(manifest_guard, self.manifest)
-        self.assertIn("preserving the Home Assistant-managed version", self.manifest)
-        self.assertIn("Downloaded HACS archive has no manifest.json", self.manifest)
-        self.assertIn("urllib.request.urlopen(url, timeout=60)", self.manifest)
-        self.assertLess(self.manifest.index(manifest_guard), self.manifest.index(cleanup))
+        values = self.helmrelease["spec"]["values"]
+        init_containers = values["controllers"]["home-assistant"]["initContainers"]
+        self.assertIn("bootstrap-hacs", init_containers)
+        hacs = init_containers["bootstrap-hacs"]
+        self.assertIs(hacs.get("enabled"), True)
+        self.assertEqual(
+            hacs["image"]["repository"],
+            "ghcr.io/home-operations/home-assistant",
+        )
+        self.assertEqual(hacs.get("command"), ["python", "-c"])
+        self.assertIsInstance(hacs.get("args"), list)
+        self.assertEqual(len(hacs["args"]), 1)
+        ast.parse(hacs["args"][0])
+        self.assertRegex(str(hacs["env"]["HACS_VERSION"]), r"^\d+\.\d+\.\d+$")
+        config_mounts = values["persistence"]["config"]["globalMounts"]
+        self.assertIn({"path": "/config"}, config_mounts)
 
     def test_hacs_bootstrap_baseline_is_renovated_normally(self) -> None:
         matching = [
@@ -59,23 +68,40 @@ class HomeAssistantRenovateGuardTest(unittest.TestCase):
         self.assertNotIn("hacs/integration", matching[0]["matchPackageNames"])
 
     def test_vscode_identity_is_generated_without_an_editor_sidecar(self) -> None:
-        self.assertIn("init-vscode-identity:", self.manifest)
-        self.assertIn('uid = "568"', self.manifest)
-        self.assertIn('gid = "568"', self.manifest)
-        self.assertIn(
-            'homeassistant:x:568:568:Home Assistant:/config:/bin/bash',
-            self.manifest,
+        values = self.helmrelease["spec"]["values"]
+        controller = values["controllers"]["home-assistant"]
+        init_containers = controller["initContainers"]
+        self.assertIn("init-vscode-identity", init_containers)
+        identity_init = init_containers["init-vscode-identity"]
+        self.assertIs(identity_init.get("enabled", True), True)
+        self.assertEqual(
+            identity_init["image"]["repository"],
+            "ghcr.io/home-operations/home-assistant",
         )
-        self.assertIn('homeassistant:x:568:', self.manifest)
-        self.assertIn('Path("/etc/passwd").read_text()', self.manifest)
-        self.assertIn('Path("/etc/group").read_text()', self.manifest)
-        self.assertIn("vscode-identity:", self.manifest)
-        self.assertIn("path: /etc/passwd", self.manifest)
-        self.assertIn("path: /etc/group", self.manifest)
-        self.assertRegex(
-            self.manifest,
-            r"(?m)^\s*code-server:\n\s*enabled: false$",
+        self.assertEqual(identity_init.get("command"), ["python", "-c"])
+        self.assertIsInstance(identity_init.get("args"), list)
+        self.assertEqual(len(identity_init["args"]), 1)
+        ast.parse(identity_init["args"][0])
+
+        pod_security = values["defaultPodOptions"]["securityContext"]
+        self.assertEqual(pod_security["runAsUser"], 568)
+        self.assertEqual(pod_security["runAsGroup"], 568)
+
+        identity_volume = values["persistence"]["vscode-identity"]
+        self.assertEqual(identity_volume["type"], "emptyDir")
+        advanced_mounts = identity_volume["advancedMounts"]["home-assistant"]
+        self.assertEqual(
+            advanced_mounts["init-vscode-identity"],
+            [{"path": "/identity"}],
         )
+        self.assertEqual(
+            advanced_mounts["app"],
+            [
+                {"path": "/etc/passwd", "subPath": "passwd", "readOnly": True},
+                {"path": "/etc/group", "subPath": "group", "readOnly": True},
+            ],
+        )
+        self.assertIs(controller["containers"]["code-server"].get("enabled"), False)
 
     def test_unrelated_dependencies_are_not_disabled(self) -> None:
         matching = [

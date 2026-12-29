@@ -29,7 +29,7 @@ spec:
               FOLDER: /config
               LABEL: gatus.io/enabled
               NAMESPACE: ALL
-              RESOURCE: both
+              RESOURCE: configmap
               UNIQUE_FILENAMES: true
               METHOD: WATCH
               SCRIPT: /scripts/reload-config.sh

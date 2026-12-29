@@ -30,7 +30,7 @@ spec:
       auto_sign_up: "true"
       role_attribute_strict: "true"
       allow_assign_grafana_admin: "true"
-      role_attribute_path: "contains(sub, 'system:serviceaccount:observability:grafana-operator') && 'GrafanaAdmin' || contains(sub, 'system:serviceaccount:observability:grafana-v5-sa') && 'GrafanaAdmin' || 'None'"
+      role_attribute_path: "sub == 'system:serviceaccount:observability:grafana-operator' && 'GrafanaAdmin' || sub == 'system:serviceaccount:observability:grafana-v5-sa' && 'GrafanaAdmin' || 'None'"
       jwk_set_url: https://kubernetes.default.svc/openid/v1/jwks
       jwk_set_bearer_token_file: /var/run/secrets/kubernetes.io/serviceaccount/token
       tls_client_ca: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt
@@ -75,6 +75,14 @@ spec:
               value: "true"
             - name: GF_INSTALL_PLUGINS_FORCE
               value: "true"
+            securityContext:
+              allowPrivilegeEscalation: false
+              capabilities:
+                drop:
+                - ALL
+              runAsNonRoot: true
+              seccompProfile:
+                type: RuntimeDefault
             volumeMounts:
             - name: grafana-v5-provisioning
               mountPath: /etc/grafana/provisioning/dashboards/kubernetes-sidecar.yaml
@@ -92,7 +100,7 @@ spec:
             - name: FOLDER
               value: /var/lib/grafana/dashboards/dynamic
             - name: RESOURCE
-              value: both
+              value: configmap
             - name: NAMESPACE
               value: ALL
             - name: FOLDER_ANNOTATION

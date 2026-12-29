@@ -23,7 +23,6 @@ spec:
       image:
         repository: ghcr.io/tailscale/k8s-operator
         tag: v1.106.6@sha256:b19cdc26d7e66fad97a70f1c79e332702bb116a835e473705a86a3f58b995580
-        digest: sha256:0851bb0029d3bdf9f94ce94f7f407ab12a5392630effb39a7158d1b63dfcf78a
       hostname: titans-tailscale-operator
       defaultTags:
       - tag:k8s-operator
@@ -37,5 +36,4 @@ spec:
       image:
         repository: ghcr.io/tailscale/tailscale
         tag: v1.106.6@sha256:b6f00ab1c0a8423591e587847c58ac21f64c043fc644a161a7f85791dbd94f45
-        digest: sha256:f35eb2bb8142b452a8f3bd04b163406200c3a28cb11437b539efdec9bad23a9c
       defaultTags: tag:k8s

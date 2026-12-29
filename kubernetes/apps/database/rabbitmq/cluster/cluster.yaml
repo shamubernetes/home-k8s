@@ -3,6 +3,7 @@ kind: RabbitmqCluster
 metadata:
   name: rabbitmq
 spec:
+  image: docker.io/library/rabbitmq:4.2.6-management@sha256:3ab808deef2f6552bc10ede59bdba1437b0d5c778e29d8927c5afbfa2586c22f
   replicas: 1
   resources:
     requests:

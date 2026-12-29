@@ -1,4 +1,5 @@
 providerRegex: ^k8s-(oceanus|tethys|coeus|chronos|rhea)$
 bypassDnsResolution: true
 image:
-  tag: v1.2.15@sha256:6469ef517d2b6d3cb108fce8a913483533a48b1cd78b5d4af307fa09e04a7818
+  repository: ghcr.io/postfinance/kubelet-csr-approver
+  tag: v1.2.16@sha256:3a09df2f9e1e628863fccbe5479e63b11bbc1f411c82134ee975778e1a25b5e6

@@ -74,12 +74,13 @@ class RolloutScopeTests(unittest.TestCase):
 
         platform = classify_changed_files(["kubernetes/apps/database/cloudnative-pg/app/helmrelease.yaml"])
         self.assertTrue(platform.is_live)
-        self.assertTrue(platform.requires_approval)
+        self.assertFalse(platform.requires_approval)
         self.assertFalse(platform.is_namespace_scoped)
 
-        sops = classify_changed_files([".sops.yaml"])
-        self.assertFalse(sops.is_live)
-        self.assertTrue(sops.requires_approval)
+        talos_only = classify_changed_files(["talos/patches/controlplane/apiserver.yaml"])
+        self.assertFalse(talos_only.is_live)
+        self.assertFalse(talos_only.requires_approval)
+        self.assertEqual(talos_only.talos_files, ("talos/patches/controlplane/apiserver.yaml",))
 
         destructive_diff = (
             "diff --git a/kubernetes/apps/tools/demo/app/pvc.yaml b/kubernetes/apps/tools/demo/app/pvc.yaml\n"
@@ -547,13 +548,15 @@ raise SystemExit(2)
                     sha,
                     "--changed-file",
                     "talos/talconfig.yaml",
+                    "--json",
                 ],
                 cwd=temp,
                 env=clean_subprocess_env(bin_dir),
                 text=True,
                 capture_output=True,
             )
-            self.assertEqual(talos_only.returncode, 3)
+            self.assertEqual(talos_only.returncode, 0, talos_only.stderr)
+            self.assertEqual(json.loads(talos_only.stdout)["mode"], "no-flux-changes")
             self.assertIn("task talos:apply", talos_only.stderr)
 
 

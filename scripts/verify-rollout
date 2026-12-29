@@ -694,28 +694,27 @@ def main(argv: list[str] | None = None) -> int:
             changed_files = get_changed_files_for_commit(args.commit, repo_root, git_bin)
 
         classification = classify_changed_files(changed_files) if changed_files else None
+        if classification is not None and classification.talos_files and not args.allow_talos_notice:
+            talos_list = ", ".join(classification.talos_files)
+            print(
+                f"verify-rollout: note: commit touches Talos config ({talos_list}); "
+                "Flux does not apply Talos machine configs. Run task talos:diff, "
+                "task talos:apply, and task talos:health separately when applying node updates.",
+                file=sys.stderr,
+            )
+
         if classification is not None and not classification.is_live and not args.app:
             payload = {
-                "mode": "no-live-changes",
+                "mode": "no-flux-changes" if classification.talos_files else "no-live-changes",
                 "commit": args.commit,
+                "talosFiles": list(classification.talos_files),
                 "kustomizations": [],
             }
             if args.json:
                 print(json.dumps(payload, indent=2))
             else:
-                print(f"verify-rollout: commit {args.commit or '<unpinned>'} has no live Kubernetes/Talos changes")
+                print(f"verify-rollout: commit {args.commit or '<unpinned>'} has no live Flux changes")
             return 0
-
-        if classification is not None and classification.talos_files and not args.allow_talos_notice:
-            talos_list = ", ".join(classification.talos_files)
-            print(
-                f"verify-rollout: commit touches Talos config ({talos_list}); "
-                "Flux does not apply Talos machine configs. Run task talos:diff, "
-                "task talos:apply, and task talos:health manually.",
-                file=sys.stderr,
-            )
-            if not any(p.startswith("kubernetes/") for p in classification.live_files) and not args.app:
-                return 3
 
         targets = discover_kustomization_targets(
             changed_files,

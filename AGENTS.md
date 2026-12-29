@@ -223,13 +223,14 @@ explicit owner instruction may change this capacity requirement.
 ## Unattended Ticket Delivery & Safety Contract
 
 Read `docs/agent-operations.md` before executing unattended or live-affecting tickets.
-Every live change follows one fail-closed delivery path:
+All non-destructive GitOps changes for an assigned ticket or Forge run are **pre-authorized for unattended delivery** through `scripts/pr-deliver <pr> --merge` — do not pause to ask the owner for merge permission on non-destructive workload or platform PRs.
 
-- **Approval gates (`scripts/lib/rollout_scope.py`):**
-  - Non-live changes (`docs/`, `scripts/`, `.github/`, `.taskfiles/`, `AGENTS.md`) need no maintenance window or Flux wait.
-  - Ordinary workload apps (`kubernetes/apps/{arrs,games,home-assistant,iot,media,services,tools}/<app>/...`) without destructive storage, backup, or prune-protection removals may be delivered unattended with `scripts/pr-deliver <pr> --merge`.
-  - High-risk changes (`talos/`, `kubernetes/bootstrap/`, `kubernetes/flux/`, `kubernetes/components/`, `kubernetes/templates/`, `kubernetes/apps/kustomization.yaml`, `namespace.yaml`, platform categories such as `database`, `network`, `rook-ceph`, `security`, `flux-system`, `kube-system`, `observability`, `.sops.yaml`, or removals of `kustomize.toolkit.fluxcd.io/prune: disabled` or stateful/backup kinds) fail closed in `scripts/pr-deliver` until the owner explicitly approves and `--approve-high-risk` is passed.
-- **No async auto-merge on live PRs:** Never use `gh pr merge --auto` or `scripts/pr-deliver --auto` for PRs touching `kubernetes/` or `talos/`.
+- **Maintenance scoping & approval gates (`scripts/lib/rollout_scope.py`):**
+  - Non-live changes (`docs/`, `scripts/`, `.github/`, `.taskfiles/`, `AGENTS.md`, or `talos/`-only Git patches not applied by Flux) need no Flux maintenance window or rollout wait.
+  - Ordinary workload apps (`kubernetes/apps/{arrs,games,home-assistant,iot,media,services,tools}/<app>/...`) automatically run under a bounded 30-minute **namespace-scoped** maintenance window (`--scope-file`).
+  - Platform and shared GitOps changes (`database`, `network`, `rook-ceph`, `security`, `flux-system`, `kube-system`, `observability`, `external-secrets`, `actions-runner-system`, `kubernetes/flux/`, `kubernetes/templates/`, `kubernetes/components/`, `namespace.yaml`, etc.) are pre-authorized and automatically run under a bounded 30-minute **cluster-wide** maintenance window.
+  - **Only destructive data-loss or host-mutating operations require explicit owner approval:** diffs removing `kustomize.toolkit.fluxcd.io/prune: disabled` or stateful/backup resource kinds (`PersistentVolumeClaim`, `ObjectBucketClaim`, `ReplicationSource`, `BackupPolicy`, `Database`, `MariaDB`) fail closed in `scripts/pr-deliver` until the owner approves and `--approve-destructive` is passed; live `task talos:apply` / `talosctl apply-config` / node reboots also require explicit owner approval.
+- **No async auto-merge on live PRs:** Never use `gh pr merge --auto` or `scripts/pr-deliver --auto` for PRs touching `kubernetes/`.
 - **Merging is not completion:** Do not close a tracker ticket or end the merge turn until `scripts/pr-deliver <pr> --merge` (or `scripts/verify-rollout --commit <merge-sha>` plus `scripts/cluster-maintenance end`) proves exact-revision Flux convergence, healthy child workloads, clean Alertmanager state, and any required functional check.
 
 ## Cluster Maintenance Windows
@@ -406,7 +407,7 @@ task kubernetes:new-app category=tools app=example args="--image docker.io/libra
 For focused YAML validation, `scripts/validate-yaml` automatically recognizes a single `kubernetes/apps/<category>/<app>` root and runs the canonical `scripts/validate-app --offline` workflow. This avoids reading whichever Kubernetes context happens to be active. Set `VALIDATE_YAML_APP_MODE=online` only when cluster-backed substitution and server-side dry-run are intentional. Exit code `201` from yayamlls is explained as a schema failure or unsupported schema instead of being returned without context.
 
 
-For PR delivery, use `scripts/pr-deliver <pr> [--repo owner/name] [--merge]`. It keeps one watcher per repository/PR, follows a changed head SHA instead of reporting stale checks, enforces high-risk approval gates (`--approve-high-risk` required for platform, Talos, or destructive changes), refuses `--auto` on live PRs, and for live `--merge` automatically opens a bounded 30-minute `cluster-maintenance` window (namespace-scoped when confined to workload apps, with an isolated per-PR `MAINTENANCE_STATE_FILE`), merges with `--match-head-commit`, verifies exact-revision Flux convergence and child workload health via `scripts/verify-rollout --commit <merge-sha>`, and closes the silence through `scripts/cluster-maintenance end` (confirming Alertmanager is clean).
+For PR delivery, use `scripts/pr-deliver <pr> [--repo owner/name] [--merge]`. It keeps one watcher per repository/PR, follows a changed head SHA instead of reporting stale checks, gates destructive storage/backup/prune-protection removals (`--approve-destructive`), refuses `--auto` on live Flux PRs, and for live `--merge` automatically opens a bounded 30-minute `cluster-maintenance` window (namespace-scoped for ordinary workload apps, cluster-wide for platform/shared changes, always with an isolated per-PR `MAINTENANCE_STATE_FILE`), merges with `--match-head-commit`, verifies exact-revision Flux convergence and child workload health via `scripts/verify-rollout --commit <merge-sha>`, and closes the silence through `scripts/cluster-maintenance end` (confirming Alertmanager is clean).
 
 To verify a merged commit directly without forcing Flux reconciliation:
 

@@ -53,9 +53,11 @@ def parser() -> argparse.ArgumentParser:
     value.add_argument("--verify-timeout", type=int, default=900)
     value.add_argument("--keep-branch", action="store_true")
     value.add_argument(
+        "--approve-destructive",
         "--approve-high-risk",
+        dest="approve_destructive",
         action="store_true",
-        help="acknowledge explicit owner approval for platform/Talos/destructive changes",
+        help="acknowledge explicit owner approval for destructive storage, backup, or prune-protection removals",
     )
     value.add_argument(
         "--maintenance-duration",
@@ -354,14 +356,14 @@ def main(argv: list[str] | None = None) -> int:
 
         classification = classify_changed_files(changed_files, diff_text=diff_text)
 
-        if classification.requires_approval and not args.approve_high_risk:
+        if classification.requires_approval and not args.approve_destructive:
             print(
-                f"pr-deliver: refusing unattended merge of {repo}#{pr_number}; high-risk changes require owner approval:",
+                f"pr-deliver: refusing unattended merge of {repo}#{pr_number}; destructive removals require owner approval:",
                 file=sys.stderr,
             )
             for reason in classification.high_risk_reasons:
                 print(f"  - {reason}", file=sys.stderr)
-            print("Re-run with --approve-high-risk after explicit owner approval.", file=sys.stderr)
+            print("Re-run with --approve-destructive after explicit owner approval.", file=sys.stderr)
             return 3
 
         if args.auto:
@@ -409,8 +411,13 @@ def main(argv: list[str] | None = None) -> int:
             except RuntimeError as exc:
                 print(f"pr-deliver: {exc}", file=sys.stderr)
                 return 1
+            note = (
+                "no live Flux changes; Talos machine configs are applied separately via task talos:apply"
+                if classification.talos_files
+                else "no live cluster changes; maintenance skipped"
+            )
             print(
-                f"merged {repo}#{pr_number} at {merge_sha[:12]} (no live cluster changes; maintenance skipped)",
+                f"merged {repo}#{pr_number} at {merge_sha[:12]} ({note})",
                 flush=True,
             )
             return 0

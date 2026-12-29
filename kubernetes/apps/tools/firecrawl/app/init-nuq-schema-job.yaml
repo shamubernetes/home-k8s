@@ -6,10 +6,18 @@ metadata:
   annotations:
     kustomize.toolkit.fluxcd.io/force: enabled
 spec:
+  ttlSecondsAfterFinished: 600
   backoffLimit: 6
   template:
     spec:
       restartPolicy: OnFailure
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
       containers:
       - name: init-nuq-schema
         image: docker.io/library/postgres:17-alpine@sha256:7456ef82e5f5bc43d997f4781bbd7c0d6389bff397564649a356e206ba473aee
@@ -18,8 +26,32 @@ spec:
             name: firecrawl-secret
         command:
         - /bin/sh
-        - -ec
-        - psql "$NUQ_DATABASE_URL" -v ON_ERROR_STOP=1 -f /schema/nuq-schema.sql
+        - -ecu
+        - |
+          attempt=0
+          max_attempts=30
+          until PGCONNECT_TIMEOUT=5 psql -X "$NUQ_DATABASE_URL" -v ON_ERROR_STOP=1 -tAc 'SELECT 1' >/dev/null; do
+            attempt=$((attempt + 1))
+            if [ "$attempt" -ge "$max_attempts" ]; then
+              echo "Timed out waiting for firecrawl_nuq database after $max_attempts attempts" >&2
+              exit 1
+            fi
+            echo "Waiting for firecrawl_nuq database ($attempt/$max_attempts)..." >&2
+            sleep 5
+          done
+          exec psql -X "$NUQ_DATABASE_URL" -v ON_ERROR_STOP=1 -f /schema/nuq-schema.sql
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop:
+            - ALL
+        resources:
+          requests:
+            cpu: 10m
+            memory: 32Mi
+          limits:
+            memory: 128Mi
         volumeMounts:
         - name: schema
           mountPath: /schema

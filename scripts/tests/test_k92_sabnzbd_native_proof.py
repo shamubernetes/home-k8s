@@ -6,7 +6,7 @@ import sqlite3
 import tempfile
 import unittest
 
-from lib.test_helpers import REPO_ROOT, load_script_module
+from lib.test_helpers import REPO_ROOT, load_script_module, load_yaml_docs
 
 ROOT = REPO_ROOT
 APP = ROOT / 'kubernetes/apps/arrs/sabnzbd/qualification'
@@ -63,15 +63,23 @@ class NativeProofTests(unittest.TestCase):
                 native.db_digest(path)
 
     def test_manifest_has_no_production_or_credentials(self):
-        text = (APP / 'native-proof.yaml').read_text()
-        for required in ('automountServiceAccountToken: false', 'readOnlyRootFilesystem: true',
-                         'policyTypes: [Ingress, Egress]', 'ingress: []', 'egress: []',
-                         'claimName: sabnzbd-k92-d-20261020-nas',
-                         'claimName: sabnzbd-k92-d-20261020-r2'):
-            self.assertIn(required, text)
-        for forbidden in ('secretKeyRef', 'secretRef', 'fsGroup:', 'claimName: sabnzbd\n',
-                          'hostNetwork', 'privileged: true'):
+        manifest_path = APP / 'effective-native-proof.yaml'
+        text = manifest_path.read_text()
+        docs = load_yaml_docs(manifest_path)
+        job = next(d for d in docs if d['kind'] == 'Job')
+        pod = job['spec']['template']['spec']
+        self.assertFalse(pod['automountServiceAccountToken'])
+        self.assertTrue(pod['containers'][0]['securityContext']['readOnlyRootFilesystem'])
+        claims = {v['persistentVolumeClaim']['claimName'] for v in pod['volumes'] if 'persistentVolumeClaim' in v}
+        self.assertEqual(claims, {'sabnzbd-k92-effective-v3-nas', 'sabnzbd-k92-effective-v3-r2'})
+        netpol = next(d for d in docs if d['kind'] == 'NetworkPolicy')
+        self.assertEqual(netpol['spec']['policyTypes'], ['Ingress', 'Egress'])
+        self.assertEqual(netpol['spec']['ingress'], [])
+        self.assertEqual(netpol['spec']['egress'], [])
+        for forbidden in ('secretKeyRef', 'secretRef', 'fsGroup', 'hostNetwork'):
             self.assertNotIn(forbidden, text)
+        self.assertFalse(pod['containers'][0]['securityContext'].get('privileged', False))
+        self.assertNotIn('sabnzbd', claims)
         source = (APP / 'native-proof.py').read_text()
         self.assertIn("'--pause'", source)
         self.assertIn("'retirementAllowed': False", source)

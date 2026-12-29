@@ -11,7 +11,7 @@ graph TB
         Helm charts via chartRef
         (app-template, flux-operator, etc.)`"]
         HelmRepos["`**Shared HelmRepositories**
-        (bjw-s, minecraft-server-charts)`"]
+        (bjw-s)`"]
     end
 
     %% Root Kustomizations Layer
@@ -234,7 +234,7 @@ graph TB
 
 - **GitRepository** (`home-kubernetes`) - Main GitOps repository
 - **App-local OCIRepositories** - Per-app OCI Helm chart sources referenced by `HelmRelease.spec.chartRef`
-- **Shared HelmRepositories** - Remaining HTTP Helm chart sources (`bjw-s`, `minecraft-server-charts`)
+- **Shared HelmRepositories** - Remaining HTTP Helm chart sources (`bjw-s`)
 
 ### Level 2: Root Kustomizations & Flux Self-Management
 

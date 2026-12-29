@@ -11,17 +11,9 @@ resources:
   - restore-nas-v2.yaml
   - original-r2-v2.yaml
   - restore-r2-v2.yaml
-  - native-proof-job.yaml
 components:
   - ../../../../components/kopiur-secrets
   - ../../../../components/kopiur-repositories
 patches:
   - path: ./externalsecret-patch.yaml
   - path: ./repositories-patch.yaml
-configMapGenerator:
-  - name: adguard-home-k92-native-proof
-    files:
-      - native-proof.py
-    options:
-      annotations:
-        reloader.stakater.com/ignore: "true"

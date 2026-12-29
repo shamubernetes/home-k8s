@@ -22,9 +22,9 @@ spec:
             image:
               repository: ghcr.io/home-operations/postgres-init
               tag: 17.6.0@sha256:86a1992d46273c58fd4ad95b626081dfaabfe16bd56944675169e406d1a660dd
-            envFrom: &envFrom
+            envFrom:
             - secretRef:
-                name: bazarr-secret
+                name: bazarr-db-init-secret
         containers:
           app:
             image:
@@ -32,7 +32,9 @@ spec:
               tag: 1.6.3@sha256:5afbb62d26aab61e98f0e238176d0d0e06618c17f48e02a7c201262de2bfe1a9
             env:
               TZ: America/New_York
-            envFrom: *envFrom
+            envFrom:
+            - secretRef:
+                name: bazarr-secret
             probes:
               liveness: &probes
                 enabled: true

@@ -21,15 +21,17 @@ spec:
             image:
               repository: ghcr.io/home-operations/postgres-init
               tag: 17.6.0@sha256:86a1992d46273c58fd4ad95b626081dfaabfe16bd56944675169e406d1a660dd
-            envFrom: &envFrom
+            envFrom:
             - secretRef:
-                name: renovate-secret
+                name: renovate-db-init-secret
         containers:
           app:
             image:
               repository: ghcr.io/mend/renovate-ce
               tag: '16.1.0-full@sha256:f588b1d6325d97974ffe97ab33855dd2dcefb62c73a52e90a1aba88dc6a1a9e5'
-            envFrom: *envFrom
+            envFrom:
+            - secretRef:
+                name: renovate-secret
             env:
               TZ: ${TIMEZONE}
               MEND_RNV_SERVER_PORT: &port 8080

@@ -17,9 +17,9 @@ spec:
             image:
               repository: ghcr.io/home-operations/postgres-init
               tag: 17.6.0@sha256:86a1992d46273c58fd4ad95b626081dfaabfe16bd56944675169e406d1a660dd
-            envFrom: &envFrom
+            envFrom:
             - secretRef:
-                name: tracearr-secret
+                name: tracearr-db-init-secret
         containers:
           app:
             image:
@@ -31,7 +31,9 @@ spec:
               HOST: "0.0.0.0"
               NODE_ENV: production
               PORT: &port 3000
-            envFrom: *envFrom
+            envFrom:
+            - secretRef:
+                name: tracearr-secret
             probes:
               liveness: &probes
                 enabled: true

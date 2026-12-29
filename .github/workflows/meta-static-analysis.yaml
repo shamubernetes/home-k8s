@@ -152,6 +152,7 @@ jobs:
       run: |
         python scripts/tests/test-ci-test-discovery.py
         python scripts/tests/test-yaml-schema-headers.py
+        python scripts/tests/test-postgres-superuser-secret-isolation.py
         python scripts/tests/test_backup_cadence.py
         python scripts/tests/test-cluster-maintenance.py
         python scripts/tests/test-github-labels.py

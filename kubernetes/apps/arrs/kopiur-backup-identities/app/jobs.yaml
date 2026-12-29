@@ -64,12 +64,12 @@ spec:
         - name: PGPASSWORD
           valueFrom:
             secretKeyRef:
-              name: bazarr-secret
+              name: bazarr-db-init-secret
               key: INIT_POSTGRES_SUPER_PASS
         - name: APPLICATION_OWNER
           valueFrom:
             secretKeyRef:
-              name: bazarr-secret
+              name: bazarr-db-init-secret
               key: INIT_POSTGRES_USER
         - name: BACKUP_USER
           valueFrom:
@@ -179,12 +179,12 @@ spec:
         - name: PGPASSWORD
           valueFrom:
             secretKeyRef:
-              name: radarr-secret
+              name: radarr-db-init-secret
               key: INIT_POSTGRES_SUPER_PASS
         - name: APPLICATION_OWNER
           valueFrom:
             secretKeyRef:
-              name: radarr-secret
+              name: radarr-db-init-secret
               key: INIT_POSTGRES_USER
         - name: BACKUP_USER
           valueFrom:
@@ -294,12 +294,12 @@ spec:
         - name: PGPASSWORD
           valueFrom:
             secretKeyRef:
-              name: radarr-3d-secret
+              name: radarr-3d-db-init-secret
               key: INIT_POSTGRES_SUPER_PASS
         - name: APPLICATION_OWNER
           valueFrom:
             secretKeyRef:
-              name: radarr-3d-secret
+              name: radarr-3d-db-init-secret
               key: INIT_POSTGRES_USER
         - name: BACKUP_USER
           valueFrom:
@@ -409,12 +409,12 @@ spec:
         - name: PGPASSWORD
           valueFrom:
             secretKeyRef:
-              name: sonarr-secret
+              name: sonarr-db-init-secret
               key: INIT_POSTGRES_SUPER_PASS
         - name: APPLICATION_OWNER
           valueFrom:
             secretKeyRef:
-              name: sonarr-secret
+              name: sonarr-db-init-secret
               key: INIT_POSTGRES_USER
         - name: BACKUP_USER
           valueFrom:
@@ -524,12 +524,12 @@ spec:
         - name: PGPASSWORD
           valueFrom:
             secretKeyRef:
-              name: whisparr-secret
+              name: whisparr-db-init-secret
               key: INIT_POSTGRES_SUPER_PASS
         - name: APPLICATION_OWNER
           valueFrom:
             secretKeyRef:
-              name: whisparr-secret
+              name: whisparr-db-init-secret
               key: INIT_POSTGRES_USER
         - name: BACKUP_USER
           valueFrom:

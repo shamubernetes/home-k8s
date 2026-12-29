@@ -113,6 +113,13 @@ Each app follows: `kubernetes/apps/<category>/<app>/app/`
 - `games` - game servers and game-specific routers
 - `security` - identity, auth, policy, and security services
 
+Intentional legacy placements (keep in place; do not relocate live workloads during routine changes):
+
+- `volsync-system/snapshot-controller` - CSI `VolumeSnapshot` controller kept in the legacy `volsync-system` namespace after VolSync's retirement
+- `adguard-home` - DNS server in its own top-level `adguard-home` namespace rather than `network` (referenced by Cilium BGP advertisement, Envoy Gateway certificate reflection, and Kopiur policies)
+- `tools/reflector` - cluster-wide Secret/ConfigMap reflector controller kept in `tools`
+- `tools/garage` - external Garage S3/admin `Service`/`EndpointSlice`/`HTTPRoute` proxy resources kept in `tools`
+
 ## Tooling and Python
 
 - Use the tools declared in `.mise.toml` for this repo: `kubectl`, `sops`, `age`, `task`, `flux2`, `talhelper`, `talosctl`, `krew`, Renovate, `yayamlls`, and Python.
@@ -178,10 +185,9 @@ Prefer existing shared data platforms before adding embedded sidecars or app-loc
 
 ### MariaDB/MySQL
 
-- Use the MariaDB Operator in the `database` namespace for MariaDB/MySQL-compatible apps.
-- Prefer operator-managed app-specific MariaDB resources through GitOps over embedded database sidecars.
-- Use `ceph-block` storage unless the app has a documented reason to use a different storage backend.
-- Only use same-pod database sidecars for small apps when no suitable shared/operator path exists, and document why.
+- No shared MariaDB/MySQL service is deployed in `database`; prefer shared CloudNativePG/PostgreSQL 17 for relational databases whenever an app supports PostgreSQL.
+- If a small app strictly requires MariaDB/MySQL and cannot use PostgreSQL, an embedded same-pod sidecar on `ceph-block` storage is an explicit exception that must be documented along with its backup contract.
+- Documented legacy exception: `media/grimmory` runs an embedded `linuxserver/mariadb` sidecar on its `ceph-block` config PVC, backed up via its logical runtime capture contract (`kubernetes/apps/media/grimmory/app/backup.sh`).
 
 ### Redis-compatible cache/queue
 

@@ -5,10 +5,12 @@ usage() {
   cat <<'USAGE'
 Usage: scripts/resolve-helmrelease-values [--offline] <manifests.yaml> <release-name> <namespace> <output.yaml>
 
-Merges HelmRelease spec.valuesFrom entries in Flux order, followed by
-spec.values. In offline mode every required ConfigMap or Secret must be present
-in the rendered manifest context. Online mode fetches missing resources from
-the cluster namespace.
+Merges HelmRelease values using Flux v2 helm-controller precedence
+(fluxcd/pkg/chartutil.ChartValuesFromReferences): whole-file spec.valuesFrom
+entries in declared order, then inline spec.values, then targetPath
+spec.valuesFrom entries in declared order. In offline mode every required
+ConfigMap or Secret must be present in the rendered manifest context. Online
+mode fetches missing or SOPS-encrypted resources from the cluster namespace.
 USAGE
 }
 
@@ -60,6 +62,21 @@ if [[ $hr_count != 1 ]]; then
   exit 1
 fi
 
+fetch_cluster_resource() {
+  local kind=$1 target_ns=$2 res_name=$3 dest=$4 err_file=$5 is_optional=$6
+  if kubectl -n "$target_ns" get "$kind" "$res_name" -o yaml > "$dest" 2> "$err_file"; then
+    return 0
+  fi
+  if [[ $is_optional == true ]] && grep -Fq '(NotFound)' "$err_file"; then
+    return 2
+  fi
+  printf 'failed to read valuesFrom %s %s/%s:\n' "$kind" "$target_ns" "$res_name" >&2
+  while IFS= read -r line; do
+    printf '  %s\n' "$line" >&2
+  done < "$err_file"
+  exit 1
+}
+
 printf '{}\n' > "$output"
 target_assignments=()
 ref_count=$(yq -r '.spec.valuesFrom // [] | length' "$hr")
@@ -103,17 +120,15 @@ while (( ref_idx < ref_count )); do
 
   if [[ $count == 0 && $offline == false ]]; then
     kubectl_error="${tmpdir}/kubectl-${ref_idx}.err"
-    if kubectl -n "$namespace" get "$kind" "$name" -o yaml > "$resource" 2> "$kubectl_error"; then
+    fetch_status=0
+    fetch_cluster_resource "$kind" "$namespace" "$name" "$resource" "$kubectl_error" "$optional" || fetch_status=$?
+    if [[ $fetch_status == 0 ]]; then
       count=1
-    elif [[ $optional == true ]] && grep -Fq '(NotFound)' "$kubectl_error"; then
+    elif [[ $fetch_status == 2 ]]; then
       ref_idx=$((ref_idx + 1))
       continue
     else
-      printf 'failed to read valuesFrom %s %s/%s:\n' "$kind" "$namespace" "$name" >&2
-      while IFS= read -r line; do
-        printf '  %s\n' "$line" >&2
-      done < "$kubectl_error"
-      exit 1
+      exit "$fetch_status"
     fi
   fi
   if [[ $count == 0 && $optional == true ]]; then
@@ -137,7 +152,15 @@ while (( ref_idx < ref_count )); do
         printf 'offline validation cannot resolve encrypted Secret %s/%s\n' "$namespace" "$name" >&2
         exit 1
       fi
-      kubectl -n "$namespace" get secret "$name" -o yaml > "$resource"
+      kubectl_error="${tmpdir}/kubectl-sops-${ref_idx}.err"
+      fetch_status=0
+      fetch_cluster_resource Secret "$namespace" "$name" "$resource" "$kubectl_error" "$optional" || fetch_status=$?
+      if [[ $fetch_status == 2 ]]; then
+        ref_idx=$((ref_idx + 1))
+        continue
+      elif [[ $fetch_status != 0 ]]; then
+        exit "$fetch_status"
+      fi
     fi
     if VALUE_KEY="$key" yq -e '.stringData[strenv(VALUE_KEY)] != null' "$resource" >/dev/null 2>&1; then
       VALUE_KEY="$key" yq -er '.stringData[strenv(VALUE_KEY)]' "$resource" > "$raw"
@@ -302,7 +325,7 @@ yq '.spec.values // {}' "$hr" > "$inline"
 yq eval-all 'select(fileIndex == 0) * select(fileIndex == 1)' "$output" "$inline" > "$merged"
 mv "$merged" "$output"
 
-for assignment in "${target_assignments[@]}"; do
+for assignment in ${target_assignments[@]+"${target_assignments[@]}"}; do
   ASSIGNMENT_FILE="$assignment" yq \
     'setpath(load(strenv(ASSIGNMENT_FILE)).path; load(strenv(ASSIGNMENT_FILE)).value)' \
     "$output" > "$merged"

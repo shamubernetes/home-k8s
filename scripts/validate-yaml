@@ -51,7 +51,7 @@ if [[ $# -eq 1 ]]; then
       else
         printf '==> detected GitOps app %s/%s; using scripts/validate-app\n' "$category" "$app" >&2
       fi
-      exec "$validate_app" "${app_args[@]}" "${category}/${app}"
+      exec "$validate_app" ${app_args[@]+"${app_args[@]}"} "${category}/${app}"
     fi
   fi
 fi

@@ -39,12 +39,6 @@
       enabled: false,
     },
     {
-      description: "Homebrew Actions uses a custom CalVer manager",
-      matchManagers: ["github-actions"],
-      matchPackageNames: ["Homebrew/actions"],
-      enabled: false,
-    },
-    {
       description: "GitHub Actions Python versions are not digest-pinnable",
       matchManagers: ["github-actions"],
       matchPackageNames: ["actions/python-versions"],

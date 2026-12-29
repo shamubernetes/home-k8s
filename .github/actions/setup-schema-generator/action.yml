@@ -1,0 +1,20 @@
+# yaml-language-server: $schema=https://json.schemastore.org/github-action.json
+name: Setup Schema Generator
+description: Install Python and the pinned openapi2jsonschema2 CLI.
+
+runs:
+  using: composite
+  steps:
+  - name: Setup Python
+    uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+    with:
+      python-version: "3.15"
+
+  - name: Install schema generator
+    shell: bash
+    env:
+      # renovate: datasource=pypi depName=openapi2jsonschema2
+      SCHEMA_GENERATOR_VERSION: 1.1.37
+    run: |
+      set -euo pipefail
+      python -m pip install "openapi2jsonschema2==${SCHEMA_GENERATOR_VERSION}"

@@ -146,11 +146,9 @@ jobs:
 
     - name: Setup Flate
       if: steps.scope.outputs.applicable == 'true'
-      uses: home-operations/flate/action@90cd40f400e6c81eda8aaac2be9766e9181790fc # v0.8.3
+      uses: ./trusted/.github/actions/setup-flate
       with:
-        base: ""
-        cache: true
-        version: 0.6.5
+        mise-config: trusted/.mise.toml
 
     - name: Render base and head image inventories
       if: steps.scope.outputs.applicable == 'true'

@@ -34,16 +34,18 @@ class RenovateCIQuotaHardeningTests(unittest.TestCase):
         blocks = []
         for workflow in sorted(WORKFLOWS.glob("*.yaml")):
             text = workflow.read_text()
-            blocks.extend(
-                re.findall(
-                    r"uses: jdx/mise-action@[^\n]+\n(?P<block>(?:\s{6,}.*\n)*)",
-                    text,
-                )
-            )
+            for block in re.findall(
+                r"uses: jdx/mise-action@[^\n]+\n(?P<block>(?:\s{6,}.*\n)*)",
+                text,
+            ):
+                blocks.append((workflow.name, block))
         self.assertTrue(blocks)
-        for block in blocks:
-            with self.subTest(block=block):
-                self.assertIn("cache: true", block)
+        for workflow_name, block in blocks:
+            with self.subTest(workflow=workflow_name, block=block):
+                if workflow_name == "publish-schemas.yaml":
+                    self.assertIn("cache: false", block)
+                else:
+                    self.assertIn("cache: true", block)
                 self.assertIn("fetch_from_github: false", block)
 
     def test_mise_lock_is_enforced(self) -> None:

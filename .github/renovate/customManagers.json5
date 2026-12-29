@@ -2,19 +2,6 @@
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "customManagers": [
     {
-      customType: "regex",
-      description: "Track Homebrew setup action CalVer releases",
-      managerFilePatterns: ["/^\\.github/workflows/publish-schemas\\.yaml$/"],
-      matchStrings: [
-        "uses: Homebrew/actions/setup-homebrew@(?<currentDigest>[a-f0-9]{40}) # (?<currentValue>\\S+)",
-      ],
-      autoReplaceStringTemplate: "uses: Homebrew/actions/setup-homebrew@{{newDigest}} # {{newValue}}",
-      datasourceTemplate: "github-tags",
-      depNameTemplate: "Homebrew/actions",
-      packageNameTemplate: "Homebrew/actions",
-      versioningTemplate: "loose",
-    },
-    {
       "customType": "regex",
       "description": ["Process Grafana dashboards"],
       "managerFilePatterns": [
@@ -45,7 +32,7 @@
       managerFilePatterns: [
         "/\\.env(?:\\.j2)?$/",
         "/\\.sh(?:\\.j2)?$/",
-        "/\\.yaml(?:\\.j2)?$/",
+        "/\\.ya?ml(?:\\.j2)?$/",
       ],
       matchStrings: [
         // # renovate: datasource=github-releases depName=foo/bar

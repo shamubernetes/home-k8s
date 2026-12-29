@@ -8,6 +8,7 @@ on:
   push:
     branches: ["main"]
     paths:
+    - ".github/actions/**"
     - ".github/workflows/**"
     - ".mise.toml"
     - "scripts/**"
@@ -125,10 +126,10 @@ jobs:
         fetch_from_github: false
 
     - name: Log in to GHCR for private chart validation
-      env:
-        GHCR_TOKEN: ${{ secrets.GHCR_READ_TOKEN }}
-        GHCR_USERNAME: ${{ vars.GHCR_READ_USERNAME }}
-      run: printf '%s' "$GHCR_TOKEN" | helm registry login ghcr.io --username "$GHCR_USERNAME" --password-stdin
+      uses: ./.github/actions/helm-ghcr-login
+      with:
+        username: ${{ vars.GHCR_READ_USERNAME }}
+        token: ${{ secrets.GHCR_READ_TOKEN }}
 
     - name: Test Tuppr Ceph alerts against the rendered chart
       run: |
@@ -242,10 +243,10 @@ jobs:
         fetch_from_github: false
 
     - name: Log in to GHCR for private chart rendering
-      env:
-        GHCR_TOKEN: ${{ secrets.GHCR_READ_TOKEN }}
-        GHCR_USERNAME: ${{ vars.GHCR_READ_USERNAME }}
-      run: printf '%s' "$GHCR_TOKEN" | helm registry login ghcr.io --username "$GHCR_USERNAME" --password-stdin
+      uses: ./.github/actions/helm-ghcr-login
+      with:
+        username: ${{ vars.GHCR_READ_USERNAME }}
+        token: ${{ secrets.GHCR_READ_TOKEN }}
 
     - name: Check rendered workload images
       env:

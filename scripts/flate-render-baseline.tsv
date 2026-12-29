@@ -1,6 +1,6 @@
-failed	HelmRelease	iot/zoo-fleet	secret iot/ghcr-pull-secret not found
-failed	HelmRelease	services/zoo-operator	secret services/ghcr-pull-secret not found
-failed	HelmRelease	tools/firecrawl	secret tools/ghcr-pull-secret not found
+blocked	HelmRelease	iot/zoo-fleet	blocked by iot/zoo-fleet
+blocked	HelmRelease	services/zoo-operator	blocked by services/zoo-operator
+blocked	HelmRelease	tools/firecrawl	blocked by tools/firecrawl
 failed	OCIRepository	iot/zoo-fleet	secret iot/ghcr-pull-secret not found
 failed	OCIRepository	services/zoo-operator	secret services/ghcr-pull-secret not found
 failed	OCIRepository	tools/firecrawl	secret tools/ghcr-pull-secret not found

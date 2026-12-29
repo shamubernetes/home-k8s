@@ -1,6 +1,4 @@
 # Explicit legacy exceptions for Helm-rendered workload images that are not yet digest pinned.
 # app-directory<TAB>rendered-image
 # New entries are not accepted by default. Prefer chart values that pin the image digest.
-actions-runner-system/ghar-scale-set/arc-maudecode	docker:dind
-actions-runner-system/ghar-scale-set/arc-zoo	docker:dind
 observability/kuberhealthy/app	docker.io/kuberhealthy/kuberhealthy:v2.8.0-rc2

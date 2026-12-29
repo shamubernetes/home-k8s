@@ -20,6 +20,7 @@ apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
 - bjw-s.yaml
+- other.yaml
 YAML
 cat > "${fixture}/kubernetes/flux/repositories/helm/bjw-s.yaml" <<'YAML'
 apiVersion: source.toolkit.fluxcd.io/v1
@@ -29,6 +30,15 @@ metadata:
   namespace: flux-system
 spec:
   url: https://example.invalid/charts
+YAML
+cat > "${fixture}/kubernetes/flux/repositories/helm/other.yaml" <<'YAML'
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: HelmRepository
+metadata:
+  name: other
+  namespace: flux-system
+spec:
+  url: https://other.example.invalid/charts
 YAML
 cat > "${fixture}/kubernetes/apps/media/pasta/app/kustomization.yaml" <<'YAML'
 apiVersion: kustomize.config.k8s.io/v1beta1

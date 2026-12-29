@@ -72,7 +72,13 @@ class CadenceTests(unittest.TestCase):
         self.assertEqual(owner['spec']['deletionPolicy'], 'Orphan')
         root, = yaml_json('.', [app / 'backups/kustomization.yaml'])
         self.assertEqual(set(root['resources']), {'./kopiur-rollback-original.yaml', './kopiur-original-nas-restore.yaml', './kopiur-original-r2-restore.yaml', './kopiur-native-consumers.yaml'})
-        self.assertEqual(set(root['components']), {'../../../../components/legacy-volsync-recovery-secrets'})
+        self.assertEqual(
+            set(root['components']),
+            {
+                '../../../../components/legacy-volsync-recovery-secrets',
+                '../../../../components/kopiur-original-sqlite-lib',
+            },
+        )
         for entry in root['resources']:
             self.assertTrue((app / 'backups' / entry).resolve().is_relative_to(app / 'backups'))
         native = yaml_json('.', [app / 'backups/kopiur-rollback-original.yaml'])

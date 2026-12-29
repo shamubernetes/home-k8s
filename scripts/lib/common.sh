@@ -89,66 +89,55 @@ resolve_flux_helm_repo() {
   local repo_name=$2
   local repo_namespace=$3
   local release_label=${4:-HelmRelease}
-  local source_count url
+  local docs_file=$source
+  local default_namespace=$repo_namespace
+  local temp_yaml="" temp_json="" source_count url
 
-  if [[ -f $source && $source == *.json ]]; then
-    source_count=$(jq \
-      --arg name "$repo_name" \
-      --arg namespace "$repo_namespace" \
-      '[.[] | select(.kind == "HelmRepository" and .metadata.name == $name and (.metadata.namespace // $namespace) == $namespace)] | length' \
-      "$source")
-    if [[ $source_count != 1 ]]; then
-      printf 'expected one HelmRepository %s/%s for %s, found %s\n' \
-        "$repo_namespace" "$repo_name" "$release_label" "$source_count" >&2
-      return 1
-    fi
-    jq -r \
-      --arg name "$repo_name" \
-      --arg namespace "$repo_namespace" \
-      '.[] | select(.kind == "HelmRepository" and .metadata.name == $name and (.metadata.namespace // $namespace) == $namespace) | .spec.url // empty' \
-      "$source"
-    return 0
-  fi
-
-  local yaml_source=$source
-  local temp_file=""
   if [[ -d $source ]]; then
-    temp_file=$(mktemp)
-    if ! render_flux_helm_repos "$source" "$temp_file"; then
-      rm -f "$temp_file"
+    default_namespace=flux-system
+    temp_yaml=$(mktemp)
+    temp_json=$(mktemp)
+    if ! render_flux_helm_repos "$source" "$temp_yaml" || \
+       ! yq -o=json -I=0 '.' "$temp_yaml" | jq -s '.' > "$temp_json"; then
+      rm -f "$temp_yaml" "$temp_json"
       return 1
     fi
-    yaml_source=$temp_file
+    rm -f "$temp_yaml"
+    docs_file=$temp_json
+  elif [[ -f $source && $source != *.json ]]; then
+    default_namespace=flux-system
+    temp_json=$(mktemp)
+    if ! yq -o=json -I=0 '.' "$source" | jq -s '.' > "$temp_json"; then
+      rm -f "$temp_json"
+      return 1
+    fi
+    docs_file=$temp_json
   fi
 
-  if ! source_count=$(
-    FLUX_HELM_REPO_NAME=$repo_name FLUX_HELM_REPO_NAMESPACE=$repo_namespace \
-      yq -r '[select(
-        .kind == "HelmRepository" and
-        .metadata.name == strenv(FLUX_HELM_REPO_NAME) and
-        (.metadata.namespace // "flux-system") == strenv(FLUX_HELM_REPO_NAMESPACE)
-      )] | length' "$yaml_source"
-  ); then
-    [[ -z $temp_file ]] || rm -f "$temp_file"
+  if ! source_count=$(jq \
+    --arg name "$repo_name" \
+    --arg namespace "$repo_namespace" \
+    --arg default_ns "$default_namespace" \
+    '[.[] | select(.kind == "HelmRepository" and .metadata.name == $name and (.metadata.namespace // $default_ns) == $namespace)] | length' \
+    "$docs_file"); then
+    [[ -z $temp_json ]] || rm -f "$temp_json"
     return 1
   fi
   if [[ $source_count != 1 ]]; then
-    [[ -z $temp_file ]] || rm -f "$temp_file"
+    [[ -z $temp_json ]] || rm -f "$temp_json"
     printf 'expected one HelmRepository %s/%s for %s, found %s\n' \
       "$repo_namespace" "$repo_name" "$release_label" "$source_count" >&2
     return 1
   fi
-  if ! url=$(
-    FLUX_HELM_REPO_NAME=$repo_name FLUX_HELM_REPO_NAMESPACE=$repo_namespace \
-      yq -r 'select(
-        .kind == "HelmRepository" and
-        .metadata.name == strenv(FLUX_HELM_REPO_NAME) and
-        (.metadata.namespace // "flux-system") == strenv(FLUX_HELM_REPO_NAMESPACE)
-      ) | .spec.url // ""' "$yaml_source"
-  ); then
-    [[ -z $temp_file ]] || rm -f "$temp_file"
+  if ! url=$(jq -r \
+    --arg name "$repo_name" \
+    --arg namespace "$repo_namespace" \
+    --arg default_ns "$default_namespace" \
+    '.[] | select(.kind == "HelmRepository" and .metadata.name == $name and (.metadata.namespace // $default_ns) == $namespace) | .spec.url // empty' \
+    "$docs_file"); then
+    [[ -z $temp_json ]] || rm -f "$temp_json"
     return 1
   fi
-  [[ -z $temp_file ]] || rm -f "$temp_file"
+  [[ -z $temp_json ]] || rm -f "$temp_json"
   printf '%s\n' "$url"
 }

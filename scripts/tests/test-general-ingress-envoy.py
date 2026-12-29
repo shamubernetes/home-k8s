@@ -209,6 +209,159 @@ def _render_httproutes(entry: tuple[Path, dict[str, str]]) -> list[dict]:
     return [doc for doc in docs if isinstance(doc, dict) and doc.get("kind") == "HTTPRoute"]
 
 
+def _kustomize_docs(rel_dir: str) -> list[dict]:
+    rendered = subprocess.check_output(
+        ["kubectl", "kustomize", str(REPO_ROOT / rel_dir)],
+        cwd=REPO_ROOT,
+        text=True,
+    )
+    raw_json = subprocess.run(
+        ["yq", "-o=json", "-N", "eval-all", "[.]", "-"],
+        input=rendered,
+        text=True,
+        stdout=subprocess.PIPE,
+        check=True,
+    ).stdout
+    return [doc for doc in json.loads(raw_json) if isinstance(doc, dict)]
+
+
+def validate_envoy_trust_boundaries() -> None:
+    envoy_docs = _kustomize_docs("kubernetes/apps/network/envoy-gateway/config")
+    ctps = {
+        doc["metadata"]["name"]: doc
+        for doc in envoy_docs
+        if doc.get("kind") == "ClientTrafficPolicy"
+    }
+    if set(ctps) != {"envoy-internal", "envoy-external"}:
+        raise AssertionError(
+            f"ClientTrafficPolicy must be split into envoy-internal and envoy-external, got {sorted(ctps)}"
+        )
+    for name, doc in ctps.items():
+        spec = doc.get("spec") or {}
+        if spec.get("targetSelectors"):
+            raise AssertionError(f"ClientTrafficPolicy/{name} must use explicit targetRefs, not targetSelectors")
+        target_refs = spec.get("targetRefs") or []
+        if len(target_refs) != 1 or target_refs[0].get("kind") != "Gateway" or target_refs[0].get("name") != name:
+            raise AssertionError(f"ClientTrafficPolicy/{name} must target Gateway/{name}, got {target_refs}")
+
+    ext_xff = ((ctps["envoy-external"].get("spec") or {}).get("clientIPDetection") or {}).get("xForwardedFor") or {}
+    if ext_xff.get("trustedCIDRs") != ["${CLUSTER_INTERNAL_CIDR}"]:
+        raise AssertionError(
+            f"ClientTrafficPolicy/envoy-external must scope xForwardedFor.trustedCIDRs to CLUSTER_INTERNAL_CIDR, got {ext_xff}"
+        )
+
+    envoy_ext_nps = [
+        doc
+        for doc in envoy_docs
+        if doc.get("kind") == "NetworkPolicy" and doc.get("metadata", {}).get("name") == "envoy-external"
+    ]
+    if len(envoy_ext_nps) != 1:
+        raise AssertionError("envoy-gateway/config must define NetworkPolicy/envoy-external")
+    ext_np_spec = envoy_ext_nps[0].get("spec") or {}
+    if (ext_np_spec.get("podSelector") or {}).get("matchLabels", {}).get(
+        "gateway.envoyproxy.io/owning-gateway-name"
+    ) != "envoy-external":
+        raise AssertionError("NetworkPolicy/envoy-external must select envoy-external proxy pods")
+    if ext_np_spec.get("policyTypes") != ["Ingress"]:
+        raise AssertionError("NetworkPolicy/envoy-external must declare policyTypes: [Ingress]")
+    ext_ingress = ext_np_spec.get("ingress") or []
+    has_cloudflared = any(
+        any(
+            (peer.get("podSelector") or {}).get("matchLabels")
+            == {"app.kubernetes.io/name": "cloudflared", "app.kubernetes.io/instance": "cloudflared"}
+            and "namespaceSelector" not in peer
+            for peer in (rule.get("from") or [])
+        )
+        and any(p.get("port") == 10443 and p.get("protocol") == "TCP" for p in (rule.get("ports") or []))
+        for rule in ext_ingress
+    )
+    has_non_pod_external = any(
+        any(
+            (peer.get("ipBlock") or {}).get("cidr") == "0.0.0.0/0"
+            and "${CLUSTER_INTERNAL_CIDR}" in ((peer.get("ipBlock") or {}).get("except") or [])
+            for peer in (rule.get("from") or [])
+        )
+        for rule in ext_ingress
+    )
+    has_prometheus = any(
+        any(
+            (peer.get("namespaceSelector") or {}).get("matchLabels", {}).get("kubernetes.io/metadata.name")
+            == "observability"
+            and (peer.get("podSelector") or {}).get("matchLabels", {}).get("app.kubernetes.io/name") == "prometheus"
+            for peer in (rule.get("from") or [])
+        )
+        and any(p.get("port") == 19001 and p.get("protocol") == "TCP" for p in (rule.get("ports") or []))
+        for rule in ext_ingress
+    )
+    if not (has_cloudflared and has_non_pod_external and has_prometheus):
+        raise AssertionError(
+            "NetworkPolicy/envoy-external must permit cloudflared:10443, non-pod external traffic excluding CLUSTER_INTERNAL_CIDR, and observability/prometheus:19001"
+        )
+
+    pelican_docs = _kustomize_docs("kubernetes/apps/services/pelican/app")
+    pelican_nps = [
+        doc
+        for doc in pelican_docs
+        if doc.get("kind") == "NetworkPolicy" and doc.get("metadata", {}).get("name") == "pelican"
+    ]
+    if len(pelican_nps) != 1:
+        raise AssertionError("services/pelican/app must define NetworkPolicy/pelican")
+    pelican_spec = pelican_nps[0].get("spec") or {}
+    if pelican_spec.get("policyTypes") != ["Ingress"]:
+        raise AssertionError("NetworkPolicy/pelican must declare policyTypes: [Ingress]")
+    pelican_ingress = pelican_spec.get("ingress") or []
+    if len(pelican_ingress) != 1:
+        raise AssertionError(f"NetworkPolicy/pelican must have exactly one ingress rule, got {pelican_ingress}")
+    pelican_from = pelican_ingress[0].get("from") or []
+    pelican_ports = pelican_ingress[0].get("ports") or []
+    if pelican_from != [
+        {
+            "namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "network"}},
+            "podSelector": {"matchLabels": {"gateway.envoyproxy.io/owning-gateway-name": "envoy-external"}},
+        }
+    ] or pelican_ports != [{"protocol": "TCP", "port": 80}]:
+        raise AssertionError(
+            f"NetworkPolicy/pelican must permit TCP 80 only from network/envoy-external pods, got from={pelican_from} ports={pelican_ports}"
+        )
+
+    echo_docs = _kustomize_docs("kubernetes/apps/network/echo-server/app")
+    echo_hr = next((doc for doc in echo_docs if doc.get("kind") == "HelmRelease"), None)
+    if echo_hr is None:
+        raise AssertionError("network/echo-server/app must include HelmRelease/echo-server")
+    echo_route = ((echo_hr.get("spec") or {}).get("values") or {}).get("route", {}).get("app") or {}
+    echo_rules = echo_route.get("rules") or []
+    block_rule = next((r for r in echo_rules if r.get("name") == "block-metrics"), None)
+    if block_rule is None:
+        raise AssertionError("echo-server route must define a block-metrics rule matching PathPrefix /metrics")
+    if block_rule.get("backendRefs"):
+        raise AssertionError("echo-server block-metrics rule must not forward to any backendRefs")
+    if block_rule.get("matches") != [{"path": {"type": "PathPrefix", "value": "/metrics"}}]:
+        raise AssertionError(f"echo-server block-metrics rule must match PathPrefix /metrics, got {block_rule.get('matches')}")
+    echo_sp = next(
+        (
+            doc
+            for doc in echo_docs
+            if doc.get("kind") == "SecurityPolicy"
+            and doc.get("metadata", {}).get("name") == "echo-server-block-metrics"
+        ),
+        None,
+    )
+    if echo_sp is None:
+        raise AssertionError("network/echo-server/app must include SecurityPolicy/echo-server-block-metrics")
+    echo_sp_spec = echo_sp.get("spec") or {}
+    if echo_sp_spec.get("targetRefs") != [
+        {
+            "group": "gateway.networking.k8s.io",
+            "kind": "HTTPRoute",
+            "name": "echo-server",
+            "sectionName": "block-metrics",
+        }
+    ] or (echo_sp_spec.get("authorization") or {}).get("defaultAction") != "Deny":
+        raise AssertionError(
+            f"SecurityPolicy/echo-server-block-metrics must deny HTTPRoute/echo-server sectionName block-metrics, got {echo_sp_spec}"
+        )
+
+
 def main() -> int:
     targets: list[tuple[Path, dict[str, str]]] = []
     seen_dirs: set[Path] = set()
@@ -249,6 +402,7 @@ def main() -> int:
         expected_only = sorted(set(EXPECTED) - set(observed))
         observed_only = sorted(set(observed) - set(EXPECTED))
         raise AssertionError(f"route contract changed: expected_only={expected_only} observed_only={observed_only}")
+    validate_envoy_trust_boundaries()
     print(f"ok: general Envoy route contract ({len(observed_names)} routes, {len(observed)} path/backend bindings)")
     return 0
 

@@ -35,4 +35,5 @@ resources:
 - ./ocirepository.yaml
 - ./externalsecret.yaml
 - ./helmrelease.yaml
+- ./networkpolicy.yaml
 - ../../../../templates/gatus/external

@@ -1,0 +1,45 @@
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/kubernetes/master/networkpolicy-networking-v1.json
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: envoy-external
+  namespace: network
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/component: proxy
+      app.kubernetes.io/name: envoy
+      gateway.envoyproxy.io/owning-gateway-name: envoy-external
+  policyTypes:
+  - Ingress
+  # Restrict pod-CIDR access to cloudflared so no other cluster pod can reach
+  # envoy-external and spoof X-Forwarded-For under trustedCIDRs.
+  ingress:
+  - from:
+    - podSelector:
+        matchLabels:
+          app.kubernetes.io/name: cloudflared
+          app.kubernetes.io/instance: cloudflared
+    ports:
+    - protocol: TCP
+      port: 10443
+  - from:
+    - ipBlock:
+        cidr: 0.0.0.0/0
+        except:
+        - "${CLUSTER_INTERNAL_CIDR}"
+    ports:
+    - protocol: TCP
+      port: 10080
+    - protocol: TCP
+      port: 10443
+  - from:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: observability
+      podSelector:
+        matchLabels:
+          app.kubernetes.io/name: prometheus
+    ports:
+    - protocol: TCP
+      port: 19001

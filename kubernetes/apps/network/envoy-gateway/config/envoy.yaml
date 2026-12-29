@@ -49,6 +49,9 @@ spec:
                       titans/network-intensive: "true"
                   topologyKey: kubernetes.io/hostname
       envoyService:
+        # Cilium DSR (loadBalancer.mode=dsr) preserves real external/LAN client source IPs.
+        # Do not set externalTrafficPolicy: Local: L2 announcements include control-plane nodes
+        # that do not run Envoy pods (#3294).
         externalTrafficPolicy: Cluster
   shutdown:
     drainTimeout: 120s
@@ -184,12 +187,41 @@ spec:
 apiVersion: gateway.envoyproxy.io/v1alpha1
 kind: ClientTrafficPolicy
 metadata:
-  name: envoy
+  name: envoy-internal
   namespace: network
 spec:
-  targetSelectors:
+  targetRefs:
   - group: gateway.networking.k8s.io
     kind: Gateway
+    name: envoy-internal
+  clientIPDetection:
+    directSourceIP: {}
+  headers:
+    lateResponseHeaders:
+      set:
+      - name: Strict-Transport-Security
+        value: max-age=31449600; includeSubDomains
+      remove:
+      - Server
+      - X-Powered-By
+  tcpKeepalive: {}
+  tls:
+    minVersion: "1.2"
+    alpnProtocols:
+    - h2
+    - http/1.1
+---
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/gateway.envoyproxy.io/clienttrafficpolicy_v1alpha1.json
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: ClientTrafficPolicy
+metadata:
+  name: envoy-external
+  namespace: network
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: Gateway
+    name: envoy-external
   clientIPDetection:
     xForwardedFor:
       trustedCIDRs:

@@ -275,6 +275,20 @@ def validate_envoy_trust_boundaries() -> None:
         and any(p.get("port") == 10443 and p.get("protocol") == "TCP" for p in (rule.get("ports") or []))
         for rule in ext_ingress
     )
+    has_tailscale_router = any(
+        any(
+            (peer.get("namespaceSelector") or {}).get("matchLabels", {}).get("kubernetes.io/metadata.name")
+            == "tailscale"
+            and (peer.get("podSelector") or {}).get("matchLabels")
+            == {
+                "tailscale.com/parent-resource": "titans-subnet-router",
+                "tailscale.com/parent-resource-type": "connector",
+            }
+            for peer in (rule.get("from") or [])
+        )
+        and {(p.get("protocol"), p.get("port")) for p in (rule.get("ports") or [])} >= {("TCP", 10080), ("TCP", 10443)}
+        for rule in ext_ingress
+    )
     has_non_pod_external = any(
         any(
             (peer.get("ipBlock") or {}).get("cidr") == "0.0.0.0/0"
@@ -293,9 +307,9 @@ def validate_envoy_trust_boundaries() -> None:
         and any(p.get("port") == 19001 and p.get("protocol") == "TCP" for p in (rule.get("ports") or []))
         for rule in ext_ingress
     )
-    if not (has_cloudflared and has_non_pod_external and has_prometheus):
+    if not (has_cloudflared and has_tailscale_router and has_non_pod_external and has_prometheus):
         raise AssertionError(
-            "NetworkPolicy/envoy-external must permit cloudflared:10443, non-pod external traffic excluding CLUSTER_INTERNAL_CIDR, and observability/prometheus:19001"
+            "NetworkPolicy/envoy-external must permit cloudflared:10443, tailscale/titans-subnet-router:10080/10443, non-pod external traffic excluding CLUSTER_INTERNAL_CIDR, and observability/prometheus:19001"
         )
 
     pelican_docs = _kustomize_docs("kubernetes/apps/services/pelican/app")

@@ -12,8 +12,9 @@ spec:
       gateway.envoyproxy.io/owning-gateway-name: envoy-external
   policyTypes:
   - Ingress
-  # Restrict pod-CIDR access to cloudflared so no other cluster pod can reach
-  # envoy-external and spoof X-Forwarded-For under trustedCIDRs.
+  # Restrict pod-CIDR access to cloudflared and the authenticated Tailscale
+  # subnet router so arbitrary cluster pods cannot reach envoy-external and
+  # spoof X-Forwarded-For under trustedCIDRs.
   ingress:
   - from:
     - podSelector:
@@ -21,6 +22,22 @@ spec:
           app.kubernetes.io/name: cloudflared
           app.kubernetes.io/instance: cloudflared
     ports:
+    - protocol: TCP
+      port: 10443
+  # Preserve the established Tailscale subnet-router path (TS_USERSPACE=true dials
+  # from router pod IPs in namespace tailscale). Tailnet devices are authenticated,
+  # and no envoy-external SecurityPolicy authorizes by clientCIDRs.
+  - from:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: tailscale
+      podSelector:
+        matchLabels:
+          tailscale.com/parent-resource: titans-subnet-router
+          tailscale.com/parent-resource-type: connector
+    ports:
+    - protocol: TCP
+      port: 10080
     - protocol: TCP
       port: 10443
   - from:

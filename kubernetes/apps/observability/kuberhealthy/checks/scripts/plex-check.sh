@@ -17,8 +17,11 @@ if [ "$${CURRENT_HOUR}" = "05" ] || [ "$${CURRENT_HOUR}" = "06" ]; then
   exit 0
 fi
 
-# Query Tautulli for active streams
-RESPONSE=$(curl -sf "http://tautulli.observability.svc.cluster.local/api/v2?apikey=$${TAUTULLI_API_KEY}&cmd=get_activity" || echo "")
+# Query Tautulli for active streams without exposing TAUTULLI_API_KEY in argv
+RESPONSE=$(
+  printf 'url = "http://tautulli.observability.svc.cluster.local/api/v2"\nget\ndata-urlencode = "cmd=get_activity"\ndata-urlencode = "apikey=%s"\n' "$${TAUTULLI_API_KEY}" \
+    | curl -sf -K - || echo ""
+)
 
 # Extract stream count from response (handles "stream_count": "N" format)
 STREAM_COUNT=$(echo "$${RESPONSE}" | grep -o '"stream_count": *"[0-9]*"' | grep -o '[0-9]*' || echo "0")

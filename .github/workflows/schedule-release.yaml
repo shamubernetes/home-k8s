@@ -6,6 +6,8 @@ on:
   schedule:
   - cron: "0 9 * * 0"
 
+permissions: {}
+
 concurrency:
   group: schedule-release
   cancel-in-progress: false

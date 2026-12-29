@@ -10,7 +10,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from lib.test_helpers import REPO_ROOT, clean_subprocess_env, write_executable
+from lib.test_helpers import REPO_ROOT, clean_subprocess_env, isolated_bin_dir, write_executable
 
 
 class DeploymentToolingTest(unittest.TestCase):
@@ -1382,9 +1382,26 @@ with Path(os.environ["FAKE_KUBECTL_LOG"]).open("a") as stream:
             )
             self.assertNotEqual(bad.returncode, 0)
 
-    def test_renovate_annotated_manager_matches_schema_generator_action(self) -> None:
-        action_rel = ".github/actions/setup-schema-generator/action.yml"
-        action_text = (self.repo / action_rel).read_text(encoding="utf-8")
+    def test_schema_generator_action_uses_hash_locked_requirements(self) -> None:
+        action_path = self.repo / ".github/actions/setup-schema-generator/action.yml"
+        req_rel = ".github/actions/setup-schema-generator/requirements.txt"
+        req_path = self.repo / req_rel
+        action_text = action_path.read_text(encoding="utf-8")
+        req_text = req_path.read_text(encoding="utf-8")
+
+        self.assertIn("--require-hashes", action_text)
+        self.assertIn("requirements.txt", action_text)
+        self.assertRegex(req_text, r"(?m)^openapi2jsonschema2==\d+\.\d+\.\d+")
+        self.assertIn("--hash=sha256:", req_text)
+
+        # Every pinned requirement line must carry at least one sha256 hash.
+        blocks = re.split(r"(?m)^(?=[A-Za-z0-9._-]+==)", req_text)
+        pinned_blocks = [b for b in blocks if re.match(r"^[A-Za-z0-9._-]+==", b)]
+        self.assertGreaterEqual(len(pinned_blocks), 2)
+        for block in pinned_blocks:
+            self.assertIn("--hash=sha256:", block, block)
+
+        # Renovate's pip_requirements manager must match the lockfile.
         probe = subprocess.run(
             [
                 "node",
@@ -1393,32 +1410,284 @@ with Path(os.environ["FAKE_KUBECTL_LOG"]).open("a") as stream:
                 const fs = require("fs");
                 const vm = require("vm");
                 const cfg = vm.runInNewContext("(" + fs.readFileSync(process.argv[1], "utf8") + ")");
-                const mgr = cfg.customManagers.find((m) => m.description === "Process annotated dependencies");
-                if (!mgr) throw new Error("missing Process annotated dependencies manager");
+                const mgr = cfg.pip_requirements;
+                if (!mgr) throw new Error("missing pip_requirements fileMatch");
                 const filePath = process.argv[2];
-                const content = process.argv[3];
                 const fileMatched = mgr.managerFilePatterns.some((pat) => {
                   const m = pat.match(/^\\/(.+)\\/([a-z]*)$/);
                   return new RegExp(m[1], m[2]).test(filePath);
                 });
-                if (!fileMatched) throw new Error("managerFilePatterns did not match " + filePath);
-                const match = new RegExp(mgr.matchStrings[0]).exec(content);
-                if (!match || !match.groups) throw new Error("matchStrings did not match action content");
-                console.log(JSON.stringify(match.groups));
+                if (!fileMatched) throw new Error("pip_requirements did not match " + filePath);
                 """,
-                str(self.repo / ".github/renovate/customManagers.json5"),
-                action_rel,
-                action_text,
+                str(self.repo / ".github/renovate/fileMatch.json5"),
+                req_rel,
             ],
             text=True,
             capture_output=True,
             check=False,
         )
         self.assertEqual(probe.returncode, 0, probe.stderr)
-        groups = json.loads(probe.stdout)
-        self.assertEqual(groups["datasource"], "pypi")
-        self.assertEqual(groups["depName"], "openapi2jsonschema2")
-        self.assertRegex(groups["currentValue"], r"^\d+\.\d+\.\d+$")
+
+    def test_pin_image_rejects_non_https_bearer_realm(self) -> None:
+        import http.server
+        import shutil
+        import ssl
+        import threading
+
+        digest = "sha256:" + "a" * 64
+        http_token_requests: list[str] = []
+        realm_holder = {"realm": ""}
+
+        class HttpTokenHandler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self) -> None:  # noqa: N802
+                http_token_requests.append(self.path)
+                payload = json.dumps({"token": "leaked-http-token"}).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+
+            def log_message(self, format: str, *args: object) -> None:
+                return
+
+        class RegistryHandler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self) -> None:  # noqa: N802
+                if self.path.startswith("/token"):
+                    payload = json.dumps({"token": "valid-https-token"}).encode("utf-8")
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(payload)))
+                    self.end_headers()
+                    self.wfile.write(payload)
+                    return
+                auth = self.headers.get("Authorization", "")
+                if auth in {"Bearer valid-https-token", "Bearer leaked-http-token"}:
+                    self.send_response(200)
+                    self.send_header("Docker-Content-Digest", digest)
+                    self.send_header("Content-Length", "2")
+                    self.end_headers()
+                    self.wfile.write(b"{}")
+                    return
+                self.send_response(401)
+                self.send_header(
+                    "WWW-Authenticate",
+                    f'Bearer realm="{realm_holder["realm"]}",service="registry",scope="repository:demo/app:pull"',
+                )
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+            def log_message(self, format: str, *args: object) -> None:
+                return
+
+        with tempfile.TemporaryDirectory() as raw:
+            temp = Path(raw)
+            cert = temp / "cert.pem"
+            key = temp / "key.pem"
+            subprocess.run(
+                [
+                    "openssl",
+                    "req",
+                    "-x509",
+                    "-newkey",
+                    "rsa:2048",
+                    "-keyout",
+                    str(key),
+                    "-out",
+                    str(cert),
+                    "-days",
+                    "1",
+                    "-nodes",
+                    "-subj",
+                    "/CN=127.0.0.1",
+                    "-addext",
+                    "subjectAltName=IP:127.0.0.1",
+                ],
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+
+            bin_dir = isolated_bin_dir(temp / "bin", ("bash", "python3"))
+            fallback_path = str(bin_dir)
+            self.assertIsNone(shutil.which("crane", path=fallback_path))
+            self.assertIsNone(shutil.which("skopeo", path=fallback_path))
+
+            token_server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), HttpTokenHandler)
+            registry_server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), RegistryHandler)
+            ssl_ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            ssl_ctx.load_cert_chain(certfile=str(cert), keyfile=str(key))
+            registry_server.socket = ssl_ctx.wrap_socket(registry_server.socket, server_side=True)
+
+            token_thread = threading.Thread(target=token_server.serve_forever, daemon=True)
+            registry_thread = threading.Thread(target=registry_server.serve_forever, daemon=True)
+            token_thread.start()
+            registry_thread.start()
+            try:
+                env = clean_subprocess_env(
+                    bin_dir,
+                    {"SSL_CERT_FILE": str(cert)},
+                    isolate_path=True,
+                )
+                image_ref = f"127.0.0.1:{registry_server.server_port}/demo/app:1.0"
+
+                realm_holder["realm"] = f"http://127.0.0.1:{token_server.server_port}/token"
+                rejected = subprocess.run(
+                    [str(self.repo / "scripts/pin-image"), image_ref],
+                    cwd=self.repo,
+                    env=env,
+                    text=True,
+                    capture_output=True,
+                )
+                self.assertNotEqual(rejected.returncode, 0, rejected.stdout)
+                self.assertEqual(http_token_requests, [])
+
+                realm_holder["realm"] = f"https://127.0.0.1:{registry_server.server_port}/token"
+                accepted = subprocess.run(
+                    [str(self.repo / "scripts/pin-image"), image_ref],
+                    cwd=self.repo,
+                    env=env,
+                    text=True,
+                    capture_output=True,
+                )
+                self.assertEqual(accepted.returncode, 0, accepted.stderr)
+                self.assertEqual(
+                    accepted.stdout.strip(),
+                    f"127.0.0.1:{registry_server.server_port}/demo/app@{digest}",
+                )
+            finally:
+                token_server.shutdown()
+                registry_server.shutdown()
+                token_server.server_close()
+                registry_server.server_close()
+                token_thread.join(timeout=5)
+                registry_thread.join(timeout=5)
+
+    def test_plex_check_passes_tautulli_api_key_via_curl_stdin(self) -> None:
+        script_path = self.repo / "kubernetes/apps/observability/kuberhealthy/checks/scripts/plex-check.sh"
+        rendered = script_path.read_text(encoding="utf-8").replace("$$", "$")
+        secret_key = "super-secret-tautulli-key"
+
+        with tempfile.TemporaryDirectory() as raw:
+            temp = Path(raw)
+            rendered_script = temp / "plex-check.sh"
+            rendered_script.write_text(rendered, encoding="utf-8")
+            bin_dir = temp / "bin"
+            bin_dir.mkdir()
+            curl_log = temp / "curl.jsonl"
+            write_executable(bin_dir / "date", "#!/bin/sh\nprintf '12\\n'\n")
+            write_executable(
+                bin_dir / "curl",
+                """#!/usr/bin/env python3
+import json, os, sys
+from pathlib import Path
+args = sys.argv[1:]
+stdin_data = sys.stdin.read() if "-K" in args else ""
+with Path(os.environ["FAKE_CURL_LOG"]).open("a", encoding="utf-8") as stream:
+    stream.write(json.dumps({"argv": args, "stdin": stdin_data}) + "\\n")
+if "-X" in args and "POST" in args:
+    print("ok")
+else:
+    print('{"response":{"data":{"stream_count": "0"}}}')
+""",
+            )
+            result = subprocess.run(
+                ["/bin/sh", str(rendered_script)],
+                cwd=temp,
+                env=clean_subprocess_env(
+                    bin_dir,
+                    {
+                        "FAKE_CURL_LOG": str(curl_log),
+                        "KH_REPORTING_URL": "http://kh.local/report",
+                        "TAUTULLI_API_KEY": secret_key,
+                    },
+                ),
+                text=True,
+                capture_output=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            calls = [json.loads(line) for line in curl_log.read_text(encoding="utf-8").splitlines()]
+            self.assertEqual(len(calls), 2, calls)
+            tautulli_call, report_call = calls
+            self.assertIn("-K", tautulli_call["argv"])
+            self.assertIn("-", tautulli_call["argv"])
+            self.assertNotIn(secret_key, " ".join(tautulli_call["argv"]))
+            self.assertIn(secret_key, tautulli_call["stdin"])
+            self.assertIn("http://tautulli.observability.svc.cluster.local/api/v2", tautulli_call["stdin"])
+            self.assertIn("cmd=get_activity", tautulli_call["stdin"])
+            self.assertIn('"OK":true', " ".join(report_call["argv"]))
+
+    def test_meta_flux_diff_uses_random_github_output_delimiter(self) -> None:
+        workflow_path = self.repo / ".github/workflows/meta-flux-diff.yaml"
+        workflow = json.loads(
+            subprocess.run(
+                ["yq", "-o=json", ".", str(workflow_path)],
+                text=True,
+                capture_output=True,
+                check=True,
+            ).stdout
+        )
+        report_step = next(s for s in workflow["jobs"]["diff"]["steps"] if s.get("id") == "report")
+
+        def run_step(work_dir: Path) -> tuple[str, dict[str, str]]:
+            (work_dir / "rendered.diff").write_text(
+                "--- a/foo\n+++ b/foo\nFLATE_REPORT_EOF\ninjected=evil\n",
+                encoding="utf-8",
+            )
+            (work_dir / "images.json").write_text("[]\n", encoding="utf-8")
+            gh_output = work_dir / "github-output"
+            gh_summary = work_dir / "github-summary"
+            res = subprocess.run(
+                ["bash", "-euo", "pipefail", "-c", report_step["run"]],
+                cwd=work_dir,
+                env={
+                    **clean_subprocess_env(),
+                    "GITHUB_OUTPUT": str(gh_output),
+                    "GITHUB_STEP_SUMMARY": str(gh_summary),
+                },
+                text=True,
+                capture_output=True,
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            lines = gh_output.read_text(encoding="utf-8").splitlines()
+            self.assertTrue(lines and lines[0].startswith("body<<"), lines)
+            delimiter = lines[0].split("<<", 1)[1]
+            outputs: dict[str, str] = {}
+            idx = 0
+            while idx < len(lines):
+                line = lines[idx]
+                if "<<" in line:
+                    key, end_marker = line.split("<<", 1)
+                    idx += 1
+                    buf: list[str] = []
+                    while idx < len(lines) and lines[idx] != end_marker:
+                        buf.append(lines[idx])
+                        idx += 1
+                    self.assertLess(idx, len(lines), f"unterminated delimiter {end_marker}")
+                    outputs[key] = "\n".join(buf)
+                    idx += 1
+                elif "=" in line:
+                    key, value = line.split("=", 1)
+                    outputs[key] = value
+                    idx += 1
+                else:
+                    idx += 1
+            return delimiter, outputs
+
+        with tempfile.TemporaryDirectory() as raw:
+            temp = Path(raw)
+            run1 = temp / "run1"
+            run2 = temp / "run2"
+            run1.mkdir()
+            run2.mkdir()
+            d1, out1 = run_step(run1)
+            d2, out2 = run_step(run2)
+            self.assertNotEqual(d1, "FLATE_REPORT_EOF")
+            self.assertNotEqual(d1, d2)
+            self.assertEqual(set(out1.keys()), {"body"})
+            self.assertIn("\nFLATE_REPORT_EOF\n", out1["body"])
+            self.assertIn("\ninjected=evil\n", out1["body"])
+            self.assertEqual(set(out2.keys()), {"body"})
 
 
 if __name__ == "__main__":

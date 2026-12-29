@@ -9,6 +9,8 @@ on:
     - ".github/actions/setup-schema-generator/**"
     - ".github/workflows/schema-validate.yaml"
     - ".github/workflows/publish-schemas.yaml"
+    - ".github/workflows/resources/crd-extractor.sh"
+    - ".github/workflows/resources/openapi2jsonschema.py"
     - ".github/workflows/resources/k8s-schemas.sh"
     - ".github/workflows/resources/k8s-schema-hacks.sh"
     - ".github/workflows/resources/schema-hacks/**"
@@ -47,6 +49,8 @@ jobs:
       shell: bash
       run: |
         set -euo pipefail
+        bash -n .github/workflows/resources/crd-extractor.sh
+        python3 -m py_compile .github/workflows/resources/openapi2jsonschema.py
         bash -n .github/workflows/resources/k8s-schemas.sh
         bash -n .github/workflows/resources/k8s-schema-hacks.sh
         version="$(.github/workflows/resources/k8s-schemas.sh --current-version)"

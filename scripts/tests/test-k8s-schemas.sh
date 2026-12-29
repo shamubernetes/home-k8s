@@ -141,3 +141,80 @@ for hack in "${hack_files[@]}"; do
 done
 
 printf 'ok: Kubernetes schema discovery, cache, and schema hacks fail closed\n'
+
+# Vendored crd-extractor.sh must convert CRDs offline using the local converter without calling curl.
+crd_home="${tmpdir}/crd-home"
+crd_bin="${tmpdir}/crd-bin"
+mkdir -p "$crd_home" "$crd_bin"
+cat > "${crd_bin}/curl" <<'SH'
+#!/usr/bin/env bash
+echo 'unexpected curl invocation during vendored CRD extraction' >&2
+exit 99
+SH
+cat > "${crd_bin}/kubectl" <<'SH'
+#!/usr/bin/env bash
+set -euo pipefail
+if [[ $1 == get && $2 == crds ]]; then
+  if [[ ${KUBECTL_FAIL_LIST:-0} == 1 ]]; then
+    echo 'apiserver unreachable' >&2
+    exit 1
+  fi
+  printf 'widgets.example.io\n'
+  exit 0
+fi
+if [[ $1 == get && $2 == crd && $3 == widgets.example.io ]]; then
+  cat <<'JSON'
+{
+  "apiVersion": "apiextensions.k8s.io/v1",
+  "kind": "CustomResourceDefinition",
+  "metadata": { "name": "widgets.example.io" },
+  "spec": {
+    "group": "example.io",
+    "names": { "kind": "Widget" },
+    "versions": [
+      {
+        "name": "v1",
+        "schema": {
+          "openAPIV3Schema": {
+            "type": "object",
+            "properties": {
+              "spec": {
+                "type": "object",
+                "properties": {
+                  "port": { "format": "int-or-string" }
+                }
+              }
+            }
+          }
+        }
+      }
+    ]
+  }
+}
+JSON
+  exit 0
+fi
+exit 1
+SH
+chmod +x "${crd_bin}/curl" "${crd_bin}/kubectl"
+if HOME="$crd_home" PATH="${crd_bin}:${PATH}" KUBECTL_FAIL_LIST=1 \
+  "${repo_root}/.github/workflows/resources/crd-extractor.sh" >/dev/null 2>&1; then
+  echo 'vendored crd-extractor accepted failed kubectl CRD listing' >&2
+  exit 1
+fi
+HOME="$crd_home" PATH="${crd_bin}:${PATH}" \
+  "${repo_root}/.github/workflows/resources/crd-extractor.sh" >/dev/null
+if [[ ! -s "${crd_home}/.datree/crdSchemas/example.io/widget_v1.json" ]]; then
+  echo 'vendored crd-extractor did not write group-organized schema' >&2
+  exit 1
+fi
+if [[ ! -s "${crd_home}/.datree/crdSchemas/master-standalone/example.io-stable-widget_v1.json" ]]; then
+  echo 'vendored crd-extractor did not write master-standalone schema' >&2
+  exit 1
+fi
+if ! jq -e '.properties.spec.additionalProperties == false and .properties.spec.properties.port.oneOf[0].type == "string"' \
+  "${crd_home}/.datree/crdSchemas/example.io/widget_v1.json" >/dev/null; then
+  echo 'vendored crd-extractor produced unexpected JSON schema content' >&2
+  exit 1
+fi
+printf 'ok: vendored crd-extractor converts CRDs offline without remote downloads\n'

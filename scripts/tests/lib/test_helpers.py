@@ -9,10 +9,12 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import stat
 import subprocess
+import sys
 import types
-from typing import Any
+from typing import Any, Iterable
 
 REPO_ROOT: Path = Path(__file__).resolve().parents[3]
 
@@ -24,9 +26,24 @@ def write_executable(path: Path, content: str) -> Path:
     return path
 
 
+def isolated_bin_dir(target_dir: Path, tools: Iterable[str]) -> Path:
+    """Populate a PATH directory with symlinks to only the requested host tools."""
+    target_dir.mkdir(parents=True, exist_ok=True)
+    for name in tools:
+        resolved = sys.executable if name == "python3" else shutil.which(name)
+        if resolved is None:
+            raise FileNotFoundError(f"Required tool {name!r} not found on PATH")
+        link = target_dir / name
+        if not link.exists():
+            link.symlink_to(resolved)
+    return target_dir
+
+
 def clean_subprocess_env(
     bin_dir: Path | None = None,
     extra: dict[str, str] | None = None,
+    *,
+    isolate_path: bool = False,
 ) -> dict[str, str]:
     """Return a host-isolated environment for offline script and Taskfile tests."""
     env = {
@@ -36,7 +53,7 @@ def clean_subprocess_env(
     }
     env["KUBECONFIG"] = "/dev/null"
     if bin_dir is not None:
-        env["PATH"] = f"{bin_dir}:{env.get('PATH', '')}"
+        env["PATH"] = str(bin_dir) if isolate_path else f"{bin_dir}:{env.get('PATH', '')}"
     if extra:
         env.update(extra)
     return env

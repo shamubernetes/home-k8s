@@ -1,0 +1,17 @@
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/kopiur.home-operations.com/snapshotschedule_v1alpha1.json
+apiVersion: kopiur.home-operations.com/v1alpha1
+kind: SnapshotSchedule
+metadata:
+  name: radarr-primary
+spec:
+  policyRef:
+    name: radarr
+  schedule:
+    suspend: false
+    cron: 40 1 * * *
+    timezone: UTC
+    jitter: 5m
+    runOnCreate: false
+    concurrencyPolicy: Forbid
+    startingDeadlineSeconds: 3600
+  failedJobsHistoryLimit: 3

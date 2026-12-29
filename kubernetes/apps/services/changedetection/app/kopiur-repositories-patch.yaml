@@ -1,0 +1,43 @@
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/kopiur.home-operations.com/repository_v1alpha1.json
+apiVersion: kopiur.home-operations.com/v1alpha1
+kind: Repository
+metadata:
+  name: ${APP}-nas-smb
+spec:
+  maintenance:
+    schedule:
+      quick:
+        cron: 10 */6 * * *
+        jitter: 30m
+      full:
+        cron: 10 3 * * *
+        jitter: 1h
+  moverDefaults:
+    podSecurityContext:
+      runAsUser: 0
+      runAsGroup: 0
+    resources:
+      limits:
+        memory: 512Mi
+---
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/kopiur.home-operations.com/repository_v1alpha1.json
+apiVersion: kopiur.home-operations.com/v1alpha1
+kind: Repository
+metadata:
+  name: ${APP}-r2
+spec:
+  maintenance:
+    schedule:
+      quick:
+        cron: 25 */6 * * *
+        jitter: 30m
+      full:
+        cron: 25 4 * * *
+        jitter: 1h
+  moverDefaults:
+    podSecurityContext:
+      runAsUser: 0
+      runAsGroup: 0
+    resources:
+      limits:
+        memory: 512Mi

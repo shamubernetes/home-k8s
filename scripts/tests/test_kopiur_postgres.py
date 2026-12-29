@@ -12,7 +12,12 @@ import time
 import unittest
 from unittest import mock
 
-from lib.test_helpers import REPO_ROOT as REPO, load_yaml, load_yaml_docs as load_documents
+from lib.test_helpers import (
+    REPO_ROOT as REPO,
+    load_yaml,
+    load_yaml_docs as load_documents,
+    render_kustomize_docs,
+)
 
 MODULE = runpy.run_path(str(REPO / "scripts/kopiur-postgres-drill"))
 APPS = ("bazarr", "radarr", "radarr-3d", "sonarr")
@@ -20,13 +25,30 @@ NATIVE_APPS = ("radarr", "radarr-3d", "sonarr", "bazarr", "whisparr")
 
 
 def capture_resources(directory):
-    docs = load_documents(directory / "kopiur-policy.yaml")
+    docs = render_kustomize_docs(directory)
     by_identity = {(doc["kind"], doc["metadata"]["name"]): doc for doc in docs}
     app = directory.parent.name
     schedule_name = app + ("-primary" if ("SnapshotSchedule", app + "-primary") in by_identity else "-daily")
     return (by_identity[("SnapshotPolicy", app)],
             by_identity[("SnapshotSchedule", schedule_name)],
             by_identity[("SnapshotReplication", app + "-nas-to-r2")])
+
+
+def kopiur_secrets(directory, app):
+    by_id = {(d["kind"], d["metadata"]["name"]): d for d in render_kustomize_docs(directory)}
+    return (
+        by_id[("ExternalSecret", f"{app}-kopiur-nas")],
+        by_id[("ExternalSecret", f"{app}-kopiur-r2")],
+        by_id[("ExternalSecret", f"{app}-kopiur-postgres")],
+    )
+
+
+def kopiur_repositories(directory, app):
+    by_id = {(d["kind"], d["metadata"]["name"]): d for d in render_kustomize_docs(directory)}
+    return (
+        by_id[("Repository", f"{app}-nas-smb")],
+        by_id[("Repository", f"{app}-r2")],
+    )
 
 
 class ManifestTests(unittest.TestCase):
@@ -38,7 +60,7 @@ class ManifestTests(unittest.TestCase):
         for app in APPS:
             with self.subTest(app=app):
                 directory = REPO / "kubernetes/apps/arrs" / app / "app"
-                nas, r2, pg = load_documents(directory / "externalsecret-kopiur.yaml")
+                nas, r2, pg = kopiur_secrets(directory, app)
                 self.assertEqual(nas["spec"]["target"]["template"]["data"]["KOPIA_RCLONE_CONFIG"],
                                  "{{ .NAS_RCLONE_CONFIG }}")
                 self.assertNotIn("guest", json.dumps(nas))
@@ -46,7 +68,7 @@ class ManifestTests(unittest.TestCase):
                                  "{{ .R2_ACCESS_KEY_ID }}")
                 for secret in (nas, r2, pg):
                     self.assertEqual(secret["spec"]["dataFrom"], [{"extract": {"key": "kopiur-" + app}}])
-                repositories = load_documents(directory / "kopiur-repositories.yaml")
+                repositories = kopiur_repositories(directory, app)
                 self.assertEqual(repositories[0]["spec"]["backend"]["rclone"]["remotePath"],
                                  "mnemosyne:kopiur-" + app)
                 self.assertEqual(repositories[1]["spec"]["backend"]["s3"]["bucket"], "kopiur-" + app)
@@ -87,11 +109,11 @@ class ManifestTests(unittest.TestCase):
 
     def test_bazarr_uses_dedicated_transport_identities(self):
         directory = REPO / "kubernetes/apps/arrs/bazarr/app"
-        nas, r2, _ = load_documents(directory / "externalsecret-kopiur.yaml")
+        nas, r2, _ = kopiur_secrets(directory, "bazarr")
         self.assertEqual(nas["spec"]["target"]["template"]["data"]["KOPIA_RCLONE_CONFIG"],
                          "{{ .NAS_RCLONE_CONFIG }}")
         self.assertNotIn("guest", json.dumps(nas))
-        repositories = load_documents(directory / "kopiur-repositories.yaml")
+        repositories = kopiur_repositories(directory, "bazarr")
         self.assertEqual(repositories[0]["spec"]["backend"]["rclone"]["remotePath"],
                          "mnemosyne:kopiur-bazarr")
         self.assertEqual(repositories[1]["spec"]["backend"]["s3"]["bucket"], "kopiur-bazarr")
@@ -236,7 +258,7 @@ class ManifestTests(unittest.TestCase):
 
     def test_radarr_primary_has_proved_online_daily_cadence_and_inactive_history(self):
         directory = REPO / "kubernetes/apps/arrs/radarr/app"
-        docs = load_documents(directory / "kopiur-policy.yaml")
+        docs = render_kustomize_docs(directory)
         schedules = {doc["metadata"]["name"]: doc for doc in docs if doc["kind"] == "SnapshotSchedule"}
         self.assertEqual(set(schedules), {"radarr-daily", "radarr-primary"})
         self.assertTrue(schedules["radarr-daily"]["spec"]["schedule"]["suspend"])
@@ -300,10 +322,11 @@ class ManifestTests(unittest.TestCase):
                 self.assertFalse(hook["continueOnFailure"])
                 if app == "radarr":
                     # Kustomize injects the reviewed hot-delivered online helper.
-                    expected = ["timeout", "--kill-after=30", "600", "sh", "-c", ""]
+                    expected = ["timeout", "--kill-after=30", "600", "sh", "-c",
+                                (directory / "recurring-capture.sh").read_text()]
                 elif app == "sonarr":
                     # Kustomize injects online-capture.sh inline without restarting Pods.
-                    expected = ["sh", "-ec", "REPLACED_BY_KUSTOMIZE"]
+                    expected = ["sh", "-ec", (directory / "online-capture.sh").read_text()]
                 else:
                     expected = ["timeout", "600", "sh", "/kopiur/capture.sh"]
                 self.assertEqual(hook["command"], expected)
@@ -313,8 +336,7 @@ class ManifestTests(unittest.TestCase):
         for app in APPS:
             with self.subTest(app=app):
                 directory = REPO / "kubernetes/apps/arrs" / app / "app"
-                rendered = subprocess.run(["kubectl", "kustomize", str(directory)], capture_output=True, check=True).stdout
-                docs = load_documents(text=rendered)
+                docs = render_kustomize_docs(directory)
                 hr = next(d for d in docs if d["kind"] == "HelmRelease")
                 values = hr["spec"]["values"]
                 self.assertEqual(len(values["controllers"]), 1)
@@ -361,7 +383,7 @@ class ManifestTests(unittest.TestCase):
                         self.assertEqual(controller["containers"]["app"]["command"],
                                          ["/usr/bin/catatonit", "--", "sh", "/kopiur/recurring.sh", "supervise", "/entrypoint.sh"])
                         self.assertEqual(controller["containers"]["app"]["probes"]["readiness"]["spec"]["httpGet"]["path"], "/ping")
-                secrets = load_documents(directory / "externalsecret-kopiur.yaml")
+                secrets = kopiur_secrets(directory, app)
                 for secret in secrets:
                     self.assertEqual(secret["spec"]["dataFrom"], [{"extract": {"key": "kopiur-" + app}}])
                 self.assertNotIn("SUPER", json.dumps(secrets))

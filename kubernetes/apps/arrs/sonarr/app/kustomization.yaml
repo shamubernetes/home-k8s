@@ -7,16 +7,12 @@ resources:
 - ./externalsecret.yaml
 - ./externalsecret-oidc.yaml
 - ./kopiur-retained-pvc.yaml
-- ./legacy-recovery-secrets.yaml
 - ./helmrelease.yaml
 - ./httproute-envoy-api.yaml
 - ./httproute-envoy-browser.yaml
 - ./securitypolicy-oidc.yaml
 - ./service-envoy-dns.yaml
 - ../../../../templates/gatus/guarded
-- ./externalsecret-kopiur.yaml
-- ./kopiur-repositories.yaml
-- ./kopiur-policy.yaml
 - ./kopiur-original-snapshot.yaml
 - ./kopiur-original-snapshot-bounded.yaml
 - ./kopiur-original-snapshot-observed.yaml
@@ -24,22 +20,30 @@ resources:
 - ./kopiur-original-replication.yaml
 - ./kopiur-original-r2-retained.yaml
 - ./kopiur-first-scheduled-r2-retained.yaml
+- ./kopiur-policy-schedule.yaml
 components:
+- ../../../../components/legacy-volsync-recovery-secrets
 - ../../../../components/kopiur-postgres
+- ../../../../components/kopiur-secrets
+- ../../../../components/kopiur-secrets-postgres
+- ../../../../components/kopiur-repositories
+- ../../../../components/kopiur-policy-base
 patches:
 - path: ./kopiur-postgres-patch.yaml
 - path: ./kopiur-recurring-runtime-patch.yaml
+- path: ./kopiur-repositories-patch.yaml
+- path: ./kopiur-policy.yaml
 configMapGenerator:
 - name: sonarr-kopiur-online-capture
   files:
-  - capture=./online-capture.sh
+    - capture=./online-capture.sh
   options:
     annotations:
       reloader.stakater.com/ignore: "true"
 - name: sonarr-kopiur-recurring
   files:
-  - recurring.sh=./recurring.sh
-  - recurring-capture.sh=./recurring-capture.sh
+    - recurring.sh=./recurring.sh
+    - recurring-capture.sh=./recurring-capture.sh
 generatorOptions:
   disableNameSuffixHash: true
 replacements:
@@ -48,8 +52,8 @@ replacements:
     name: sonarr-kopiur-online-capture
     fieldPath: data.capture
   targets:
-  - select:
-      kind: SnapshotPolicy
-      name: sonarr
-    fieldPaths:
-    - spec.hooks.beforeSnapshot.0.workloadExec.command.2
+    - select:
+        kind: SnapshotPolicy
+        name: ^\$\{APP\}$
+      fieldPaths:
+        - spec.hooks.beforeSnapshot.0.workloadExec.command.2

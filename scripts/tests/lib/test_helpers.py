@@ -1,6 +1,8 @@
 """Standard-library-only shared helpers for repository Python tests."""
 from __future__ import annotations
 
+import copy
+import functools
 import importlib.machinery
 import importlib.util
 import json
@@ -139,3 +141,85 @@ def load_yaml(
     if len(docs) != 1:
         raise ValueError(f"Expected 1 YAML document, got {len(docs)}")
     return docs[0]
+
+
+_INNER_FLUX_VAR_RE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^{}]*))?\}")
+
+
+@functools.lru_cache(maxsize=1)
+def _common_flux_vars() -> dict[str, str]:
+    variables: dict[str, str] = {}
+    for rel in (
+        "kubernetes/flux/vars/cluster-settings.yaml",
+        "kubernetes/flux/vars/volsync-schedules.yaml",
+    ):
+        for doc in load_yaml_docs(REPO_ROOT / rel):
+            if isinstance(doc, dict):
+                for key, value in (doc.get("data") or {}).items():
+                    variables[str(key)] = str(value)
+    return variables
+
+
+def _owner_ks_vars(kustomize_dir: Path, ks_path: Path | None) -> dict[str, str]:
+    rel_dir = kustomize_dir.relative_to(REPO_ROOT).as_posix()
+    candidates = [ks_path] if ks_path is not None else sorted(kustomize_dir.parent.glob("*ks.yaml"))
+    for candidate in candidates:
+        if not candidate.exists():
+            continue
+        for doc in load_yaml_docs(candidate):
+            if not isinstance(doc, dict) or doc.get("kind") != "Kustomization":
+                continue
+            spec = doc.get("spec") or {}
+            path = str(spec.get("path") or "").lstrip("./").rstrip("/")
+            if path == rel_dir:
+                return {
+                    str(k): str(v)
+                    for k, v in ((spec.get("postBuild") or {}).get("substitute") or {}).items()
+                }
+    return {}
+
+
+def _substitute_flux_vars(text: str, variables: dict[str, str]) -> str:
+    for _ in range(6):
+        def _replace(match: re.Match[str]) -> str:
+            name, default = match.group(1), match.group(2)
+            value = variables.get(name)
+            if value is not None and value != "":
+                return value
+            if default is not None:
+                return default
+            return match.group(0)
+
+        updated = _INNER_FLUX_VAR_RE.sub(_replace, text)
+        if updated == text:
+            break
+        text = updated
+    return text
+
+
+@functools.lru_cache(maxsize=64)
+def _render_kustomize_cached(resolved_dir: str, resolved_ks: str | None) -> tuple[Any, ...]:
+    target_dir = Path(resolved_dir)
+    ks_path = Path(resolved_ks) if resolved_ks is not None else None
+    result = subprocess.run(
+        ["kubectl", "kustomize", str(target_dir)],
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    variables = dict(_common_flux_vars())
+    variables.update(_owner_ks_vars(target_dir, ks_path))
+    rendered = _substitute_flux_vars(result.stdout, variables)
+    return tuple(load_yaml_docs(text=rendered, timeout=30))
+
+
+def render_kustomize_docs(
+    kustomize_dir: Path | str,
+    *,
+    ks_path: Path | str | None = None,
+) -> list[Any]:
+    """Render a Kustomize directory and apply offline Flux postBuild substitutions."""
+    resolved_dir = str(Path(kustomize_dir).resolve())
+    resolved_ks = str(Path(ks_path).resolve()) if ks_path is not None else None
+    return [copy.deepcopy(doc) for doc in _render_kustomize_cached(resolved_dir, resolved_ks)]

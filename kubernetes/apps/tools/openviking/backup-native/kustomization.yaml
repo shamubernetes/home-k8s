@@ -8,16 +8,15 @@ resources:
   - hook-recovery.yaml
   - policy-auth.yaml
   - policy-models.yaml
-
   - policy.yaml
-  - repositories.yaml
-  - externalsecret.yaml
   - schedule.yaml
   - capture-recovery.yaml
   - replication.yaml
   - original-0.yaml
   - original-1.yaml
   - original-2.yaml
+  - ./backends
+  - ./native-auth-externalsecret.yaml
 configMapGenerator:
   - name: openviking-native-capture
     files:

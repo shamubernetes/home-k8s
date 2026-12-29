@@ -1,149 +1,76 @@
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/kopiur.home-operations.com/snapshotpolicy_v1alpha1.json
 apiVersion: kopiur.home-operations.com/v1alpha1
 kind: SnapshotPolicy
 metadata:
-  name: radarr
+  name: ${APP}
   annotations:
     kopiur.home.arpa/online-original-native-recovery: https://github.com/shamubernetes/home-k8s/actions/runs/39522527396
     kopiur.home.arpa/original-native-recovery: https://github.com/shamubernetes/home-k8s/actions/runs/37981655593
 spec:
-  # Actual online original NAS/R2 native recovery39522527396 passed.
-  # The reviewed producer never stops or holds the production application.
   suspend: false
-  repository:
-    kind: Repository
-    name: radarr-nas-smb
-  identity:
-    username: radarr
-    hostname: arrs
-  sources:
-  - pvc:
-      name: radarr
-    sourcePathOverride: /pvc/radarr
-  copyMethod: Snapshot
-  volumeSnapshotClassName: csi-ceph-blockpool
-  staging:
-    timeout: 10m
-    storageClassName: ceph-block
-    accessModes:
-    - ReadWriteOnce
   defaultDeletionPolicy: Retain
   hooks:
     beforeSnapshot:
-    - workloadExec:
-        podSelector:
-          matchLabels:
-            app.kubernetes.io/name: radarr
-            app.kubernetes.io/controller: radarr
-        container: kopiur-postgres
-        # Embed the helper at render time, bypassing stale subPath file mounts.
-        command: [timeout, --kill-after=30, "600", sh, -c, ""]
-        # Native online capture plus escalation and cleanup, never a writer hold.
-        timeout: 13m
-        continueOnFailure: false
+      - workloadExec:
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: radarr
+              app.kubernetes.io/controller: radarr
+          container: kopiur-postgres
+          command:
+            - timeout
+            - --kill-after=30
+            - "600"
+            - sh
+            - -c
+            - ""
+          timeout: 13m
+          continueOnFailure: false
   mover:
-    # Keep headroom for the bounded quick-verifier worker increase below.
     resources:
       requests:
         cpu: 25m
         memory: 128Mi
       limits:
         memory: 4Gi
-    # Full-history quick verify pinned the 24 GiB content cache at 25.9 GB and
-    # thrashed SMB reads (119-134 GB RX, ~0.02 MB/s cache reads), hitting the 1h cap.
-    # Give the ephemeral cache headroom to retain the verified working set.
     cache:
       capacity: 64Gi
       contentCacheSizeMb: 49152
-    podSecurityContext:
-      runAsUser: 568
-      runAsGroup: 568
-      fsGroup: 568
-      fsGroupChangePolicy: OnRootMismatch
   verification:
     quick:
       schedule:
-        cron: "45 8 * * *"
-        jitter: 30m
-      parallel: 4
-      # Kopia 0.23.1 couples tree walking and file readers to this worker count.
-      # 128-worker runs took 41-59m over 14d and exceeded the 1h cap with CPU/memory headroom.
-      # Preserve full retained-history coverage while increasing read concurrency.
+        cron: 45 8 * * *
       fileParallelism: 256
-      maxErrors: 0
     deep:
       schedule:
-        cron: "45 9 * * 0"
-        jitter: 1h
+        cron: 45 9 * * 0
       capacity: 24Gi
-      storageClassName: ceph-block
-      # Full online recovery bundles need concurrent reads within the fixed 1h cap.
       parallel: 8
-    successExpr: "stats.files > 0 && stats.errors == 0"
-    verifyFilesPercent: 100
 ---
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/kopiur.home-operations.com/snapshotschedule_v1alpha1.json
 apiVersion: kopiur.home-operations.com/v1alpha1
 kind: SnapshotSchedule
 metadata:
-  name: radarr-daily
+  name: ${APP}-daily
 spec:
-  policyRef:
-    name: radarr
   schedule:
     suspend: true
-    cron: "45 1 * * *"
-    jitter: 10m
-    runOnCreate: false
-    concurrencyPolicy: Forbid
+    cron: 45 1 * * *
     startingDeadlineSeconds: 3600
   failedJobsHistoryLimit: 3
 ---
-apiVersion: kopiur.home-operations.com/v1alpha1
-kind: SnapshotSchedule
-metadata:
-  name: radarr-primary
-spec:
-  policyRef:
-    name: radarr
-  schedule:
-    suspend: false
-    # One daily online capture; no hourly inherited variable or redundant replay.
-    cron: "40 1 * * *"
-    timezone: UTC
-    jitter: 5m
-    runOnCreate: false
-    concurrencyPolicy: Forbid
-    startingDeadlineSeconds: 3600
-  failedJobsHistoryLimit: 3
----
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/kopiur.home-operations.com/snapshotreplication_v1alpha1.json
 apiVersion: kopiur.home-operations.com/v1alpha1
 kind: SnapshotReplication
 metadata:
-  name: radarr-nas-to-r2
+  name: ${APP}-nas-to-r2
   annotations:
     kopiur.home-operations.com/run-requested: "2026-10-20T19:31:35Z"
 spec:
-  sourceRef:
-    kind: Repository
-    name: radarr-nas-smb
-  destinationRef:
-    kind: Repository
-    name: radarr-r2
   schedule:
-    cron: "20 2 * * *"
+    cron: 20 2 * * *
     timezone: UTC
-    jitter: 10m
   selection:
-    identities:
-      include:
-      - username: radarr
-        hostname: arrs
-        sourcePath: /pvc/radarr
     latestOnly: true
-  migrate:
-    parallel: 2
-    policies: none
-  # Copy the current accepted identity point, not unrelated retained history.
-  # Keep every existing NAS/R2 point and all retention policy ownership in place.
   pruning:
     none: {}
-  suspend: false

@@ -5,7 +5,6 @@ resources:
 - ./ocirepository.yaml
 - ./externalsecret.yaml
 - ./externalsecret-oidc.yaml
-- ./legacy-recovery-secrets.yaml
 - ./helmrelease.yaml
 - ./pvc.yaml
 - ./httproute-envoy-api.yaml
@@ -13,9 +12,6 @@ resources:
 - ./securitypolicy-oidc.yaml
 - ./service-envoy-dns.yaml
 - ../../../../templates/gatus/guarded
-- ./externalsecret-kopiur.yaml
-- ./kopiur-repositories.yaml
-- ./kopiur-policy.yaml
 - ./kopiur-online-original.yaml
 - ./kopiur-capture-recovery.yaml
 - ./kopiur-online-original-r2-retained.yaml
@@ -23,19 +19,27 @@ resources:
 - ./kopiur-original-replication.yaml
 - ./kopiur-original-r2-retained.yaml
 - ./kopiur-first-scheduled-r2-retained.yaml
+- ./kopiur-policy-schedule.yaml
 components:
+- ../../../../components/legacy-volsync-recovery-secrets
 - ../../../../components/kopiur-postgres
+- ../../../../components/kopiur-secrets
+- ../../../../components/kopiur-secrets-postgres
+- ../../../../components/kopiur-repositories
+- ../../../../components/kopiur-policy-base
 patches:
 - path: ./kopiur-postgres-patch.yaml
 - path: ./kopiur-recurring-runtime-patch.yaml
+- path: ./kopiur-repositories-patch.yaml
+- path: ./kopiur-policy.yaml
 configMapGenerator:
 - name: radarr-kopiur-recurring
   options:
     annotations:
       reloader.stakater.com/ignore: "true"
   files:
-  - recurring.sh=./recurring.sh
-  - recurring-capture.sh=./recurring-capture.sh
+    - recurring.sh=./recurring.sh
+    - recurring-capture.sh=./recurring-capture.sh
 generatorOptions:
   disableNameSuffixHash: true
 replacements:
@@ -44,8 +48,8 @@ replacements:
     name: radarr-kopiur-recurring
     fieldPath: data.recurring-capture\.sh
   targets:
-  - select:
-      kind: SnapshotPolicy
-      name: radarr
-    fieldPaths:
-    - spec.hooks.beforeSnapshot.0.workloadExec.command.5
+    - select:
+        kind: SnapshotPolicy
+        name: ^\$\{APP\}$
+      fieldPaths:
+        - spec.hooks.beforeSnapshot.0.workloadExec.command.5

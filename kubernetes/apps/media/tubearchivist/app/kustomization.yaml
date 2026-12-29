@@ -5,8 +5,9 @@ resources:
 - ../backup-native
 - ./ocirepository.yaml
 - ./pvc.yaml
-- ./legacy-recovery-secrets.yaml
 - ./externalsecret.yaml
 - ./helmrelease.yaml
 - ./httproute-envoy.yaml
 - ../../../../templates/gatus/guarded
+components:
+- ../../../../components/legacy-volsync-recovery-secrets

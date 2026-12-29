@@ -21,13 +21,14 @@ resources:
   - kopiur-online-original.yaml
   - native-credentials.yaml
   - policy.yaml
-  - repositories.yaml
-  - externalsecret.yaml
   - capture-pvc.yaml
   - schedule.yaml
   - capture-recovery.yaml
   - verify-helper-6138.yaml
   - replication.yaml
+  - ./backends
+components:
+  - ../../../../components/kopiur-restore-defaults
 configMapGenerator:
   - name: home-assistant-native-capture
     files:

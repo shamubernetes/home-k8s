@@ -2,28 +2,32 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
-- ./externalsecret-kopiur.yaml
-- ./kopiur-repositories.yaml
-- ./kopiur-policy.yaml
 - ./kopiur-shared-originals.yaml
 - ./kopiur-shared-original-consumer.yaml
 - ./ocirepository.yaml
-- ./legacy-recovery-secrets.yaml
 - ./helmrelease.yaml
 - ./httproute-envoy.yaml
 - ../../../../templates/gatus/guarded
+components:
+- ../../../../components/legacy-volsync-recovery-secrets
+- ../../../../components/kopiur-secrets
+- ../../../../components/kopiur-secrets-legacy-shared
+- ../../../../components/kopiur-repositories
+- ../../../../components/kopiur-repositories-legacy-shared
+- ../../../../components/kopiur-policy-base
+patches:
+- path: ./kopiur-repositories-patch.yaml
+- path: ./kopiur-policy.yaml
 configMapGenerator:
 - name: k92-shared-sqlite-originals
   files:
-  - shared-original-reader.py
+    - shared-original-reader.py
   options:
     annotations:
       reloader.stakater.com/ignore: "true"
 - name: cwa-bdl-kopiur-startup
   files:
-  # Byte-identical copy of the existing CWA guard, checked by startup-test.py.
-  # Keep the native BDL entrypoint adaptation in its separate two-line shim.
-  - startup-hold.py=kopiur-startup-hold.py
-  - native-init.sh=kopiur-init.sh
+    - startup-hold.py=kopiur-startup-hold.py
+    - native-init.sh=kopiur-init.sh
 generatorOptions:
   disableNameSuffixHash: true

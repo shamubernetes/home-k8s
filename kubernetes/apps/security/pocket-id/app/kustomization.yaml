@@ -6,7 +6,6 @@ resources:
 - ../backup-native
 - ./ocirepository.yaml
 - ./pvc.yaml
-- ./legacy-recovery-secrets.yaml
 - ./externalsecret.yaml
 - ./objectbucketclaim.yaml
 - ./poddisruptionbudget.yaml
@@ -14,3 +13,5 @@ resources:
 - ./httproute-envoy.yaml
 - ./httproute-email-logo-external.yaml
 - ./httproute-oidc-external.yaml
+components:
+- ../../../../components/legacy-volsync-recovery-secrets

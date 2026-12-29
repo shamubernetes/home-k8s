@@ -2,7 +2,6 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
-- ./legacy-recovery-secrets.yaml
 - ./kopiur-native-consumers.yaml
 - ./kopiur-original-r2-restore.yaml
 - ./kopiur-original-nas-restore.yaml
@@ -16,3 +15,5 @@ configMapGenerator:
       reloader.stakater.com/ignore: "true"
 generatorOptions:
   disableNameSuffixHash: true
+components:
+- ../../../../components/legacy-volsync-recovery-secrets

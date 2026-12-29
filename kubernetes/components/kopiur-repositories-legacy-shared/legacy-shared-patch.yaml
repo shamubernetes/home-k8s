@@ -1,0 +1,23 @@
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/kopiur.home-operations.com/repository_v1alpha1.json
+apiVersion: kopiur.home-operations.com/v1alpha1
+kind: Repository
+metadata:
+  name: ${APP}-nas-smb
+spec:
+  backend:
+    rclone:
+      remotePath: mnemosyne:Backups/kopiur/${APP}-smb
+  maintenance:
+    enabled: true
+---
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/kopiur.home-operations.com/repository_v1alpha1.json
+apiVersion: kopiur.home-operations.com/v1alpha1
+kind: Repository
+metadata:
+  name: ${APP}-r2
+spec:
+  backend:
+    s3:
+      bucket: storage-backup
+  maintenance:
+    enabled: true

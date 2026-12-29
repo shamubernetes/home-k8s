@@ -14,7 +14,11 @@ import sys
 import tempfile
 import unittest
 
-from lib.test_helpers import REPO_ROOT as REPO, load_yaml_docs as load_documents
+from lib.test_helpers import (
+    REPO_ROOT as REPO,
+    load_yaml_docs as load_documents,
+    render_kustomize_docs,
+)
 
 APPS = ("cwa-bdl", "sabnzbd", "listenarr")
 
@@ -24,9 +28,10 @@ class CohortTests(unittest.TestCase):
     def setUpClass(cls):
         cls.policies = {}
         for app in APPS:
-            path = REPO / "kubernetes/apps/arrs" / app / "app/kopiur-policy.yaml"
-            docs = load_documents(path)
-            cls.policies[app] = docs[0]
+            docs = render_kustomize_docs(REPO / "kubernetes/apps/arrs" / app / "app")
+            cls.policies[app] = next(
+                d for d in docs if d["kind"] == "SnapshotPolicy" and d["metadata"]["name"] == app
+            )
 
     def fixture(self, app, root):
         if app == 'sabnzbd':
@@ -145,8 +150,10 @@ class CohortTests(unittest.TestCase):
         for app in APPS:
             with self.subTest(app=app):
                 appdir = REPO / 'kubernetes/apps/arrs' / app
-                docs = load_documents(appdir / 'app/kopiur-policy.yaml')
-                policy, schedule, replication = docs
+                rendered = render_kustomize_docs(appdir / 'app')
+                policy = next(d for d in rendered if d['kind'] == 'SnapshotPolicy' and d['metadata']['name'] == app)
+                schedule = next(d for d in rendered if d['kind'] == 'SnapshotSchedule' and d['metadata']['name'] == app + '-daily')
+                replication = next(d for d in rendered if d['kind'] == 'SnapshotReplication' and d['metadata']['name'] == app + '-nas-to-r2')
                 spec = policy['spec']
                 self.assertEqual(spec['repository']['name'], app + '-nas-smb')
                 self.assertEqual(spec['sources'][0]['pvc']['name'], app)
@@ -157,11 +164,16 @@ class CohortTests(unittest.TestCase):
                 self.assertFalse(schedule['spec']['schedule']['runOnCreate'])
                 self.assertEqual(replication['spec']['sourceRef']['name'], app + '-nas-smb')
                 self.assertEqual(replication['spec']['destinationRef']['name'], app + '-r2')
-                resources = load_documents(appdir / 'app/kustomization.yaml')[0]['resources']
+                kust = load_documents(appdir / 'app/kustomization.yaml')[0]
+                resources = kust['resources']
+                components = kust.get('components', [])
                 self.assertNotIn('../../../../templates/volsync', resources)
-                self.assertIn('./legacy-recovery-secrets.yaml', resources)
-                self.assertIn('./kopiur-policy.yaml', resources)
-                secrets = load_documents(appdir / 'app/externalsecret-kopiur.yaml')
+                self.assertIn('../../../../components/legacy-volsync-recovery-secrets', components)
+                self.assertIn('../../../../components/kopiur-policy-base', components)
+                secrets = [
+                    next(d for d in rendered if d['kind'] == 'ExternalSecret' and d['metadata']['name'] == app + '-kopiur-nas'),
+                    next(d for d in rendered if d['kind'] == 'ExternalSecret' and d['metadata']['name'] == app + '-kopiur-r2'),
+                ]
                 self.assertEqual(secrets[0]['spec']['dataFrom'][0]['extract']['key'], 'kopiur-' + app)
                 self.assertEqual(secrets[1]['spec']['dataFrom'][-1]['extract']['key'], 'kopiur-' + app)
                 self.assertNotEqual(secrets[0]['spec']['target']['template']['data']['KOPIA_PASSWORD'],

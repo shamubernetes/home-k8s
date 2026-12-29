@@ -1,0 +1,16 @@
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/kopiur.home-operations.com/snapshotschedule_v1alpha1.json
+apiVersion: kopiur.home-operations.com/v1alpha1
+kind: SnapshotSchedule
+metadata:
+  name: grimmory-hourly
+spec:
+  policyRef:
+    name: grimmory
+  schedule:
+    cron: 45 16 * * *
+    timezone: UTC
+    runOnCreate: false
+    concurrencyPolicy: Forbid
+    suspend: false
+  deletion:
+    onScheduleDelete: Retain

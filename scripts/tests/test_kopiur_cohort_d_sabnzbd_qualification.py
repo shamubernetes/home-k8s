@@ -102,8 +102,9 @@ class OriginalQualificationTests(unittest.TestCase):
         self.assertIn('- ./restores.yaml', qualification)
         self.assertIn('- ./native-proof.yaml', qualification)
         self.assertNotIn('../../../../templates/volsync', kustomization)
-        self.assertIn('- ./legacy-recovery-secrets.yaml', kustomization)
-        self.assertIn('- ./kopiur-policy.yaml', kustomization)
+        self.assertIn('- ../../../../components/legacy-volsync-recovery-secrets', kustomization)
+        self.assertIn('- ../../../../components/kopiur-policy-base', kustomization)
+        self.assertIn('path: ./kopiur-policy.yaml', kustomization)
 
 
 if __name__ == '__main__':

@@ -12,7 +12,7 @@ import tempfile
 import threading
 import unittest
 
-from lib.test_helpers import REPO_ROOT, load_script_module, load_yaml_docs
+from lib.test_helpers import REPO_ROOT, load_script_module, render_kustomize_docs
 
 ROOT = REPO_ROOT
 APP = ROOT / 'kubernetes/apps/arrs/sabnzbd'
@@ -56,7 +56,8 @@ class RuntimeAPI:
 
 
 def hook_code():
-    policy = load_yaml_docs(APP / 'app/kopiur-policy.yaml')[0]
+    docs = render_kustomize_docs(APP / 'app')
+    policy = next(d for d in docs if d['kind'] == 'SnapshotPolicy' and d['metadata']['name'] == 'sabnzbd')
     return policy['spec']['hooks']['beforeSnapshot'][0]['workloadExec']['command'][2]
 
 

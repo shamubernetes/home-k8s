@@ -1,130 +1,62 @@
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/kopiur.home-operations.com/snapshotpolicy_v1alpha1.json
 apiVersion: kopiur.home-operations.com/v1alpha1
 kind: SnapshotPolicy
 metadata:
-  name: sonarr
+  name: ${APP}
   annotations:
     kopiur.home.arpa/original-native-recovery: https://github.com/shamubernetes/home-k8s/actions/runs/38018173473
 spec:
-  # Independent original production NAS/R2 native recovery passed before activation.
   suspend: false
-  repository:
-    kind: Repository
-    name: sonarr-nas-smb
-  identity:
-    username: sonarr
-    hostname: arrs
-  sources:
-  - pvc:
-      name: sonarr
-    sourcePathOverride: /pvc/sonarr
-  copyMethod: Snapshot
-  volumeSnapshotClassName: csi-ceph-blockpool
-  staging:
-    timeout: 10m
-    storageClassName: ceph-block
-    accessModes:
-    - ReadWriteOnce
   defaultDeletionPolicy: Retain
   hooks:
     beforeSnapshot:
-    - workloadExec:
-        podSelector:
-          matchLabels:
-            app.kubernetes.io/name: sonarr
-            app.kubernetes.io/controller: sonarr
-        container: kopiur-postgres
-        # Inline delivery avoids immutable subPath mounts and any Pod restart.
-        command: [sh, -ec, REPLACED_BY_KUSTOMIZE]
-        timeout: 10m
-        continueOnFailure: false
-  mover:
-    podSecurityContext:
-      runAsUser: 568
-      runAsGroup: 568
-      fsGroup: 568
-      fsGroupChangePolicy: OnRootMismatch
+      - workloadExec:
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: sonarr
+              app.kubernetes.io/controller: sonarr
+          container: kopiur-postgres
+          command:
+            - sh
+            - -ec
+            - REPLACED_BY_KUSTOMIZE
+          timeout: 10m
+          continueOnFailure: false
   verification:
     quick:
       schedule:
-        cron: "40 11 * * *"
+        cron: 40 11 * * *
         timezone: America/New_York
-        jitter: 30m
-      parallel: 4
-      # Full-history verification is I/O-bound; keep coverage and deadline intact.
       fileParallelism: 8
-      maxErrors: 0
     deep:
       schedule:
-        cron: "45 9 * * 0"
-        jitter: 1h
+        cron: 45 9 * * 0
       capacity: 15Gi
-      storageClassName: ceph-block
-      parallel: 2
-    successExpr: "stats.files > 0 && stats.errors == 0"
-    verifyFilesPercent: 100
 ---
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/kopiur.home-operations.com/snapshotschedule_v1alpha1.json
 apiVersion: kopiur.home-operations.com/v1alpha1
 kind: SnapshotSchedule
 metadata:
-  name: sonarr-daily
+  name: ${APP}-daily
 spec:
-  policyRef:
-    name: sonarr
   schedule:
     suspend: true
-    cron: "45 1 * * *"
-    jitter: 10m
-    runOnCreate: false
-    concurrencyPolicy: Forbid
+    cron: 45 1 * * *
     startingDeadlineSeconds: 3600
   failedJobsHistoryLimit: 3
 ---
-apiVersion: kopiur.home-operations.com/v1alpha1
-kind: SnapshotSchedule
-metadata:
-  name: sonarr-primary
-spec:
-  policyRef:
-    name: sonarr
-  schedule:
-    # Actual online source and exact independent offsite copy succeeded.
-    suspend: false
-    cron: "45 1 * * *"
-    timezone: America/New_York
-    jitter: 10m
-    runOnCreate: false
-    concurrencyPolicy: Forbid
-    startingDeadlineSeconds: 3600
-  failedJobsHistoryLimit: 3
----
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/kopiur.home-operations.com/snapshotreplication_v1alpha1.json
 apiVersion: kopiur.home-operations.com/v1alpha1
 kind: SnapshotReplication
 metadata:
-  name: sonarr-nas-to-r2
+  name: ${APP}-nas-to-r2
   annotations:
     kopiur.home-operations.com/run-requested: "2026-10-21T10:49:00Z"
 spec:
-  sourceRef:
-    kind: Repository
-    name: sonarr-nas-smb
-  destinationRef:
-    kind: Repository
-    name: sonarr-r2
   schedule:
-    cron: "45 2 * * *"
+    cron: 45 2 * * *
     timezone: America/New_York
-    jitter: 10m
   selection:
-    identities:
-      include:
-      - username: sonarr
-        hostname: arrs
-        sourcePath: /pvc/sonarr
     latestOnly: true
-  migrate:
-    parallel: 2
-    policies: none
   pruning:
     none: {}
-  # Original native proof and the first primary-schedule capture passed.
-  suspend: false

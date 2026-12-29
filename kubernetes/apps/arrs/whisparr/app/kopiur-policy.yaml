@@ -1,161 +1,85 @@
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/kopiur.home-operations.com/snapshotpolicy_v1alpha1.json
 apiVersion: kopiur.home-operations.com/v1alpha1
 kind: SnapshotPolicy
 metadata:
-  name: whisparr
+  name: ${APP}
   annotations:
     kopiur.home.arpa/original-native-recovery: https://github.com/shamubernetes/home-k8s/actions/runs/38035330767
 spec:
-  # Actual current original NAS/R2 native recovery passed without writer holds.
   suspend: false
-  repository:
-    kind: Repository
-    name: whisparr-nas-smb
-  identity:
-    username: whisparr
-    hostname: arrs
-  sources:
-  - pvc:
-      name: whisparr
-    sourcePathOverride: /pvc/whisparr
-  copyMethod: Snapshot
-  volumeSnapshotClassName: csi-ceph-blockpool
-  staging:
-    timeout: 10m
-    storageClassName: ceph-block
-    accessModes:
-    - ReadWriteOnce
   defaultDeletionPolicy: Retain
   files:
-    # Keep COMPLETE/current; the paired archive contains every application file.
-    # recurring-capture.sh owns the ordered native root .kopiaignore whitelist.
-    # The helper's prior bundle is redundant and removed at the next capture.
-    # Preserve Kopiur's default excludes because an explicit list replaces them.
     ignoreRules:
-    - /lost+found
-    - System Volume Information
-    - $RECYCLE.BIN
-    - '@eaDir'
-    - .snapshot
-    - /.kopiur-postgres/previous
+      - /lost+found
+      - System Volume Information
+      - $RECYCLE.BIN
+      - '@eaDir'
+      - .snapshot
+      - /.kopiur-postgres/previous
   hooks:
     beforeSnapshot:
-    - workloadExec:
-        podSelector:
-          matchLabels:
-            app.kubernetes.io/name: whisparr
-            app.kubernetes.io/controller: whisparr
-        container: kopiur-postgres
-        # Embed the helper at render time, bypassing stale subPath file mounts.
-        command: [timeout, --kill-after=30, "2400", sh, -c, ""]
-        # Native online capture plus escalation and cleanup, never a writer hold.
-        timeout: 45m
-        continueOnFailure: false
+      - workloadExec:
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: whisparr
+              app.kubernetes.io/controller: whisparr
+          container: kopiur-postgres
+          command:
+            - timeout
+            - --kill-after=30
+            - "2400"
+            - sh
+            - -c
+            - ""
+          timeout: 45m
+          continueOnFailure: false
   mover:
-    # Retained archive working sets exceed Kopia's default content cache.
-    # Keep this disposable cache local rather than adding replicated Ceph usage.
     cache:
       mode: Ephemeral
       capacity: 64Gi
       storageClassName: openebs-hostpath
       contentCacheSizeMb: 49152
-    podSecurityContext:
-      runAsUser: 568
-      runAsGroup: 568
-      fsGroup: 568
-      fsGroupChangePolicy: OnRootMismatch
   verification:
     quick:
       schedule:
-        cron: "5 13 * * *"
+        cron: 5 13 * * *
         timezone: America/New_York
-        jitter: 30m
-      parallel: 4
-      # Kopia 0.23.1 uses fileParallelism for tree and file verification workers.
-      # Full retained-history verification exhausted 3600s at 512 workers.
-      # Increase native I/O concurrency without reducing integrity coverage.
       fileParallelism: 1024
-      maxErrors: 0
     deep:
       schedule:
-        # Keep the large host-local scratch load out of the Sunday verifier wave.
-        cron: "30 4 * * 4"
+        cron: 30 4 * * 4
         timezone: America/New_York
-        jitter: 1h
       capacity: 45Gi
-      # Disposable native restore scratch, not application or repository storage.
-      # Ceph-backed scratch missed the unchanged deadline on the reduced real tree.
       storageClassName: openebs-hostpath
-      # Use Kopia's native restore default for the 100k-file production tree.
-      # Two workers missed the admitted 3600s deadline; keep that cap unchanged.
       parallel: 8
-    successExpr: "stats.files > 0 && stats.errors == 0"
-    verifyFilesPercent: 100
 ---
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/kopiur.home-operations.com/snapshotschedule_v1alpha1.json
 apiVersion: kopiur.home-operations.com/v1alpha1
 kind: SnapshotSchedule
 metadata:
-  name: whisparr-daily
+  name: ${APP}-daily
 spec:
-  policyRef:
-    name: whisparr
   schedule:
     suspend: true
-    cron: "45 1 * * *"
-    jitter: 10m
-    runOnCreate: false
-    concurrencyPolicy: Forbid
+    cron: 45 1 * * *
     startingDeadlineSeconds: 3600
   failedJobsHistoryLimit: 3
 ---
-apiVersion: kopiur.home-operations.com/v1alpha1
-kind: SnapshotSchedule
-metadata:
-  name: whisparr-primary
-spec:
-  policyRef:
-    name: whisparr
-  schedule:
-    suspend: false
-    timezone: UTC
-    # Leave room for both strict capture attempts before midnight metadata refreshes.
-    cron: "50 22 * * *"
-    jitter: 10m
-    runOnCreate: true
-    concurrencyPolicy: Forbid
-    startingDeadlineSeconds: 3600
-  failedJobsHistoryLimit: 3
----
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/kopiur.home-operations.com/snapshotreplication_v1alpha1.json
 apiVersion: kopiur.home-operations.com/v1alpha1
 kind: SnapshotReplication
 metadata:
-  name: whisparr-nas-to-r2
+  name: ${APP}-nas-to-r2
   annotations:
     kopiur.home-operations.com/run-requested: "2026-10-20T19:31:35Z"
 spec:
-  sourceRef:
-    kind: Repository
-    name: whisparr-nas-smb
-  destinationRef:
-    kind: Repository
-    name: whisparr-r2
   schedule:
-    cron: "30 0 * * *"
+    cron: 30 0 * * *
     timezone: UTC
-    jitter: 10m
   selection:
-    identities:
-      include:
-      - username: whisparr
-        hostname: arrs
-        sourcePath: /pvc/whisparr
     latestOnly: true
-  migrate:
-    parallel: 2
-    policies: none
   mover:
     cache:
-      # Kopiur splits these shared budgets between the source and destination.
-      # Each connection keeps 2457Mi content and 614Mi metadata cache.
       capacity: 16Gi
       contentCacheSize:
         size: 4914Mi
@@ -163,6 +87,3 @@ spec:
         size: 1228Mi
   pruning:
     none: {}
-  # Qualify the accepted current point within the existing bounded mover.
-  # No old NAS or R2 point is pruned or relocated as a prerequisite.
-  suspend: false

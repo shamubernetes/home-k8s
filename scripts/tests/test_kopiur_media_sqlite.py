@@ -12,7 +12,7 @@ import time
 import unittest
 import uuid
 
-from lib.test_helpers import REPO_ROOT as REPO, load_yaml_docs as load_documents
+from lib.test_helpers import REPO_ROOT as REPO, load_yaml_docs as load_documents, render_kustomize_docs
 
 APPS = {'kometa': 'config.cache', 'audiobookshelf': 'absdatabase.sqlite'}
 
@@ -37,13 +37,14 @@ class MediaHookTests(unittest.TestCase):
         subprocess.run(['docker', 'info', '--format', '{{.OSType}}'], check=True, capture_output=True)
         for app in APPS:
             appdir = REPO / 'kubernetes/apps/media' / app / 'app'
-            docs = load_documents(appdir / 'kopiur-policy.yaml')
+            docs = render_kustomize_docs(appdir)
+            policy = next(d for d in docs if d['kind'] == 'SnapshotPolicy' and d['metadata']['name'] == app)
             image = load_documents(appdir / 'helmrelease.yaml')[0]['spec']['values']['controllers']
             image = next(iter(image.values()))['containers']['app']['image']
             reference = image['repository'] + ':' + image['tag']
             # No mutable replacement image, API stubs, or external sqlite package.
             subprocess.run(['docker', 'image', 'inspect', reference], check=True, capture_output=True)
-            cls.apps[app] = (reference, docs[0]['spec']['hooks']['beforeSnapshot'][0]['workloadExec']['command'])
+            cls.apps[app] = (reference, policy['spec']['hooks']['beforeSnapshot'][0]['workloadExec']['command'])
 
     @contextlib.contextmanager
     def container(self, app):
@@ -308,7 +309,10 @@ class MediaPolicyTests(unittest.TestCase):
         for app in APPS:
             with self.subTest(app=app):
                 appdir = REPO / 'kubernetes/apps/media' / app
-                policy, schedule, replication = load_documents(appdir / 'app/kopiur-policy.yaml')
+                rendered = render_kustomize_docs(appdir / 'app')
+                policy = next(d for d in rendered if d['kind'] == 'SnapshotPolicy' and d['metadata']['name'] == app)
+                schedule = next(d for d in rendered if d['kind'] == 'SnapshotSchedule' and d['metadata']['name'] == app + '-daily')
+                replication = next(d for d in rendered if d['kind'] == 'SnapshotReplication' and d['metadata']['name'] == app + '-nas-to-r2')
                 spec = policy['spec']
                 self.assertEqual(spec['repository']['name'], app + '-nas-smb')
                 self.assertEqual(spec['identity'], {'username': app, 'hostname': 'media'})
@@ -322,16 +326,22 @@ class MediaPolicyTests(unittest.TestCase):
                 self.assertFalse(schedule['spec']['schedule']['runOnCreate'])
                 self.assertEqual(replication['spec']['sourceRef']['name'], app + '-nas-smb')
                 self.assertEqual(replication['spec']['destinationRef']['name'], app + '-r2')
-                repos = load_documents(appdir / 'app/kopiur-repositories.yaml')
+                repos = [
+                    next(d for d in rendered if d['kind'] == 'Repository' and d['metadata']['name'] == app + '-nas-smb'),
+                    next(d for d in rendered if d['kind'] == 'Repository' and d['metadata']['name'] == app + '-r2'),
+                ]
                 for mover in [spec['mover'], *(r['spec']['moverDefaults'] for r in repos)]:
                     self.assertEqual(mover['securityContext']['capabilities'], {'drop': ['ALL']})
                     self.assertFalse(mover['securityContext']['allowPrivilegeEscalation'])
                     self.assertTrue(mover['podSecurityContext']['runAsNonRoot'])
                     for field in ('runAsUser', 'runAsGroup', 'fsGroup'):
                         self.assertEqual(mover['podSecurityContext'][field], 568)
-                resources = load_documents(appdir / 'app/kustomization.yaml')[0]['resources']
-                self.assertIn('../../../../templates/volsync', resources)
-                secrets = load_documents(appdir / 'app/externalsecret-kopiur.yaml')
+                kust = load_documents(appdir / 'app/kustomization.yaml')[0]
+                self.assertIn('../../../../components/legacy-volsync-recovery-secrets', kust.get('components', []))
+                secrets = [
+                    next(d for d in rendered if d['kind'] == 'ExternalSecret' and d['metadata']['name'] == app + '-kopiur-nas'),
+                    next(d for d in rendered if d['kind'] == 'ExternalSecret' and d['metadata']['name'] == app + '-kopiur-r2'),
+                ]
                 for secret in secrets:
                     self.assertEqual(secret['spec']['dataFrom'][-1]['extract']['key'], 'kopiur-' + app)
                     self.assertEqual(secret['spec']['secretStoreRef']['name'], 'op-secret-store')

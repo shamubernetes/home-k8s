@@ -2,22 +2,28 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
-- ./externalsecret-kopiur.yaml
-- ./kopiur-repositories.yaml
-- ./kopiur-policy.yaml
 - ./kopiur-existing-originals.yaml
 - ./kopiur-sqlite-originals.yaml
 - ./ocirepository.yaml
-- ./legacy-recovery-secrets.yaml
 - ./externalsecret.yaml
 - ./helmrelease.yaml
+components:
+- ../../../../components/legacy-volsync-recovery-secrets
+- ../../../../components/kopiur-sqlite-originals
+- ../../../../components/kopiur-secrets
+- ../../../../components/kopiur-secrets-legacy-shared
+- ../../../../components/kopiur-repositories
+- ../../../../components/kopiur-repositories-legacy-shared
+- ../../../../components/kopiur-policy-base
+- ../../../../components/kopiur-restore-defaults
+patches:
+- path: ./kopiur-repositories-patch.yaml
+- path: ./kopiur-policy.yaml
 configMapGenerator:
 - name: kometa-config
   files:
-  - config.yml=./configs/config.yml
-  - kids-movies.yml=./configs/kids-movies.yml
-  - kids-tv.yml=./configs/kids-tv.yml
+    - config.yml=./configs/config.yml
+    - kids-movies.yml=./configs/kids-movies.yml
+    - kids-tv.yml=./configs/kids-tv.yml
 generatorOptions:
   disableNameSuffixHash: true
-components:
-- ../../../../components/kopiur-sqlite-originals

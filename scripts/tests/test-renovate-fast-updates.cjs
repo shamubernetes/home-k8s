@@ -214,9 +214,11 @@ test('another application is enabled by adding one allowlist rule', () => {
 });
 
 test('a feedback bridge pin update also rolls the isolated sanitizer', t => {
-  const app = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'feedback-render-'));
-  t.after(() => fs.rmSync(app, { recursive: true, force: true }));
+  const scratch = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'feedback-render-'));
+  t.after(() => fs.rmSync(scratch, { recursive: true, force: true }));
+  const app = path.join(scratch, 'kubernetes/apps/services/feedback-bridge/app');
   fs.cpSync(path.join(root, 'kubernetes/apps/services/feedback-bridge/app'), app, { recursive: true });
+  fs.cpSync(path.join(root, 'kubernetes/components'), path.join(scratch, 'kubernetes/components'), { recursive: true });
   const pin = '9.8.7@sha256:' + 'a'.repeat(64);
   execFileSync('yq', ['-i', `.spec.values.controllers.watch.containers.app.image.tag = "${pin}"`, path.join(app, 'helmrelease.yaml')]);
   const rendered = execFileSync('kubectl', ['kustomize', app]);

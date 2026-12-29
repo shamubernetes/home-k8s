@@ -175,11 +175,12 @@ class OriginalTests(unittest.TestCase):
                     self.assertEqual((root / "restored/.kopiur-postgres/COMPLETE").read_bytes(), b"x")
 
     def test_native_recovery_compares_representative_application_records(self):
-        text = (ROOT / "scripts/kopiur-postgres-drill").read_text()
-        self.assertIn('"table_fingerprints": fingerprints', text)
-        self.assertIn('response["total"] != expected', text)
-        self.assertIn('restored API record differs from native data', text)
-        self.assertIn('target_info["HostConfig"]["NetworkMode"] != "none"', text)
+        scenarios = (ROOT / "scripts/lib/kopiur_postgres/scenarios.py").read_text()
+        validators = (ROOT / "scripts/lib/kopiur_postgres/validators.py").read_text()
+        self.assertIn('"table_fingerprints": fingerprints', scenarios)
+        self.assertIn('response["total"] != expected', validators)
+        self.assertIn('restored API record differs from native data', validators)
+        self.assertIn('target_info["HostConfig"]["NetworkMode"] != "none"', scenarios)
 
     def test_whisparr_original_reader_budget_is_scoped_and_bounded(self):
         text = SCRIPT.read_text()

@@ -1,0 +1,74 @@
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/cilium.io/ciliumclusterwidenetworkpolicy_v2.json
+apiVersion: cilium.io/v2
+kind: CiliumClusterwideNetworkPolicy
+metadata:
+  name: restrict-etcd-metrics-ingress
+spec:
+  description: >-
+    Restrict plaintext etcd metrics (TCP/2381) on control-plane nodes to
+    observability Prometheus pods while keeping all other host ingress unaffected.
+  nodeSelector:
+    matchLabels:
+      node-role.kubernetes.io/control-plane: ""
+  enableDefaultDeny:
+    ingress: false
+  ingressDeny:
+  - fromEntities:
+    - world
+    - remote-node
+    - unmanaged
+    - ingress
+    - health
+    - init
+    toPorts:
+    - ports:
+      - port: "2381"
+        protocol: TCP
+  - fromEndpoints:
+    - matchExpressions:
+      - key: k8s:io.kubernetes.pod.namespace
+        operator: Exists
+      - key: k8s:io.kubernetes.pod.namespace
+        operator: NotIn
+        values:
+        - observability
+    toPorts:
+    - ports:
+      - port: "2381"
+        protocol: TCP
+  - fromEndpoints:
+    - matchLabels:
+        k8s:io.kubernetes.pod.namespace: observability
+      matchExpressions:
+      - key: k8s:app.kubernetes.io/name
+        operator: NotIn
+        values:
+        - prometheus
+    toPorts:
+    - ports:
+      - port: "2381"
+        protocol: TCP
+  - fromEndpoints:
+    - matchLabels:
+        k8s:io.kubernetes.pod.namespace: observability
+      matchExpressions:
+      - key: k8s:app.kubernetes.io/instance
+        operator: NotIn
+        values:
+        - kube-prometheus-stack
+    toPorts:
+    - ports:
+      - port: "2381"
+        protocol: TCP
+  - fromEndpoints:
+    - matchLabels:
+        k8s:io.kubernetes.pod.namespace: observability
+      matchExpressions:
+      - key: k8s:io.cilium.k8s.policy.serviceaccount
+        operator: NotIn
+        values:
+        - kube-prometheus-stack-prometheus
+    toPorts:
+    - ports:
+      - port: "2381"
+        protocol: TCP

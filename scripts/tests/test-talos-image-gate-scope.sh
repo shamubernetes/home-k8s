@@ -23,10 +23,10 @@ cd "$repo_root"
   scripts/talos-image-gate-scope) == applicable ]]
 [[ $(printf '%s\n' '.github/workflows/image-gate.yaml' 'scripts/talos-image-gate-scope' | scripts/talos-image-gate-scope) == not-applicable ]]
 [[ $(printf '%s\n' 'scripts/helm-image-validation-skips.txt' | scripts/talos-image-gate-scope) == not-applicable ]]
-[[ $(printf '%s\n' 'kubernetes/apps/actions-runner-system/ghar-scale-set/arc-talos/helmrelease.yaml' | scripts/talos-image-gate-scope) == not-applicable ]]
+[[ $(printf '%s\n' 'kubernetes/apps/actions-runner-system/ghar-scale-set/arc-zoo/helmrelease.yaml' | scripts/talos-image-gate-scope) == not-applicable ]]
 [[ $(printf '%s\n' 'talos/talconfig.yaml' | scripts/talos-image-gate-scope) == not-applicable ]]
 [[ $(printf '%s\n' 'talos/patches/worker/runtime.yaml' | scripts/talos-image-gate-scope) == not-applicable ]]
-[[ $(printf '%s\n' 'kubernetes/apps/kyverno/kyverno/policies/talos-runner-boundary.yaml' | scripts/talos-image-gate-scope) == not-applicable ]]
+[[ $(printf '%s\n' 'kubernetes/apps/kyverno/kyverno/policies/safeToEvict.yaml' | scripts/talos-image-gate-scope) == not-applicable ]]
 [[ $(printf '%s\n' 'README.md' | scripts/talos-image-gate-scope) == not-applicable ]]
 
 [[ $(printf '%s\n' \

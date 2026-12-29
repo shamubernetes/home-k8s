@@ -198,7 +198,7 @@ Prefer existing shared data platforms before adding embedded sidecars or app-loc
 ## ARC Runner Capacity
 
 `ghar-set-zoo` and `ghar-set-maudecode` must keep `maxRunners` at least 8.
-Keep `minRunners: 0`; the separate Talos runner set is not part of this rule.
+Keep `minRunners: 0`.
 Never lower these maximums, serialize workflows, cancel legitimate queued jobs,
 or throttle job producers as a workaround for disk saturation. Diagnose and
 repair the storage, I/O path, or demonstrated workload defect instead. Only an

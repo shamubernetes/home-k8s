@@ -23,19 +23,19 @@ spec:
               tag: 17.6.0@sha256:86a1992d46273c58fd4ad95b626081dfaabfe16bd56944675169e406d1a660dd
             env:
               INIT_POSTGRES_DBNAME: chaptarr_main
-            envFrom: &envFrom
+            envFrom: &dbInitEnvFrom
             - secretRef:
-                name: chaptarr-secret
+                name: chaptarr-db-init-secret
           init-db-log:
             image: *postgresInit
             env:
               INIT_POSTGRES_DBNAME: chaptarr_log
-            envFrom: *envFrom
+            envFrom: *dbInitEnvFrom
           init-db-cache:
             image: *postgresInit
             env:
               INIT_POSTGRES_DBNAME: chaptarr_cache
-            envFrom: *envFrom
+            envFrom: *dbInitEnvFrom
         containers:
           app:
             image:
@@ -55,7 +55,9 @@ spec:
               CHAPTARR__SERVER__PORT: &port 8789
               TZ: America/New_York
               UMASK: "002"
-            envFrom: *envFrom
+            envFrom:
+            - secretRef:
+                name: chaptarr-secret
             probes:
               startup:
                 enabled: true

@@ -20,9 +20,9 @@ spec:
             image: &initImage
               repository: ghcr.io/home-operations/postgres-init
               tag: 17.6.0@sha256:86a1992d46273c58fd4ad95b626081dfaabfe16bd56944675169e406d1a660dd
-            envFrom: &envFrom
+            envFrom:
             - secretRef:
-                name: romm-secret
+                name: romm-db-init-secret
           prepare-run:
             image: *initImage
             command: ["/bin/sh", "-ec", "mkdir -p -m 0755 /runtime/s6"]
@@ -49,7 +49,9 @@ spec:
               HASHEOUS_API_ENABLED: "true"
               HLTB_API_ENABLED: "true"
               TZ: America/New_York
-            envFrom: *envFrom
+            envFrom:
+            - secretRef:
+                name: romm-secret
             probes:
               startup:
                 enabled: true

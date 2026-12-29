@@ -18,9 +18,9 @@ spec:
             image:
               repository: ghcr.io/home-operations/postgres-init
               tag: 17.6.0@sha256:86a1992d46273c58fd4ad95b626081dfaabfe16bd56944675169e406d1a660dd
-            envFrom: &envFrom
+            envFrom:
             - secretRef:
-                name: atuin-secret
+                name: atuin-db-init-secret
         containers:
           app:
             image:
@@ -34,7 +34,9 @@ spec:
               ATUIN_METRICS__HOST: 0.0.0.0
               ATUIN_METRICS__PORT: &metricsPort 8080
               ATUIN_TLS__ENABLE: "false"
-            envFrom: *envFrom
+            envFrom:
+            - secretRef:
+                name: atuin-secret
             args: ["start"]
             probes:
               liveness: &probes

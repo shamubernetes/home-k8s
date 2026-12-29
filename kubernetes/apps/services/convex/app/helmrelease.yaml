@@ -25,14 +25,16 @@ spec:
             image:
               repository: ghcr.io/home-operations/postgres-init
               tag: 17.6.0@sha256:86a1992d46273c58fd4ad95b626081dfaabfe16bd56944675169e406d1a660dd
-            envFrom: &envFrom
+            envFrom:
             - secretRef:
-                name: convex-secret
+                name: convex-db-init-secret
           init-buckets:
             image:
               repository: docker.io/amazon/aws-cli
               tag: 2.44.9@sha256:3bf049eeb7a834034d466c5b3ccd7e7bd77a59ccbb6b47d1ddae058296bd01f1
-            envFrom: *envFrom
+            envFrom: &envFrom
+            - secretRef:
+                name: convex-secret
             env:
               S3_ENDPOINT: http://rook-ceph-rgw-ceph-objectstore.rook-ceph.svc.cluster.local:80
               AWS_DEFAULT_REGION: us-east-1

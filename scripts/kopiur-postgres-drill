@@ -6,6 +6,7 @@ ports, and receive only disposable credentials. Source backups are read-only.
 """
 import argparse
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -20,11 +21,25 @@ import uuid
 import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def _load_app_image_resolver():
+    spec = importlib.util.spec_from_file_location(
+        "kopiur_app_image", ROOT / "scripts/kopiur_app_image.py"
+    )
+    if spec is None or spec.loader is None:
+        raise RuntimeError("kopiur_app_image helper unavailable")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.resolve_app_image
+
+
+_resolve_app_image = _load_app_image_resolver()
 CAPTURE = ROOT / "kubernetes/components/kopiur-postgres/capture.sh"
 RADARR_QUIESCE = ROOT / "scripts/kopiur-radarr-quiesce"
 RADARR_RECURRING = ROOT / "scripts/kopiur-radarr-recurring"
 PG_IMAGE = "postgres:17@sha256:67f41722b7a8cbdb868a44a4995c846eddfdc2973bccb291ce937dce88ad5675"
-RADARR_IMAGE = "ghcr.io/home-operations/radarr:6.4.4.10685@sha256:be53998a2d39cfa3c3315b70c7509a6a1f2a10c3aee9337653efc9f4c970430e"
+RADARR_IMAGE = _resolve_app_image("radarr", repo_root=ROOT)
 WHISPARR_CONSISTENCY = (
     "consistency=quiesced-whisparr-stable-filetree",
     "consistency=online-per-database-stable-filetree",
@@ -32,10 +47,10 @@ WHISPARR_CONSISTENCY = (
 PAIRED_APPS = ("bazarr", "radarr", "radarr-3d", "sonarr", "whisparr")
 CONTRACTS = {
     "radarr": (RADARR_IMAGE, ["radarr_main"], "RADARR", 7878, "/config/config.xml"),
-    "radarr-3d": (RADARR_IMAGE, ["radarr_3d_main"], "RADARR", 7878, "/config/config.xml"),
-    "sonarr": ("ghcr.io/home-operations/sonarr:5.0.0.2569@sha256:b699df6b4b10e71ce23fb6fd8944653171f49164f79020cb0ea09e46b51b0517", ["sonarr_main"], "SONARR", 7878, "/config/config.xml"),
-    "whisparr": ("ghcr.io/shamubernetes/whisparr-eros:3.3.7-release.979@sha256:9002dd8e29471d65f0b1a03802a3bf48bb58212435a053bbbe8971f2d2253194", ["whisparrv3_main", "whisparrv3_logs"], "WHISPARR", 7878, "/config/config.xml"),
-    "bazarr": ("ghcr.io/home-operations/bazarr:1.6.2@sha256:17dc1cff22e99694ffbfb06555526cb47a66b362b4d6c982f06b557f7caae2bb", ["bazarr"], "BAZARR", 6767, "/config/config/config.yaml"),
+    "radarr-3d": (_resolve_app_image("radarr-3d", repo_root=ROOT), ["radarr_3d_main"], "RADARR", 7878, "/config/config.xml"),
+    "sonarr": (_resolve_app_image("sonarr", repo_root=ROOT), ["sonarr_main"], "SONARR", 7878, "/config/config.xml"),
+    "whisparr": (_resolve_app_image("whisparr", repo_root=ROOT), ["whisparrv3_main", "whisparrv3_logs"], "WHISPARR", 7878, "/config/config.xml"),
+    "bazarr": (_resolve_app_image("bazarr", repo_root=ROOT), ["bazarr"], "BAZARR", 6767, "/config/config/config.yaml"),
 }
 
 

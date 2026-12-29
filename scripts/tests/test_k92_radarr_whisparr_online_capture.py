@@ -59,7 +59,7 @@ class RenderTests(unittest.TestCase):
             substituted = run("flux", "envsubst", "--strict", input=script)
             self.assertEqual(substituted.returncode, 0, substituted.stderr)
             self.assertEqual(substituted.stdout, script)
-            self.assertTrue(policy["spec"]["suspend"])
+            self.assertFalse(policy["spec"]["suspend"])
             cm = next(d for d in docs if d.get("kind") == "ConfigMap" and d["metadata"]["name"] == app + "-kopiur-recurring")
             self.assertEqual(cm["metadata"]["annotations"]["reloader.stakater.com/ignore"], "true")
             # No HelmRelease inputs changed, including command, mounts and probes.
@@ -79,6 +79,10 @@ class RenderTests(unittest.TestCase):
             self.assertEqual(run("sh", str(appdir(app) / "recurring.sh"), "acquire", "test").returncode, 2)
 
 
+@unittest.skipUnless(
+    os.environ.get("K92_NATIVE_DOCKER") == "1" or os.environ.get("K92_NATIVE_LOCAL") == "1",
+    "Set K92_NATIVE_DOCKER=1 or K92_NATIVE_LOCAL=1 to run live PostgreSQL native capture tests",
+)
 class NativeTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

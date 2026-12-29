@@ -1,28 +1,42 @@
 #!/usr/bin/env python3
 """Qualify Bazarr's disposable Books child mount and independent rollback."""
 import argparse
+import importlib.util
 import json
+from pathlib import Path
 import subprocess
 import uuid
 
-IMAGE = 'ghcr.io/home-operations/bazarr:1.6.2@sha256:17dc1cff22e99694ffbfb06555526cb47a66b362b4d6c982f06b557f7caae2bb'
+
+def _load_app_image_resolver():
+    helper_path = Path(__file__).resolve().parent / 'kopiur_app_image.py'
+    spec = importlib.util.spec_from_file_location('kopiur_app_image', helper_path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError('kopiur_app_image helper unavailable')
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.resolve_app_image
+
+
+_resolve_app_image = _load_app_image_resolver()
+IMAGE = _resolve_app_image('bazarr')
 LABEL = 'k92.bazarr-books-owner'
 CONTRACTS = {
     'bazarr': {'image': IMAGE, 'uid': 568, 'gid': 568, 'writable': ['Movies', 'TV']},
     'radarr': {
-        'image': 'ghcr.io/home-operations/radarr:6.4.4.10685@sha256:be53998a2d39cfa3c3315b70c7509a6a1f2a10c3aee9337653efc9f4c970430e',
+        'image': _resolve_app_image('radarr'),
         'uid': 568, 'gid': 568, 'writable': ['Movies'], 'shell_probe': True,
     },
     'sonarr': {
-        'image': 'ghcr.io/home-operations/sonarr:4.0.20.3012@sha256:1f19eb5e0f421418c1a956bbe01310a0141423afe28bd9a4b1dcb8629ff2bce2',
+        'image': _resolve_app_image('sonarr'),
         'uid': 568, 'gid': 568, 'writable': ['TV'], 'shell_probe': True,
     },
     'whisparr': {
-        'image': 'ghcr.io/shamubernetes/whisparr-eros:3.3.7-release.979@sha256:9002dd8e29471d65f0b1a03802a3bf48bb58212435a053bbbe8971f2d2253194',
+        'image': _resolve_app_image('whisparr'),
         'uid': 568, 'gid': 568, 'writable': ['Adult'], 'shell_probe': True,
     },
     'listenarr': {
-        'image': 'ghcr.io/therobbiedavis/listenarr:canary-0.2.47@sha256:c917f40d7a79f89e10ecef754cf4fd189f018a55ad561f3a8f95f6766e47086b',
+        'image': _resolve_app_image('listenarr'),
         'uid': 0, 'gid': 0, 'writable': ['Audiobooks', 'Downloads'],
     },
 }

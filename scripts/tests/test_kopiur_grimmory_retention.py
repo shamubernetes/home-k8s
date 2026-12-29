@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Exercise Grimmory's Retain mutation with the installed-version Kyverno CLI.
+"""Exercise Grimmory's Retain mutation with the pinned Kyverno CLI.
 
-Run with KYVERNO_CLI pointing to Kyverno v1.18.2 and yq available on PATH.
+Run with the pinned .mise.toml kyverno (or KYVERNO_CLI) and yq on PATH.
 No cluster access or third-party Python dependencies are used.
 """
 import copy
@@ -36,15 +36,22 @@ BASE = {
 
 
 class RetentionTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.binary = os.environ.get("KYVERNO_CLI", "kyverno")
+        help_result = subprocess.run(
+            [cls.binary, "apply", "--help"], text=True, capture_output=True, timeout=15,
+        )
+        cls.output_flag = "--output-file" if "--output-file" in help_result.stdout else "--output"
+
     def apply(self, resource, operation="CREATE", expected="Retain"):
-        binary = os.environ.get("KYVERNO_CLI", "kyverno")
         with tempfile.TemporaryDirectory(prefix="grimmory-retain-") as folder:
             source = Path(folder) / "source.yaml"
             output = Path(folder) / "result.yaml"
             source.write_text(json.dumps(resource))
             result = subprocess.run(
-                [binary, "apply", str(POLICY), "--resource", str(source),
-                 "--set", "request.operation=" + operation, "--output", str(output)],
+                [self.binary, "apply", str(POLICY), "--resource", str(source),
+                 "--set", "request.operation=" + operation, self.output_flag, str(output)],
                 text=True, capture_output=True, timeout=30, check=True,
             )
             self.assertIn("error: 0", result.stdout)

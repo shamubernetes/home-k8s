@@ -1,12 +1,16 @@
 # yaml-language-server: $schema=https://raw.githubusercontent.com/shamubernetes/json-schemas/main/actions.labeler.schema.json
 area/ci:
 - changed-files:
-  - any-glob-to-any-file: .github/**/*
+  - any-glob-to-any-file:
+    - ".github/**/*"
+    - "scripts/**/*"
 area/docs:
 - changed-files:
   - any-glob-to-any-file:
     - "docs/**/*"
-    - "README.md"
+    - "AGENTS.md"
+    - "CLAUDE.md"
+    - ".cursor/rules/**/*"
 area/k8s:
 - changed-files:
   - any-glob-to-any-file: kubernetes/**/*

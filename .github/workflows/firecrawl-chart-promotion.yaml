@@ -131,4 +131,5 @@ jobs:
       env:
         GH_REPO: ${{ github.repository }}
         GH_TOKEN: ${{ steps.app-token.outputs.token }}
-      run: gh pr merge --auto --squash "${{ steps.pull-request.outputs.pull-request-number }}"
+        PR_NUMBER: ${{ steps.pull-request.outputs.pull-request-number }}
+      run: gh pr merge --auto --squash "$PR_NUMBER"

@@ -7,9 +7,9 @@ changelog:
   - title: Kubernetes
     labels:
     - area/k8s
-  - title: Bootstrap
+  - title: Talos
     labels:
-    - area/bootstrap
+    - distro/talos
   - title: Docs
     labels:
     - area/docs
@@ -21,18 +21,18 @@ changelog:
     - area/ci
   - title: Massive Changes
     labels:
-    - size/xxl
-    - size/xl
+    - size/XXL
+    - size/XL
   - title: Large Changes
     labels:
-    - size/l
+    - size/L
   - title: Medium Changes
     labels:
-    - size/m
+    - size/M
   - title: Small Changes
     labels:
-    - size/s
-    - size/xs
+    - size/S
+    - size/XS
   - title: Other Changes
     labels:
     - "*"

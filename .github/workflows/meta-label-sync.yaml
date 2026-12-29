@@ -11,6 +11,10 @@ on:
   schedule:
   - cron: "0 0 * * *" # Every day at midnight
 
+concurrency:
+  group: label-sync
+  cancel-in-progress: false
+
 jobs:
   label-sync:
     name: Label Sync

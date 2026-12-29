@@ -13,7 +13,7 @@ Options:
   --no-health-endpoint    Disable generated HTTP probes explicitly
   --secret                Add ExternalSecret skeleton targeting <app>-secret
   --config-file <path>    Mount a ConfigMap file at the given container path
-  --chart-version <ver>   app-template OCI chart version (default: 5.0.1)
+  --chart-version <ver>   app-template OCI chart version (default: 5.5.1)
 
 Creates a standard Flux/app-template app skeleton and wires it into the parent
 category kustomization. Review generated files before committing.
@@ -38,7 +38,7 @@ port=""
 ingress="internal"
 with_secret=false
 config_file=""
-chart_version="5.0.1"
+chart_version="5.5.1"
 health_path="/"
 probes_enabled=true
 probes_decided=false
@@ -344,7 +344,7 @@ spec:
 EOF
 fi
 
-if ! grep -q -- "- ./${app}/ks.yaml" "$parent"; then
+if ! grep -Fxq -- "- ./${app}/ks.yaml" "$parent"; then
   printf '%s\n' "- ./${app}/ks.yaml" >> "$parent"
 fi
 

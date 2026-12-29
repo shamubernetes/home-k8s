@@ -7,11 +7,11 @@ graph TB
         GitRepo["`**GitRepository**
         home-kubernetes
         (GitHub)`"]
-        OCIRepo["`**OCIRepository**
-        flux-manifests
-        (OCI)`"]
-        HelmRepos["`**25 HelmRepositories**
-        (bjw-s, cilium, etc.)`"]
+        OCIRepos["`**App-local OCIRepositories**
+        Helm charts via chartRef
+        (app-template, flux-operator, etc.)`"]
+        HelmRepos["`**Shared HelmRepositories**
+        (bjw-s, minecraft-server-charts)`"]
     end
 
     %% Root Kustomizations Layer
@@ -20,8 +20,6 @@ graph TB
         Manages flux config`"]
         ClusterApps["`**cluster-apps**
         Manages all apps`"]
-        FluxKust["`**flux**
-        Manages Flux itself`"]
     end
 
     %% Infrastructure Foundation Layer
@@ -60,10 +58,12 @@ graph TB
         Ceph operator`"]
         RookCluster["`**rook-ceph-cluster**
         Ceph cluster`"]
-        VolSync["`**volsync**
-        Volume sync`"]
+        KopiurCRDs["`**kopiur-crds**
+        Backup CRDs`"]
+        Kopiur["`**kopiur**
+        PVC backup & snapshot operator`"]
         SnapshotCtrl["`**snapshot-controller**
-        Snapshots`"]
+        CSI snapshots`"]
     end
 
     %% Database Layer
@@ -80,12 +80,12 @@ graph TB
 
     %% Networking Layer
     subgraph Networking["🌐 Networking"]
-        IngressCerts["`**ingress-nginx-certificates**
+        EnvoyCerts["`**envoy-gateway-certificates**
         TLS certs`"]
-        IngressExt["`**ingress-nginx-external**
-        External ingress`"]
-        IngressInt["`**ingress-nginx-internal**
-        Internal ingress`"]
+        EnvoyGateway["`**envoy-gateway**
+        Gateway controller`"]
+        EnvoyConfig["`**envoy-gateway-config**
+        envoy-internal / envoy-external`"]
         Cloudflared["`**cloudflared**
         Tunnel`"]
     end
@@ -103,9 +103,11 @@ graph TB
         PromOpCRDs["`**prometheus-operator-crds**
         CRDs`"]
         KubePromStack["`**kube-prometheus-stack**
-        Prometheus/Grafana`"]
+        Prometheus/Alertmanager`"]
         VictoriaLogs["`**victoria-logs**
-        Logging and collection`"]
+        Log storage & ingestion`"]
+        VictoriaTraces["`**victoria-traces**
+        Trace storage & query`"]
         Gatus["`**gatus**
         Status page`"]
         Grafana["`**grafana**
@@ -128,6 +130,10 @@ graph TB
 
     %% Flux System Layer
     subgraph FluxSystem["🔵 Flux System"]
+        FluxOperator["`**flux-operator**
+        Manages Flux lifecycle`"]
+        FluxInstance["`**flux-instance**
+        Flux controllers`"]
         FluxMonitoring["`**flux-monitoring**
         PrometheusRules`"]
         FluxWebhooks["`**flux-webhooks**
@@ -137,7 +143,7 @@ graph TB
     %% Source Connections
     GitRepo --> Cluster
     GitRepo --> ClusterApps
-    OCIRepo --> FluxKust
+    OCIRepos --> ClusterApps
     HelmRepos --> ClusterApps
 
     %% Root to Foundation
@@ -161,7 +167,8 @@ graph TB
     %% Storage Dependencies
     SecretStore --> RookCeph
     RookCeph --> RookCluster
-    ClusterApps --> VolSync
+    ClusterApps --> KopiurCRDs
+    KopiurCRDs --> Kopiur
     ClusterApps --> SnapshotCtrl
 
     %% Database Dependencies
@@ -171,9 +178,10 @@ graph TB
     Dragonfly --> DragonflyCluster
 
     %% Networking Dependencies
-    CertIssuers --> IngressCerts
-    IngressCerts --> IngressExt
-    IngressCerts --> IngressInt
+    Cilium --> EnvoyGateway
+    EnvoyGateway --> EnvoyConfig
+    CertIssuers --> EnvoyCerts
+    EnvoyCerts --> EnvoyConfig
     ExternalDNS --> Cloudflared
 
     %% CI/CD Dependencies
@@ -185,6 +193,8 @@ graph TB
     SecretStore --> KubePromStack
     KubePromStack --> VictoriaLogs
     RookCluster --> VictoriaLogs
+    KubePromStack --> VictoriaTraces
+    RookCluster --> VictoriaTraces
     CNPGCluster --> Gatus
     SecretStore --> Gatus
     CNPGCluster --> Grafana
@@ -201,6 +211,8 @@ graph TB
     SecretStore --> HomeAssistant
 
     %% Flux System Dependencies
+    ClusterApps --> FluxOperator
+    FluxOperator --> FluxInstance
     ClusterApps --> FluxMonitoring
     SecretStore --> FluxWebhooks
 
@@ -210,10 +222,10 @@ graph TB
     classDef infraStyle fill:#f3e5f5,stroke:#4a148c,stroke-width:2px
     classDef appStyle fill:#e8f5e9,stroke:#1b5e20,stroke-width:2px
 
-    class GitRepo,OCIRepo,HelmRepos sourceStyle
-    class Cluster,ClusterApps,FluxKust rootStyle
-    class OPConnect,ExternalSecrets,SecretStore,CertManager,CertIssuers,Cilium,CiliumConfig,NFD,NFDRules,ExternalDNS,ExternalDNSUnifi,RookCeph,RookCluster,VolSync,SnapshotCtrl,CNPG,CNPGCluster,Dragonfly,DragonflyCluster,IngressCerts,IngressExt,IngressInt,Cloudflared infraStyle
-    class AdGuard,Plex,Radarr,Sonarr,HomeAssistant,GHARController,GHARZoo,KubePromStack,VictoriaLogs,Gatus,Grafana,FluxMonitoring,FluxWebhooks appStyle
+    class GitRepo,OCIRepos,HelmRepos sourceStyle
+    class Cluster,ClusterApps rootStyle
+    class OPConnect,ExternalSecrets,SecretStore,CertManager,CertIssuers,Cilium,CiliumConfig,NFD,NFDRules,ExternalDNS,ExternalDNSUnifi,RookCeph,RookCluster,KopiurCRDs,Kopiur,SnapshotCtrl,CNPG,CNPGCluster,Dragonfly,DragonflyCluster,EnvoyCerts,EnvoyGateway,EnvoyConfig,Cloudflared,FluxOperator,FluxInstance infraStyle
+    class AdGuard,Plex,Radarr,Sonarr,HomeAssistant,GHARController,GHARZoo,KubePromStack,VictoriaLogs,VictoriaTraces,Gatus,Grafana,FluxMonitoring,FluxWebhooks appStyle
 ```
 
 ## Dependency Flow Summary
@@ -221,46 +233,48 @@ graph TB
 ### Level 1: Sources
 
 - **GitRepository** (`home-kubernetes`) - Main GitOps repository
-- **OCIRepository** (`flux-manifests`) - Flux manifests from OCI
-- **25 HelmRepositories** - External Helm chart sources
+- **App-local OCIRepositories** - Per-app OCI Helm chart sources referenced by `HelmRelease.spec.chartRef`
+- **Shared HelmRepositories** - Remaining HTTP Helm chart sources (`bjw-s`, `minecraft-server-charts`)
 
-### Level 2: Root Kustomizations
+### Level 2: Root Kustomizations & Flux Self-Management
 
-- **cluster** - Manages Flux configuration and variables
-- **cluster-apps** - Manages all application kustomizations
-- **flux** - Self-manages Flux controllers
+- **cluster** - Manages Flux configuration and cluster variables (`kubernetes/flux/`)
+- **cluster-apps** - Manages all application kustomizations (`kubernetes/apps/`)
+- **flux-operator** → **flux-instance** - Self-manages the Flux controllers in `flux-system`
 
 ### Level 3: Foundation Layer
 
 1. **onepassword-connect** → Provides secret backend
-2. **external-secrets** → Depends on onepassword-connect
-3. **external-secrets-secret-store** → Depends on external-secrets
+2. **external-secrets** → Depends on `onepassword-connect`
+3. **external-secrets-secret-store** → Depends on `external-secrets`
 4. **cert-manager** → Certificate management
-5. **cert-manager-issuers** → Depends on cert-manager
+5. **cert-manager-issuers** → Depends on `cert-manager`
 
 ### Level 4: Core Infrastructure
 
 - **cilium** → CNI networking
-- **cilium-config** → Depends on cilium
+- **cilium-config** → Depends on `cilium`
 - **node-feature-discovery** → Node feature detection
-- **node-feature-discovery-rules** → Depends on node-feature-discovery
+- **node-feature-discovery-rules** → Depends on `node-feature-discovery`
 - **external-dns-cloudflare** / **external-dns-unifi** → DNS management
 
-### Level 5: Storage & Database
+### Level 5: Storage, Backup & Database
 
 - **rook-ceph** → Ceph storage operator
-- **rook-ceph-cluster** → Depends on rook-ceph
-- **volsync** → Volume synchronization
+- **rook-ceph-cluster** → Depends on `rook-ceph`
+- **kopiur-crds** → **kopiur** → Kopiur PVC backup, snapshot, and replication operator
+- **snapshot-controller** → CSI VolumeSnapshot controller
 - **cloudnative-pg** → PostgreSQL operator
-- **cloudnative-pg-cluster** → Depends on cloudnative-pg
-- **dragonfly** → Redis operator
-- **dragonfly-cluster** → Depends on dragonfly
+- **cloudnative-pg-cluster** → Depends on `cloudnative-pg`
+- **dragonfly** → Redis-compatible operator
+- **dragonfly-cluster** → Depends on `dragonfly`
 
 ### Level 6: Networking
 
-- **ingress-nginx-certificates** → Depends on cert-manager-issuers
-- **ingress-nginx-external** / **ingress-nginx-internal** → Depends on ingress-nginx-certificates
-- **cloudflared** → Depends on external-dns-cloudflare
+- **envoy-gateway** → Depends on `cilium`
+- **envoy-gateway-certificates** → Depends on `cert-manager-issuers`
+- **envoy-gateway-config** → Depends on `envoy-gateway` (exposes `envoy-internal` and `envoy-external` Gateways)
+- **cloudflared** → Depends on `external-dns-cloudflare`
 
 ### Level 7: Applications
 
@@ -269,18 +283,18 @@ Most applications depend on:
 - `external-secrets-secret-store` (for secrets)
 - `rook-ceph-cluster` (for storage)
 - `cloudnative-pg-cluster` (for databases)
-- `volsync` (for volume replication)
+- `kopiur` (for PVC backup and replication policies)
 
 ### Key Dependency Patterns
 
 1. **Secret Management Chain**:
    `onepassword-connect` → `external-secrets` → `external-secrets-secret-store` → (most apps)
 
-2. **Certificate Chain**:
-   `cert-manager` → `cert-manager-issuers` → `ingress-nginx-certificates` → ingress controllers
+2. **Gateway & Certificate Chain**:
+   `cert-manager` → `cert-manager-issuers` → `envoy-gateway-certificates` and `cilium` → `envoy-gateway` → `envoy-gateway-config`
 
-3. **Storage Chain**:
-   `rook-ceph` → `rook-ceph-cluster` → (many apps)
+3. **Storage & Backup Chain**:
+   `rook-ceph` → `rook-ceph-cluster` and `kopiur-crds` → `kopiur` → (stateful apps)
 
 4. **Database Chain**:
    `cloudnative-pg` → `cloudnative-pg-cluster` → (apps needing PostgreSQL)

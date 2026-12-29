@@ -8,7 +8,7 @@ Usage: scripts/reconcile-app <category>/<app> [namespace]
 Watches Flux converge a GitOps app after its commit has been pushed. This does
 not force Flux reconciliation; Flux is expected to pick up Git changes on its
 normal interval. The script waits for the app Kustomization to appear, waits for
-common readiness resources, and prints service/ingress status.
+common readiness resources, and prints service/httproute status.
 USAGE
 }
 
@@ -65,4 +65,4 @@ if kubectl -n "$namespace" get deployment -l app.kubernetes.io/name="$app" --no-
   done
 fi
 
-kubectl get externalsecret,helmrelease,pod,svc,ingress -n "$namespace" -l app.kubernetes.io/name="$app" -o wide || true
+kubectl get externalsecret,helmrelease,pod,svc,httproute -n "$namespace" -l app.kubernetes.io/name="$app" -o wide || true

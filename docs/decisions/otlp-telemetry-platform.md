@@ -4,6 +4,8 @@
 - Date: 2026-08-11
 - Kaneo: K8S-17, K8S-18
 
+> **Operational update (Kopiur migration):** The historical decision rationale below is preserved as accepted on 2026-08-11. `victoria-traces` PVC backups were subsequently migrated from retired VolSync (`ReplicationSource`) to Kopiur (`SnapshotPolicy/victoria-traces-native`, daily NAS capture `victoria-traces-native-daily` at 01:46 `America/New_York`, and daily R2 replication `victoria-traces-native-nas-to-r2` at 02:46 `America/New_York`). See [`../runbooks/otlp-telemetry.md`](../runbooks/otlp-telemetry.md) and [`../../kubernetes/apps/observability/victoria-traces/RECOVERY.md`](../../kubernetes/apps/observability/victoria-traces/RECOVERY.md) for current backup and recovery operations.
+
 ## Context
 
 Hermes can export content-free gateway health metrics, diagnostic logs, and lifecycle spans over OTLP/HTTP. The cluster already runs Grafana, Prometheus, VictoriaLogs, VictoriaMetrics, Ceph RBD, VolSync, and redundant Ceph RGW. It does not run an OTLP receiver or trace store.

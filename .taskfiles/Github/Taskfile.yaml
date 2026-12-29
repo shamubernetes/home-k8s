@@ -8,11 +8,13 @@ tasks:
 
   publish-schemas:
     desc: Run the Publish Schemas Github Action
-    cmd: gh workflow run "Publish Schemas"
+    cmd: gh workflow run publish-schemas.yaml
 
   update-kubeconfig:
     desc: Update the kubeconfig file
-    cmd: gh secret set KUBECONFIG --body "$(command cat {{.ROOT_DIR}}/kubeconfig | base64 | tr -d '\n')"
+    cmd: gh secret set KUBECONFIG --body "$(base64 < "{{.KUBERNETES_DIR}}/kubeconfig" | tr -d '\n')"
+    preconditions:
+    - test -s "{{.KUBERNETES_DIR}}/kubeconfig"
 
   deliver-pr:
     desc: Watch one PR head and optionally merge it with an explicit repository

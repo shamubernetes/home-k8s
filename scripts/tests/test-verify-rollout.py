@@ -1,0 +1,561 @@
+#!/usr/bin/env python3
+"""Offline unit tests for scripts/lib/rollout_scope.py and scripts/verify-rollout."""
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+import json
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+from lib.test_helpers import REPO_ROOT, clean_subprocess_env, load_script_module, write_executable
+
+rollout_scope = load_script_module("rollout_scope", REPO_ROOT / "scripts/lib/rollout_scope.py")
+KustomizationTarget = rollout_scope.KustomizationTarget
+ScopeError = rollout_scope.ScopeError
+build_maintenance_scope = rollout_scope.build_maintenance_scope
+classify_changed_files = rollout_scope.classify_changed_files
+discover_kustomization_targets = rollout_scope.discover_kustomization_targets
+
+VERIFY_SCRIPT = REPO_ROOT / "scripts/verify-rollout"
+
+
+def _ready_ks(
+    name: str,
+    path: str,
+    target_ns: str | None = None,
+    depends_on: list[str] | None = None,
+) -> dict:
+    spec: dict = {"path": path}
+    if target_ns:
+        spec["targetNamespace"] = target_ns
+    if depends_on:
+        spec["dependsOn"] = [{"name": dep} for dep in depends_on]
+    return {
+        "metadata": {"name": name, "namespace": "flux-system", "generation": 1},
+        "spec": spec,
+    }
+
+
+def _make_app_repo(temp: Path) -> Path:
+    app_dir = temp / "kubernetes/apps/tools/demo/app"
+    app_dir.mkdir(parents=True)
+    (temp / "kubernetes/apps/tools/demo/ks.yaml").write_text(
+        "apiVersion: kustomize.toolkit.fluxcd.io/v1\n"
+        "kind: Kustomization\n"
+        "metadata:\n"
+        "  name: demo\n"
+        "  namespace: flux-system\n"
+        "spec:\n"
+        "  path: ./kubernetes/apps/tools/demo/app\n"
+        "  targetNamespace: tools\n"
+        "  dependsOn:\n"
+        "  - name: external-secrets-secret-store\n",
+        encoding="utf-8",
+    )
+    return temp
+
+
+class RolloutScopeTests(unittest.TestCase):
+    def test_classify_non_live_workload_platform_and_destructive_diffs(self) -> None:
+        non_live = classify_changed_files(["AGENTS.md", "docs/agent-operations.md", "scripts/pr-deliver"])
+        self.assertFalse(non_live.is_live)
+        self.assertFalse(non_live.requires_approval)
+
+        workload = classify_changed_files([
+            "kubernetes/apps/tools/demo/app/helmrelease.yaml",
+            "kubernetes/apps/tools/kustomization.yaml",
+        ])
+        self.assertTrue(workload.is_live)
+        self.assertFalse(workload.requires_approval)
+        self.assertTrue(workload.is_namespace_scoped)
+        self.assertEqual(workload.workload_apps, (("tools", "demo"),))
+
+        platform = classify_changed_files(["kubernetes/apps/database/cloudnative-pg/app/helmrelease.yaml"])
+        self.assertTrue(platform.is_live)
+        self.assertTrue(platform.requires_approval)
+        self.assertFalse(platform.is_namespace_scoped)
+
+        sops = classify_changed_files([".sops.yaml"])
+        self.assertFalse(sops.is_live)
+        self.assertTrue(sops.requires_approval)
+
+        destructive_diff = (
+            "diff --git a/kubernetes/apps/tools/demo/app/pvc.yaml b/kubernetes/apps/tools/demo/app/pvc.yaml\n"
+            "--- a/kubernetes/apps/tools/demo/app/pvc.yaml\n"
+            "+++ /dev/null\n"
+            "-kind: PersistentVolumeClaim\n"
+            "-    kustomize.toolkit.fluxcd.io/prune: disabled\n"
+        )
+        destructive = classify_changed_files(
+            ["kubernetes/apps/tools/demo/app/pvc.yaml"],
+            diff_text=destructive_diff,
+        )
+        self.assertTrue(destructive.requires_approval)
+        self.assertTrue(any("prune protection" in r for r in destructive.high_risk_reasons))
+        self.assertTrue(any("PersistentVolumeClaim" in r for r in destructive.high_risk_reasons))
+
+    def test_build_maintenance_scope_walks_dependencies_and_handles_new_apps(self) -> None:
+        live = [
+            _ready_ks("cluster-apps", "./kubernetes/apps"),
+            _ready_ks("cloudnative-pg", "./kubernetes/apps/database/cloudnative-pg/app", "database"),
+            _ready_ks("demo-prereqs", "./kubernetes/apps/services/demo/prereqs", "services", ["cloudnative-pg"]),
+            _ready_ks("demo", "./kubernetes/apps/services/demo/app", "services", ["demo-prereqs"]),
+            _ready_ks("unrelated-media", "./kubernetes/apps/media/plex/app", "media"),
+            _ready_ks("unrelated-tools", "./kubernetes/apps/tools/searxng/app", "tools"),
+        ]
+        targets = [
+            KustomizationTarget(name="cluster-apps", target_namespace="flux-system"),
+            KustomizationTarget(
+                name="brand-new",
+                target_namespace="tools",
+                depends_on=("demo",),
+                category="tools",
+            ),
+        ]
+        scope = build_maintenance_scope(targets, live)
+        self.assertEqual(
+            scope["namespaces"],
+            ["database", "default", "flux-system", "kube-system", "services", "tools"],
+        )
+        self.assertEqual(scope["unrelatedNamespaces"], ["media"])
+
+        with self.assertRaises(ScopeError):
+            build_maintenance_scope([KustomizationTarget(name="missing-ks")], live)
+
+    def test_discover_kustomization_targets_orders_umbrella_and_prereqs_first(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            app_dir = root / "kubernetes/apps/services/demo"
+            (app_dir / "prereqs").mkdir(parents=True)
+            (app_dir / "app").mkdir(parents=True)
+            (app_dir / "ks.yaml").write_text(
+                "apiVersion: kustomize.toolkit.fluxcd.io/v1\n"
+                "kind: Kustomization\n"
+                "metadata:\n"
+                "  name: demo-prereqs\n"
+                "  namespace: flux-system\n"
+                "spec:\n"
+                "  path: ./kubernetes/apps/services/demo/prereqs\n"
+                "  targetNamespace: services\n"
+                "---\n"
+                "apiVersion: kustomize.toolkit.fluxcd.io/v1\n"
+                "kind: Kustomization\n"
+                "metadata:\n"
+                "  name: demo\n"
+                "  namespace: flux-system\n"
+                "spec:\n"
+                "  path: ./kubernetes/apps/services/demo/app\n"
+                "  targetNamespace: services\n"
+                "  dependsOn:\n"
+                "  - name: demo-prereqs\n",
+                encoding="utf-8",
+            )
+            targets = discover_kustomization_targets(
+                [
+                    "kubernetes/apps/services/kustomization.yaml",
+                    "kubernetes/apps/services/demo/app/helmrelease.yaml",
+                    "kubernetes/apps/services/demo/prereqs/db.yaml",
+                ],
+                root,
+            )
+            self.assertEqual([t.name for t in targets], ["cluster-apps", "demo-prereqs", "demo"])
+
+
+class VerifyRolloutTests(unittest.TestCase):
+    def test_waits_past_stale_ready_revision_then_verifies_inventory_and_workloads(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            temp = _make_app_repo(Path(raw))
+            bin_dir = temp / "bin"
+            bin_dir.mkdir()
+            state_file = temp / "poll-count"
+            state_file.write_text("0", encoding="utf-8")
+            old_sha = "1" * 40
+            new_sha = "2" * 40
+
+            write_executable(
+                bin_dir / "kubectl",
+                f"""#!/usr/bin/env python3
+import json, os, sys
+from pathlib import Path
+
+args = sys.argv[1:]
+state = Path(os.environ["FAKE_STATE"])
+count = int(state.read_text())
+
+def out(obj):
+    print(json.dumps(obj))
+    raise SystemExit(0)
+
+if "gitrepository.source.toolkit.fluxcd.io" in args:
+    count += 1
+    state.write_text(str(count))
+    rev = "main@sha1:{old_sha}" if count == 1 else "main@sha1:{new_sha}"
+    out({{
+        "metadata": {{"name": "home-kubernetes", "generation": 1}},
+        "status": {{
+            "observedGeneration": 1,
+            "artifact": {{"revision": rev}},
+            "conditions": [{{"type": "Ready", "status": "True", "observedGeneration": 1}}],
+        }},
+    }})
+
+if "kustomization.kustomize.toolkit.fluxcd.io" in args:
+    rev = "main@sha1:{old_sha}" if count < 2 else "main@sha1:{new_sha}"
+    out({{
+        "metadata": {{"name": "demo", "generation": 2}},
+        "spec": {{"targetNamespace": "tools"}},
+        "status": {{
+            "observedGeneration": 2,
+            "lastAppliedRevision": rev,
+            "conditions": [{{"type": "Ready", "status": "True", "observedGeneration": 2}}],
+            "inventory": {{
+                "entries": [
+                    {{"id": "tools_demo-secret_external-secrets.io_ExternalSecret"}},
+                    {{"id": "tools_demo_source.toolkit.fluxcd.io_OCIRepository"}},
+                    {{"id": "tools_demo_helm.toolkit.fluxcd.io_HelmRelease"}},
+                    {{"id": "tools_demo_gateway.networking.k8s.io_HTTPRoute"}},
+                ]
+            }},
+        }},
+    }})
+
+if "externalsecret.external-secrets.io" in args:
+    out({{
+        "metadata": {{"name": "demo-secret", "generation": 1}},
+        "status": {{"conditions": [{{"type": "Ready", "status": "True"}}]}},
+    }})
+
+if "ocirepository.source.toolkit.fluxcd.io" in args:
+    out({{
+        "metadata": {{"name": "demo", "generation": 1}},
+        "status": {{
+            "observedGeneration": 1,
+            "artifact": {{"revision": "1.0.0@sha256:" + "a" * 64}},
+            "conditions": [{{"type": "Ready", "status": "True", "observedGeneration": 1}}],
+        }},
+    }})
+
+if "helmrelease.helm.toolkit.fluxcd.io" in args:
+    out({{
+        "metadata": {{"name": "demo", "generation": 3}},
+        "spec": {{"releaseName": "demo", "targetNamespace": "tools"}},
+        "status": {{
+            "observedGeneration": 3,
+            "conditions": [{{"type": "Ready", "status": "True", "observedGeneration": 3}}],
+        }},
+    }})
+
+if "httproute.gateway.networking.k8s.io" in args:
+    out({{
+        "metadata": {{"name": "demo"}},
+        "status": {{
+            "parents": [{{
+                "parentRef": {{"name": "envoy-internal"}},
+                "conditions": [
+                    {{"type": "Accepted", "status": "True"}},
+                    {{"type": "ResolvedRefs", "status": "True"}},
+                ],
+            }}]
+        }},
+    }})
+
+if "deployments" in args:
+    out({{
+        "items": [{{
+            "metadata": {{"name": "demo", "generation": 4}},
+            "spec": {{"replicas": 1, "selector": {{"matchLabels": {{"app.kubernetes.io/name": "demo"}}}}}},
+            "status": {{"observedGeneration": 4, "updatedReplicas": 1, "readyReplicas": 1, "availableReplicas": 1}},
+        }}]
+    }})
+
+if "statefulsets" in args or "daemonsets" in args:
+    out({{"items": []}})
+
+if "pods" in args:
+    out({{
+        "items": [{{
+            "metadata": {{"name": "demo-0"}},
+            "status": {{
+                "phase": "Running",
+                "containerStatuses": [{{"name": "app", "ready": True, "state": {{"running": {{}}}}}}],
+            }},
+        }}]
+    }})
+
+raise SystemExit(2)
+""",
+            )
+
+            result = subprocess.run(
+                [
+                    str(VERIFY_SCRIPT),
+                    "--commit",
+                    new_sha,
+                    "--changed-file",
+                    "kubernetes/apps/tools/demo/app/helmrelease.yaml",
+                    "--interval",
+                    "1",
+                    "--timeout",
+                    "10",
+                    "--json",
+                ],
+                cwd=temp,
+                env=clean_subprocess_env(bin_dir, {"FAKE_STATE": str(state_file)}),
+                text=True,
+                capture_output=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertGreaterEqual(int(state_file.read_text()), 2)
+            payload = json.loads(result.stdout)
+            self.assertEqual(payload["commit"], new_sha)
+            verified = payload["kustomizations"][0]["verifiedResources"]
+            self.assertIn("ExternalSecret/tools/demo-secret", verified)
+            self.assertIn("HelmRelease/tools/demo", verified)
+            self.assertIn("Deployment/tools/demo (1/1)", verified)
+            self.assertIn("HTTPRoute/tools/demo", verified)
+
+    def test_accepts_git_descendant_and_rejects_divergent_commit(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            temp = _make_app_repo(Path(raw))
+            git_env = {**clean_subprocess_env(), "GIT_CONFIG_PARAMETERS": "'maintenance.auto=false'"}
+            subprocess.run(["git", "init", "-q"], cwd=temp, env=git_env, check=True)
+            commit_cmd = [
+                "git",
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=fixture@example.com",
+                "commit",
+                "-q",
+                "--allow-empty",
+                "-m",
+            ]
+            subprocess.run([*commit_cmd, "base"], cwd=temp, env=git_env, check=True)
+            target_sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=temp, text=True).strip()
+            subprocess.run([*commit_cmd, "descendant"], cwd=temp, env=git_env, check=True)
+            descendant_sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=temp, text=True).strip()
+            subprocess.run(["git", "checkout", "-q", "-b", "other", target_sha + "^0"], cwd=temp, env=git_env, check=True)
+            subprocess.run([*commit_cmd, "divergent"], cwd=temp, env=git_env, check=True)
+            divergent_sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=temp, text=True).strip()
+
+            bin_dir = temp / "bin"
+            bin_dir.mkdir()
+            write_executable(
+                bin_dir / "kubectl",
+                """#!/usr/bin/env python3
+import json, os, sys
+rev = "main@sha1:" + os.environ["FAKE_REV"]
+args = sys.argv[1:]
+if "gitrepository.source.toolkit.fluxcd.io" in args:
+    print(json.dumps({
+        "metadata": {"name": "home-kubernetes", "generation": 1},
+        "status": {
+            "observedGeneration": 1,
+            "artifact": {"revision": rev},
+            "conditions": [{"type": "Ready", "status": "True", "observedGeneration": 1}],
+        },
+    }))
+    raise SystemExit(0)
+if "kustomization.kustomize.toolkit.fluxcd.io" in args:
+    print(json.dumps({
+        "metadata": {"name": "demo", "generation": 1},
+        "spec": {"targetNamespace": "tools"},
+        "status": {
+            "observedGeneration": 1,
+            "lastAppliedRevision": rev,
+            "conditions": [{"type": "Ready", "status": "True", "observedGeneration": 1}],
+            "inventory": {"entries": []},
+        },
+    }))
+    raise SystemExit(0)
+raise SystemExit(2)
+""",
+            )
+
+            # Descendant of target_sha succeeds
+            ok = subprocess.run(
+                [
+                    str(VERIFY_SCRIPT),
+                    "--commit",
+                    target_sha,
+                    "--changed-file",
+                    "kubernetes/apps/tools/demo/ks.yaml",
+                    "--interval",
+                    "1",
+                    "--timeout",
+                    "3",
+                ],
+                cwd=temp,
+                env=clean_subprocess_env(bin_dir, {"FAKE_REV": descendant_sha}),
+                text=True,
+                capture_output=True,
+            )
+            self.assertEqual(ok.returncode, 0, ok.stderr)
+
+            # Checking descendant_sha when live cluster is on divergent_sha fails closed
+            bad = subprocess.run(
+                [
+                    str(VERIFY_SCRIPT),
+                    "--commit",
+                    descendant_sha,
+                    "--changed-file",
+                    "kubernetes/apps/tools/demo/ks.yaml",
+                    "--interval",
+                    "1",
+                    "--timeout",
+                    "1",
+                ],
+                cwd=temp,
+                env=clean_subprocess_env(bin_dir, {"FAKE_REV": divergent_sha}),
+                text=True,
+                capture_output=True,
+            )
+            self.assertNotEqual(bad.returncode, 0)
+            self.assertIn("does not include", bad.stderr)
+
+    def test_fails_on_crashloop_pod_and_renews_expiring_maintenance(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            temp = _make_app_repo(Path(raw))
+            bin_dir = temp / "bin"
+            bin_dir.mkdir()
+            sha = "3" * 40
+            renew_log = temp / "renew.json"
+            soon = (datetime.now(timezone.utc) + timedelta(minutes=5)).isoformat().replace("+00:00", "Z")
+            extended = (datetime.now(timezone.utc) + timedelta(minutes=30)).isoformat().replace("+00:00", "Z")
+
+            write_executable(
+                bin_dir / "cluster-maintenance",
+                f"""#!/usr/bin/env python3
+import json, os, sys
+from pathlib import Path
+Path(os.environ["FAKE_RENEW_LOG"]).write_text(json.dumps(sys.argv[1:]), encoding="utf-8")
+print(json.dumps({{"silenceId": "sil-123", "state": "active", "endsAt": "{extended}"}}))
+""",
+            )
+            write_executable(
+                bin_dir / "kubectl",
+                f"""#!/usr/bin/env python3
+import json, sys
+args = sys.argv[1:]
+if "gitrepository.source.toolkit.fluxcd.io" in args:
+    print(json.dumps({{
+        "metadata": {{"name": "home-kubernetes", "generation": 1}},
+        "status": {{"observedGeneration": 1, "artifact": {{"revision": "main@sha1:{sha}"}},
+                   "conditions": [{{"type": "Ready", "status": "True", "observedGeneration": 1}}]}},
+    }}))
+    raise SystemExit(0)
+if "kustomization.kustomize.toolkit.fluxcd.io" in args:
+    print(json.dumps({{
+        "metadata": {{"name": "demo", "generation": 1}},
+        "spec": {{"targetNamespace": "tools"}},
+        "status": {{"observedGeneration": 1, "lastAppliedRevision": "main@sha1:{sha}",
+                   "conditions": [{{"type": "Ready", "status": "True", "observedGeneration": 1}}],
+                   "inventory": {{"entries": [{{"id": "tools_demo_apps_Deployment"}}]}}}},
+    }}))
+    raise SystemExit(0)
+if "deployment" in args:
+    print(json.dumps({{
+        "metadata": {{"name": "demo", "generation": 1}},
+        "spec": {{"replicas": 1, "selector": {{"matchLabels": {{"app": "demo"}}}}}},
+        "status": {{"observedGeneration": 1, "updatedReplicas": 1, "readyReplicas": 1, "availableReplicas": 1}},
+    }}))
+    raise SystemExit(0)
+if "pods" in args:
+    print(json.dumps({{
+        "items": [{{
+            "metadata": {{"name": "demo-abc"}},
+            "status": {{"phase": "Running", "containerStatuses": [{{
+                "name": "app", "ready": False,
+                "state": {{"waiting": {{"reason": "CrashLoopBackOff", "message": "back-off 5m0s"}}}}
+            }}]}}
+        }}]
+    }}))
+    raise SystemExit(0)
+raise SystemExit(2)
+""",
+            )
+
+            result = subprocess.run(
+                [
+                    str(VERIFY_SCRIPT),
+                    "--commit",
+                    sha,
+                    "--changed-file",
+                    "kubernetes/apps/tools/demo/ks.yaml",
+                    "--interval",
+                    "1",
+                    "--timeout",
+                    "1",
+                    "--maintenance-id",
+                    "sil-123",
+                    "--maintenance-ends-at",
+                    soon,
+                    "--maintenance-duration",
+                    "30m",
+                    "--maintenance-state-file",
+                    str(temp / "maint.json"),
+                ],
+                cwd=temp,
+                env=clean_subprocess_env(
+                    bin_dir,
+                    {
+                        "CLUSTER_MAINTENANCE_BIN": str(bin_dir / "cluster-maintenance"),
+                        "FAKE_RENEW_LOG": str(renew_log),
+                    },
+                ),
+                text=True,
+                capture_output=True,
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("CrashLoopBackOff", result.stderr)
+            self.assertEqual(
+                json.loads(renew_log.read_text(encoding="utf-8")),
+                ["renew", "--id", "sil-123", "--duration", "30m"],
+            )
+
+    def test_skips_non_live_commits_and_flags_talos_only_commits(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            temp = Path(raw)
+            bin_dir = temp / "bin"
+            bin_dir.mkdir()
+            write_executable(bin_dir / "kubectl", "#!/bin/sh\necho unexpected kubectl >&2\nexit 99\n")
+
+            sha = "4" * 40
+            non_live = subprocess.run(
+                [
+                    str(VERIFY_SCRIPT),
+                    "--commit",
+                    sha,
+                    "--changed-file",
+                    "docs/agent-operations.md",
+                    "--json",
+                ],
+                cwd=temp,
+                env=clean_subprocess_env(bin_dir),
+                text=True,
+                capture_output=True,
+            )
+            self.assertEqual(non_live.returncode, 0, non_live.stderr)
+            self.assertEqual(json.loads(non_live.stdout)["mode"], "no-live-changes")
+
+            talos_only = subprocess.run(
+                [
+                    str(VERIFY_SCRIPT),
+                    "--commit",
+                    sha,
+                    "--changed-file",
+                    "talos/talconfig.yaml",
+                ],
+                cwd=temp,
+                env=clean_subprocess_env(bin_dir),
+                text=True,
+                capture_output=True,
+            )
+            self.assertEqual(talos_only.returncode, 3)
+            self.assertIn("task talos:apply", talos_only.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

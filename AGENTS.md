@@ -43,11 +43,14 @@ task kubernetes:preflight-new-app app=tools/example args="--image docker.io/libr
 task kubernetes:new-app category=tools app=example args="--image docker.io/library/nginx:latest@sha256:<resolved-digest> --port 8080 --no-health-endpoint --internal"
 
 
-# Follow updated PR heads, required checks, and merge through an explicit repository target
+# Follow updated PR heads, enforce approval gates, wrap live merges with maintenance + rollout verification
 task github:deliver-pr pr=<number> args="--merge"
 
-# Watch Flux converge a pushed app
-task kubernetes:reconcile-app app=tools/searxng
+# Verify exact-revision Flux convergence, workloads, and pod health for a merge commit
+task kubernetes:verify-rollout commit=<40-hex-merge-sha>
+
+# Watch Flux converge a single app (pass commit=<merge-sha> after merge)
+task kubernetes:reconcile-app app=tools/searxng commit=<40-hex-merge-sha>
 
 # Start a verified, bounded Alertmanager silence. Routine app deployments and
 # internal cluster work stay off the public status page.
@@ -211,12 +214,30 @@ explicit owner instruction may change this capacity requirement.
 - Patches: `talos/patches/global/` and `talos/patches/controlplane/`
 - Encrypted secrets: `talos/talsecret.sops.yaml`
 
+## Unattended Ticket Delivery & Safety Contract
+
+Read `docs/agent-operations.md` before executing unattended or live-affecting tickets.
+Every live change follows one fail-closed delivery path:
+
+- **Approval gates (`scripts/lib/rollout_scope.py`):**
+  - Non-live changes (`docs/`, `scripts/`, `.github/`, `.taskfiles/`, `AGENTS.md`) need no maintenance window or Flux wait.
+  - Ordinary workload apps (`kubernetes/apps/{arrs,games,home-assistant,iot,media,services,tools}/<app>/...`) without destructive storage, backup, or prune-protection removals may be delivered unattended with `scripts/pr-deliver <pr> --merge`.
+  - High-risk changes (`talos/`, `kubernetes/bootstrap/`, `kubernetes/flux/`, `kubernetes/components/`, `kubernetes/templates/`, `kubernetes/apps/kustomization.yaml`, `namespace.yaml`, platform categories such as `database`, `network`, `rook-ceph`, `security`, `flux-system`, `kube-system`, `observability`, `.sops.yaml`, or removals of `kustomize.toolkit.fluxcd.io/prune: disabled` or stateful/backup kinds) fail closed in `scripts/pr-deliver` until the owner explicitly approves and `--approve-high-risk` is passed.
+- **No async auto-merge on live PRs:** Never use `gh pr merge --auto` or `scripts/pr-deliver --auto` for PRs touching `kubernetes/` or `talos/`.
+- **Merging is not completion:** Do not close a tracker ticket or end the merge turn until `scripts/pr-deliver <pr> --merge` (or `scripts/verify-rollout --commit <merge-sha>` plus `scripts/cluster-maintenance end`) proves exact-revision Flux convergence, healthy child workloads, clean Alertmanager state, and any required functional check.
+
 ## Cluster Maintenance Windows
 
 Any planned operation that can roll, drain, reboot, reconcile, or otherwise disrupt
 live cluster resources must create a bounded maintenance silence immediately before
-the first live mutation. Use `scripts/cluster-maintenance begin`; do not construct
-ad hoc Alertmanager payloads. The helper coordinates concurrent starts with a
+the first live mutation. Use `scripts/cluster-maintenance begin` (or let
+`scripts/pr-deliver <pr> --merge` manage the full begin/renew/end lifecycle for PR merges); do not construct
+ad hoc Alertmanager payloads. For unattended and concurrent runs, use a 30-minute lease
+(`--duration 30m`), an isolated per-PR `MAINTENANCE_STATE_FILE`, and `--scope-file`
+when work is confined to ordinary workload namespaces (leaving unrelated workload
+alerts visible and allowing disjoint concurrent windows). Use `--independent-silence`,
+`--recover-active-alert` + `--recovery-plan`, and `repair` only per
+`scripts/cluster-maintenance --help`. The helper coordinates concurrent starts with a
 continuously renewed Kubernetes Lease, then releases it through resource-versioned
 expiration so an earlier operator cannot delete a successor's lock. Release failures
 warn without hiding an already verified silence ID, and the Lease ages out safely.
@@ -379,14 +400,18 @@ task kubernetes:new-app category=tools app=example args="--image docker.io/libra
 For focused YAML validation, `scripts/validate-yaml` automatically recognizes a single `kubernetes/apps/<category>/<app>` root and runs the canonical `scripts/validate-app --offline` workflow. This avoids reading whichever Kubernetes context happens to be active. Set `VALIDATE_YAML_APP_MODE=online` only when cluster-backed substitution and server-side dry-run are intentional. Exit code `201` from yayamlls is explained as a schema failure or unsupported schema instead of being returned without context.
 
 
-For PR delivery, use `scripts/pr-deliver <pr> [--repo owner/name] [--merge]`. It keeps one watcher per repository/PR, follows a changed head SHA instead of reporting stale checks, and always passes an explicit repository to `gh pr merge`, avoiding worktree checkout conflicts.
+For PR delivery, use `scripts/pr-deliver <pr> [--repo owner/name] [--merge]`. It keeps one watcher per repository/PR, follows a changed head SHA instead of reporting stale checks, enforces high-risk approval gates (`--approve-high-risk` required for platform, Talos, or destructive changes), refuses `--auto` on live PRs, and for live `--merge` automatically opens a bounded 30-minute `cluster-maintenance` window (namespace-scoped when confined to workload apps, with an isolated per-PR `MAINTENANCE_STATE_FILE`), merges with `--match-head-commit`, verifies exact-revision Flux convergence and child workload health via `scripts/verify-rollout --commit <merge-sha>`, and closes the silence through `scripts/cluster-maintenance end` (confirming Alertmanager is clean).
 
-After pushing app changes, watch Flux converge with:
+To verify a merged commit directly without forcing Flux reconciliation:
 
 ```bash
-scripts/reconcile-app tools/searxng
+scripts/verify-rollout --commit <40-hex-merge-sha>
 # or
-task kubernetes:reconcile-app app=tools/searxng
+task kubernetes:verify-rollout commit=<40-hex-merge-sha>
+# or for a single app:
+scripts/reconcile-app --commit <40-hex-merge-sha> tools/searxng
+# or
+task kubernetes:reconcile-app app=tools/searxng commit=<40-hex-merge-sha>
 ```
 
-Do not force Flux reconciliation as the default agent workflow. Push Git changes, then watch the existing Flux controllers converge. Manual `flux reconcile ...` is for explicit break-glass/debug use, not normal app rollout.
+Do not force Flux reconciliation as the default agent workflow. Push Git changes, then watch the existing Flux controllers converge to the exact merge SHA. Manual `flux reconcile ...` is for explicit break-glass/debug use, not normal app rollout.

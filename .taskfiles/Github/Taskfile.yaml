@@ -17,10 +17,10 @@ tasks:
     - test -s "{{.KUBERNETES_DIR}}/kubeconfig"
 
   deliver-pr:
-    desc: Watch one PR head and optionally merge it with an explicit repository
+    desc: Watch one PR head, wrap live merges with maintenance and rollout verification
     summary: |
       pr: Pull request number or URL (required)
-      args: Optional flags passed to scripts/pr-deliver, for example --merge
+      args: Optional flags passed to scripts/pr-deliver, for example --merge or --merge --approve-high-risk
     cmd: '{{.ROOT_DIR}}/scripts/pr-deliver {{.pr}} {{.args}}'
     vars:
       args: '{{.args | default ""}}'

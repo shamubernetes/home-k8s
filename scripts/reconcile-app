@@ -3,16 +3,45 @@ set -euo pipefail
 
 usage() {
   cat <<'USAGE'
-Usage: scripts/reconcile-app <category>/<app> [namespace]
+Usage: scripts/reconcile-app [--commit <40-hex-sha>] <category>/<app> [namespace]
 
-Watches Flux converge a GitOps app after its commit has been pushed. This does
-not force Flux reconciliation; Flux is expected to pick up Git changes on its
-normal interval. The script waits for the app Kustomization to appear, waits for
-common readiness resources, and prints service/httproute status.
+Watches Flux converge a GitOps app without forcing reconciliation. Delegates to
+scripts/verify-rollout so exact-revision, ExternalSecret, OCIRepository,
+HelmRelease, workload rollout, and pod health checks stay in one place.
+
+Always pass --commit <merge-sha> after a merge to avoid accepting an already-Ready
+previous revision.
 USAGE
 }
 
-if [[ ${1:-} == "-h" || ${1:-} == "--help" || $# -lt 1 ]]; then
+commit=""
+args=()
+while (($# > 0)); do
+  case "$1" in
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    --commit)
+      if (($# < 2)); then
+        echo "missing value for --commit" >&2
+        exit 2
+      fi
+      commit=$2
+      shift 2
+      ;;
+    --commit=*)
+      commit=${1#--commit=}
+      shift
+      ;;
+    *)
+      args+=("$1")
+      shift
+      ;;
+  esac
+done
+
+if ((${#args[@]} < 1)); then
   usage
   exit 0
 fi
@@ -21,50 +50,27 @@ script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 # shellcheck source=scripts/lib/common.sh
 source "${script_dir}/lib/common.sh"
 
-need kubectl yq
+need python3 kubectl yq
 
-input=${1#kubernetes/apps/}
+input=${args[0]#kubernetes/apps/}
 input=${input%/}
 input=${input%/app}
 category=$(awk -F/ '{print $1}' <<<"$input")
 app=$(awk -F/ '{print $2}' <<<"$input")
-namespace=${2:-$category}
-ks="${app}"
-app_dir="kubernetes/apps/${category}/${app}/app"
+namespace=${args[1]:-}
 
 [[ -f "kubernetes/apps/${category}/${app}/ks.yaml" ]] || { echo "missing ks.yaml for ${input}" >&2; exit 1; }
 
-printf '==> watching Flux for kustomization/%s in flux-system\n' "$ks"
-end=$((SECONDS + 900))
-until kubectl -n flux-system get kustomization "$ks" >/dev/null 2>&1; do
-  if (( SECONDS >= end )); then
-    echo "timed out waiting for Flux to create kustomization/${ks}" >&2
-    exit 1
-  fi
-  sleep 10
-done
-
-kubectl wait --for=condition=Ready "kustomization/${ks}" -n flux-system --timeout=900s
-kubectl -n flux-system get kustomization "$ks"
-
-if kubectl kustomize "$app_dir" | yq -e 'select(.kind == "ExternalSecret")' >/dev/null 2>&1; then
-  mapfile -t externals < <(kubectl kustomize "$app_dir" | yq -r -N 'select(.kind == "ExternalSecret") | .metadata.name')
-  for name in "${externals[@]}"; do
-    kubectl wait --for=condition=Ready "externalsecret/${name}" -n "$namespace" --timeout=300s
-  done
+verify_bin=${VERIFY_ROLLOUT_BIN:-"${script_dir}/verify-rollout"}
+cmd=("$verify_bin" --app "${category}/${app}")
+if [[ -n $commit ]]; then
+  cmd+=(--commit "$commit")
+else
+  echo "reconcile-app: warning: no --commit provided; checking Ready state without proving revision convergence (pass --commit <merge-sha> after merge)" >&2
+  cmd+=(--allow-unpinned-revision)
+fi
+if [[ -n $namespace ]]; then
+  cmd+=(--namespace "$namespace")
 fi
 
-mapfile -t hrs < <(kubectl kustomize "$app_dir" | yq -r -N 'select(.kind == "HelmRelease") | .metadata.name')
-for name in "${hrs[@]}"; do
-  kubectl wait --for=condition=Ready "helmrelease/${name}" -n "$namespace" --timeout=600s
-  kubectl get helmrelease "$name" -n "$namespace"
-done
-
-if kubectl -n "$namespace" get deployment -l app.kubernetes.io/name="$app" --no-headers 2>/dev/null | grep . >/dev/null; then
-  mapfile -t deployments < <(kubectl -n "$namespace" get deployment -l app.kubernetes.io/name="$app" -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}')
-  for name in "${deployments[@]}"; do
-    kubectl wait --for=condition=Available "deployment/${name}" -n "$namespace" --timeout=600s
-  done
-fi
-
-kubectl get externalsecret,helmrelease,pod,svc,httproute -n "$namespace" -l app.kubernetes.io/name="$app" -o wide || true
+exec "${cmd[@]}"

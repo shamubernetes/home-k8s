@@ -1,0 +1,146 @@
+# Agent Operations Contract
+
+This document defines the safety boundaries, cluster invariants, and mandatory
+post-merge verification workflow for unattended and interactive agents working
+in `home-k8s`. Every agent handling a ticket here must read this alongside
+`AGENTS.md`.
+
+## 1. Environment and Checkout Hygiene
+
+- Verify the repository root (`git rev-parse --show-toplevel`), branch status,
+  and active Kubernetes context before running any live cluster command.
+- Do not assume `./kubernetes/kubeconfig` or `./.env.local` exists in a fresh
+  worktree. Select one explicit readable kubeconfig file via
+  `MAINTENANCE_KUBECONFIG` (or single-file `KUBECONFIG` / `$HOME/.kube/config`),
+  never a colon-separated path list, and confirm the API server matches the
+  cluster VIP (`10.100.47.10`).
+- Work in an isolated branch or worktree. Never reset, discard, or merge into
+  another operator's checkout or claim/end another session's maintenance window.
+- Never print kubeconfig contents, tokens, decrypted SOPS manifests, raw Secret
+  YAML, or startup logs containing credentials.
+- Never commit private home-domain literals to manifests, tests, commit
+  messages, or PR text. Use `${HOME_DOMAIN}` in manifests, IPAM variables for
+  gateways, and synthetic domains in fixtures.
+
+## 2. Change Classification and Approval Gates
+
+Merging to `main` immediately triggers Flux reconciliation via the cluster
+GitHub webhook (`kubernetes/apps/flux-system/webhooks/app/github/receiver.yaml`).
+`scripts/lib/rollout_scope.py` classifies every PR into three tiers enforced by
+`scripts/pr-deliver`:
+
+| Tier | Paths / Conditions | Unattended Merge? | Maintenance & Rollout Verification |
+| --- | --- | --- | --- |
+| **Non-live** | `docs/`, `scripts/`, `.github/`, `.taskfiles/`, `AGENTS.md`, `CLAUDE.md` (excluding `.sops.yaml`) | Yes | None (no Flux rollout) |
+| **Workload (unattended-safe)** | `kubernetes/apps/{arrs,games,home-assistant,iot,media,services,tools}/<app>/...` with no destructive storage/backup/pruning removal | Yes, via `scripts/pr-deliver <pr> --merge` | Automatic 30m namespace-scoped silence + exact-SHA `scripts/verify-rollout` + Alertmanager closure |
+| **High-risk (owner approval required)** | `talos/`, `kubernetes/bootstrap/`, `kubernetes/flux/`, `kubernetes/components/`, `kubernetes/templates/`, `kubernetes/apps/kustomization.yaml`, any `namespace.yaml`, any platform category (`database`, `network`, `rook-ceph`, `security`, `flux-system`, `kube-system`, `observability`, `cert-manager`, `external-secrets`, `kopiur-system`, `volsync-system`, `system-upgrade`, `actions-runner-system`, `kyverno`, `adguard-home`, `op`, `openebs-system`, `renovate`), `.sops.yaml`, or any diff removing `kustomize.toolkit.fluxcd.io/prune: disabled` or stateful/backup kinds (`PersistentVolumeClaim`, `ObjectBucketClaim`, `ReplicationSource`, `BackupPolicy`, `Database`, `MariaDB`) | **No** — `scripts/pr-deliver` fails closed until owner explicitly approves and `--approve-high-risk` is passed | Cluster-wide (or approved scoped) maintenance + exact-SHA `scripts/verify-rollout` (plus `task talos:diff` / `apply` / `health` for `talos/`) |
+
+When a ticket hits a high-risk gate in an unattended run (for example Forge),
+keep the job open in `awaiting-human` with the target, impact, and rollback
+plan, and resume with `--approve-high-risk` only after explicit owner approval.
+
+## 3. Mandatory Unattended Delivery and Post-Merge Monitoring
+
+A green PR or completed `gh pr merge` is **never** completion for a live
+cluster change. Do not close the tracker ticket or end the merge turn until
+live verification and maintenance closure succeed.
+
+1. **Validate all changed roots before pushing:**
+   - Run `scripts/validate-app <category>/<app>` (or `--offline` when offline)
+     for every changed app, plus any sibling `prereqs/`, shared-platform roots,
+     and parent registration (`kubectl kustomize kubernetes/apps/<category>`).
+   - Check split-PR boundaries:
+     `git diff --cached --name-only | scripts/talos-image-gate-scope`. Keep
+     privileged CI, verifier, policy, runner, and Talos changes in separate PRs
+     from application changes.
+2. **Never use async auto-merge for live PRs:**
+   - Do not use `gh pr merge --auto` or `scripts/pr-deliver --auto` on any PR
+     touching `kubernetes/` or `talos/`. Merging asynchronously skips
+     maintenance admission and post-merge rollout verification.
+3. **Deliver live PRs through `scripts/pr-deliver <pr> --merge`:**
+   - Watches required checks on the exact head SHA (discarding stale runs if
+     the head moves).
+   - Enforces the high-risk approval gate before touching the cluster or GitHub.
+   - Derives the Flux dependency scope from live `Kustomization` objects and
+     opens an owned, bounded **30-minute** Alertmanager HA silence via
+     `scripts/cluster-maintenance begin` using an isolated per-PR state file
+     (`~/.local/state/home-k8s/pr-<number>-maintenance.json`).
+   - Merges with `--squash --match-head-commit <verified-sha>` and captures the
+     exact 40-character `mergeCommit.oid`.
+   - Runs `scripts/verify-rollout --commit <merge-sha>` to prove:
+     - `GitRepository/home-kubernetes` and every affected `Kustomization`
+       report `Ready=True` at current `observedGeneration` and a
+       `lastAppliedRevision` matching `<merge-sha>` (or a proven Git descendant).
+     - Every `ExternalSecret`, `OCIRepository`, `HelmRelease`, `HTTPRoute`,
+       `Deployment`, `StatefulSet`, `DaemonSet`, and `Job` in the Kustomization
+       inventory (and Helm-managed workloads) converged cleanly with no
+       `CrashLoopBackOff`, `ImagePullBackOff`, `ErrImagePull`, or container
+       config errors.
+     - Renews the owned silence automatically if 10 minutes or less remain while
+       convergence continues.
+   - Closes the silence via `scripts/cluster-maintenance end --id <silence-id>`,
+     which verifies both Alertmanager members have zero unexpected warning or
+     critical alerts before restoring alerting.
+4. **Confirm functional health beyond Ready:**
+   - After `scripts/pr-deliver --merge` succeeds, run the ticket's concrete
+     functional check (HTTP/API response identity, DB/cache/MQ connectivity,
+     DNS, or route check). An HTTP 200 after an SSO redirect proves auth
+     redirection, not application health.
+5. **Failure and rollback behavior:**
+   - If `scripts/verify-rollout` fails or times out, or if
+     `scripts/cluster-maintenance end` refuses because an alert fired:
+     - **Do not** force-delete the silence, edit the state file, or mark the
+       ticket done.
+     - Keep the bounded 30-minute silence active only while executing a
+       verified GitOps rollback, or stop renewals so it expires cleanly and
+       alerts return.
+     - Report the exact failing stage, merge SHA, silence ID, expiry, and state
+       file path.
+
+## 4. Cluster Topology and Critical Invariants
+
+Confirm live state before mutating, as manifests are the source of truth:
+
+- **Platform:** Talos Linux, FluxCD, Cilium CNI (L2 announcements + BGP for
+  AdGuard: cluster ASN `65001`, gateway ASN `65000`, peer `10.100.47.1`),
+  Rook-Ceph and OpenEBS storage, Envoy Gateway (`envoy-internal` /
+  `envoy-external`), Pocket ID OIDC.
+- **Network:** API VIP `10.100.47.10`, VLAN 100 `10.100.47.0/24`, pod CIDR
+  `10.69.0.0/16`, LoadBalancer pool `10.100.47.200-250`. Control-plane nodes:
+  `k8s-oceanus` (`.35`), `k8s-tethys` (`.48`), `k8s-coeus` (`.49`).
+- **Stateful, storage, and backup safety:**
+  - Preserve Kopiur's no-interruption backup contract: never stop, freeze,
+    scale down, restart, or hold application writers merely to scaffold or
+    capture backups. Default to daily captures.
+  - Keep incumbent VolSync resources, old PVCs, old buckets, and old databases
+    through the approved rollback window. Destructive retirement is a separate,
+    explicitly approved step after independent native restore acceptance.
+  - Migrate one deployable application at a time.
+  - Protect data-bearing `ObjectBucketClaim` / storage resources from accidental
+    Flux pruning with `kustomize.toolkit.fluxcd.io/prune: disabled` where
+    established.
+- **Flux and Helm footguns:**
+  - Any app with an `ExternalSecret` must include
+    `external-secrets-secret-store` in its wrapper `ks.yaml` `spec.dependsOn`.
+  - Flux substitutes `${name}` across rendered manifests, including embedded
+    scripts in ConfigMaps. Escape runtime interpolation (such as JS template
+    literals) as `$${name}` and syntax-check the post-substitution output.
+  - Completed `Job` `PodTemplate`s are immutable. Use the reviewed Job-only
+    annotation `kustomize.toolkit.fluxcd.io/force: enabled` (never
+    Kustomization-wide force) or a reviewed Job rename.
+  - Single-file ConfigMap `subPath` mounts do not receive live updates. Use
+    `generatorOptions.disableNameSuffixHash: true` or explicit reloader wiring
+    when Helm values reference generated ConfigMaps.
+  - A retained `image.digest` overrides or masks a changed `image.tag`; always
+    verify the rendered effective image reference.
+- **Component-specific cautions:**
+  - **Descheduler:** `descheduler.alpha.kubernetes.io/evict` is presence-based
+    (even `"false"` opts in). Omit the key and use PDBs/priority classes to
+    protect workloads.
+  - **Pocket ID:** Holds a single-replica database lock. Keep `replicas: 1`,
+    `maxUnavailable: 1`, `maxSurge: 0`. In-cluster OIDC clients must resolve
+    `https://sso.${HOME_DOMAIN}` via `${IPAM_IP_ENVOY_INTERNAL}` rather than
+    Service DNS. Protected routes use Envoy native OIDC with `Accepted=True`.
+  - **ARC runners:** `ghar-set-zoo` and `ghar-set-maudecode` must keep
+    `maxRunners >= 8` and `minRunners: 0`. Never throttle or lower capacity to
+    work around disk or I/O issues.

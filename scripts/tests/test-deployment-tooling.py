@@ -733,7 +733,7 @@ with Path(os.environ["FAKE_GH_LOG"]).open("a") as stream:
             gh = self.executable(
                 temp / "gh",
                 """#!/usr/bin/env python3
-import os, sys
+import json, os, sys
 from pathlib import Path
 state = Path(os.environ['FAKE_GH_STATE'])
 log = Path(os.environ['FAKE_GH_LOG'])
@@ -744,8 +744,20 @@ if args[:2] == ['repo', 'view']:
     print('shamubernetes/home-k8s')
     raise SystemExit(0)
 if args[:2] == ['pr', 'view']:
-    if 'state,headRefOid' in args:
-        print('MERGED ' + 'b' * 40)
+    if 'number,title,headRefOid,files' in args:
+        print(json.dumps({
+            'number': 123,
+            'title': 'docs: update guide',
+            'headRefOid': 'b' * 40,
+            'files': [{'path': 'docs/agent-operations.md'}],
+        }))
+        raise SystemExit(0)
+    if 'state,headRefOid,mergeCommit' in args:
+        print(json.dumps({
+            'state': 'MERGED',
+            'headRefOid': 'b' * 40,
+            'mergeCommit': {'oid': 'c' * 40},
+        }))
         raise SystemExit(0)
     index = int(state.read_text())
     values = ['a' * 40, 'b' * 40, 'b' * 40, 'b' * 40]
@@ -762,13 +774,14 @@ raise SystemExit(2)
             result = subprocess.run(
                 [str(self.repo / "scripts/pr-deliver"), "123", "--merge", "--interval", "1"],
                 cwd=self.repo,
-                env={
-                    **os.environ,
-                    "GH_BIN": str(gh),
-                    "FAKE_GH_STATE": str(state),
-                    "FAKE_GH_LOG": str(log),
-                    "TMPDIR": str(temp),
-                },
+                env=clean_subprocess_env(
+                    extra={
+                        "GH_BIN": str(gh),
+                        "FAKE_GH_STATE": str(state),
+                        "FAKE_GH_LOG": str(log),
+                        "TMPDIR": str(temp),
+                    }
+                ),
                 text=True,
                 capture_output=True,
             )
@@ -780,9 +793,280 @@ raise SystemExit(2)
             merge = next(line for line in lines if line.startswith("pr merge"))
             self.assertIn("--repo shamubernetes/home-k8s", merge)
             self.assertIn("--match-head-commit " + "b" * 40, merge)
-            self.assertIn("--auto", merge)
+            self.assertNotIn("--auto", merge)
             self.assertIn("--delete-branch", merge)
-            self.assertIn("merged shamubernetes/home-k8s#123", result.stdout)
+            self.assertIn("merged shamubernetes/home-k8s#123 at " + "c" * 12, result.stdout)
+
+    def test_pr_deliver_blocks_high_risk_and_auto_on_live_prs(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            temp = Path(raw)
+            events = temp / "events.log"
+            gh = self.executable(
+                temp / "gh",
+                """#!/usr/bin/env python3
+import json, os, sys
+from pathlib import Path
+args = sys.argv[1:]
+with Path(os.environ['FAKE_EVENTS']).open('a') as stream:
+    stream.write('gh:' + ' '.join(args[:2]) + '\\n')
+if args[:2] == ['repo', 'view']:
+    print('shamubernetes/home-k8s')
+    raise SystemExit(0)
+if args[:2] == ['pr', 'view']:
+    if 'number,title,headRefOid,files' in args:
+        print(json.dumps({
+            'number': 456,
+            'title': 'chore: update',
+            'headRefOid': 'a' * 40,
+            'files': [{'path': os.environ['FAKE_FILE']}],
+        }))
+        raise SystemExit(0)
+    print('a' * 40)
+    raise SystemExit(0)
+if args[:2] == ['pr', 'diff']:
+    print(os.environ.get('FAKE_DIFF', ''))
+    raise SystemExit(0)
+if args[:2] == ['pr', 'checks']:
+    raise SystemExit(0)
+if args[:2] == ['pr', 'merge']:
+    print('forbidden merge called', file=sys.stderr)
+    raise SystemExit(99)
+raise SystemExit(2)
+""",
+            )
+            maint = self.executable(temp / "maint", "#!/bin/sh\necho forbidden maint >&2\nexit 99\n")
+
+            # Platform change without --approve-high-risk exits 3 before maintenance or merge
+            high_risk = subprocess.run(
+                [str(self.repo / "scripts/pr-deliver"), "456", "--merge", "--interval", "1"],
+                cwd=self.repo,
+                env=clean_subprocess_env(
+                    extra={
+                        "GH_BIN": str(gh),
+                        "CLUSTER_MAINTENANCE_BIN": str(maint),
+                        "FAKE_EVENTS": str(events),
+                        "FAKE_FILE": "kubernetes/apps/database/cloudnative-pg/app/helmrelease.yaml",
+                        "TMPDIR": str(temp),
+                    }
+                ),
+                text=True,
+                capture_output=True,
+            )
+            self.assertEqual(high_risk.returncode, 3)
+            self.assertIn("--approve-high-risk", high_risk.stderr)
+            self.assertNotIn("gh:pr merge", events.read_text())
+
+            # Workload change with --auto exits 2 before merge
+            auto_live = subprocess.run(
+                [str(self.repo / "scripts/pr-deliver"), "456", "--auto", "--interval", "1"],
+                cwd=self.repo,
+                env=clean_subprocess_env(
+                    extra={
+                        "GH_BIN": str(gh),
+                        "CLUSTER_MAINTENANCE_BIN": str(maint),
+                        "FAKE_EVENTS": str(events),
+                        "FAKE_FILE": "kubernetes/apps/tools/demo/app/helmrelease.yaml",
+                        "TMPDIR": str(temp),
+                    }
+                ),
+                text=True,
+                capture_output=True,
+            )
+            self.assertEqual(auto_live.returncode, 2)
+            self.assertIn("refusing --auto for live-affecting PR", auto_live.stderr)
+            self.assertNotIn("gh:pr merge", events.read_text())
+
+    def test_pr_deliver_live_merge_wraps_scoped_maintenance_verify_and_end(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            temp = Path(raw)
+            app_dir = temp / "kubernetes/apps/tools/demo/app"
+            app_dir.mkdir(parents=True)
+            (temp / "kubernetes/apps/tools/demo/ks.yaml").write_text(
+                "apiVersion: kustomize.toolkit.fluxcd.io/v1\n"
+                "kind: Kustomization\n"
+                "metadata:\n"
+                "  name: demo\n"
+                "  namespace: flux-system\n"
+                "spec:\n"
+                "  path: ./kubernetes/apps/tools/demo/app\n"
+                "  targetNamespace: tools\n",
+                encoding="utf-8",
+            )
+            order_log = temp / "order.jsonl"
+            scope_capture = temp / "captured-scope.json"
+            kubeconfig = temp / "kubeconfig"
+            kubeconfig.write_text("apiVersion: v1\nkind: Config\n", encoding="utf-8")
+
+            gh = self.executable(
+                temp / "gh",
+                """#!/usr/bin/env python3
+import json, os, sys
+from pathlib import Path
+args = sys.argv[1:]
+if args[:2] == ['repo', 'view']:
+    print('shamubernetes/home-k8s')
+    raise SystemExit(0)
+if args[:2] == ['pr', 'view']:
+    if 'number,title,headRefOid,files' in args:
+        print(json.dumps({
+            'number': 789,
+            'title': 'feat(tools): update demo',
+            'headRefOid': 'a' * 40,
+            'files': [{'path': 'kubernetes/apps/tools/demo/app/helmrelease.yaml'}],
+        }))
+        raise SystemExit(0)
+    if 'state,headRefOid,mergeCommit' in args:
+        print(json.dumps({
+            'state': 'MERGED',
+            'headRefOid': 'a' * 40,
+            'mergeCommit': {'oid': 'd' * 40},
+        }))
+        raise SystemExit(0)
+    print('a' * 40)
+    raise SystemExit(0)
+if args[:2] == ['pr', 'diff']:
+    print('diff --git a/kubernetes/apps/tools/demo/app/helmrelease.yaml b/kubernetes/apps/tools/demo/app/helmrelease.yaml\\n+tag: 1.0.1\\n')
+    raise SystemExit(0)
+if args[:2] == ['pr', 'checks']:
+    raise SystemExit(0)
+if args[:2] == ['pr', 'merge']:
+    with Path(os.environ['ORDER_LOG']).open('a') as stream:
+        stream.write(json.dumps({'step': 'merge', 'args': args}) + '\\n')
+    raise SystemExit(int(os.environ.get('MERGE_EXIT', '0')))
+raise SystemExit(2)
+""",
+            )
+            kubectl = self.executable(
+                temp / "kubectl",
+                """#!/usr/bin/env python3
+import json
+print(json.dumps({
+    'items': [
+        {
+            'metadata': {'name': 'demo', 'namespace': 'flux-system'},
+            'spec': {'path': './kubernetes/apps/tools/demo/app', 'targetNamespace': 'tools'},
+        },
+        {
+            'metadata': {'name': 'plex', 'namespace': 'flux-system'},
+            'spec': {'path': './kubernetes/apps/media/plex/app', 'targetNamespace': 'media'},
+        },
+    ]
+}))
+""",
+            )
+            maint = self.executable(
+                temp / "cluster-maintenance",
+                """#!/usr/bin/env python3
+import json, os, sys
+from pathlib import Path
+args = sys.argv[1:]
+record = {'step': 'maint-' + args[0], 'args': args, 'stateFile': os.environ.get('MAINTENANCE_STATE_FILE')}
+if '--scope-file' in args:
+    scope_path = Path(args[args.index('--scope-file') + 1])
+    Path(os.environ['SCOPE_CAPTURE']).write_text(scope_path.read_text(), encoding='utf-8')
+with Path(os.environ['ORDER_LOG']).open('a') as stream:
+    stream.write(json.dumps(record) + '\\n')
+if args[0] == 'begin':
+    print(json.dumps({'silenceId': 'sil-789', 'state': 'active', 'endsAt': '2026-12-29T13:00:00Z'}))
+elif args[0] == 'end':
+    print(json.dumps({'silenceId': 'sil-789', 'state': 'expired'}))
+""",
+            )
+            verify = self.executable(
+                temp / "verify-rollout",
+                """#!/usr/bin/env python3
+import json, os, sys
+from pathlib import Path
+with Path(os.environ['ORDER_LOG']).open('a') as stream:
+    stream.write(json.dumps({'step': 'verify', 'args': sys.argv[1:]}) + '\\n')
+raise SystemExit(int(os.environ.get('VERIFY_EXIT', '0')))
+""",
+            )
+            state_file = temp / "pr-789-state.json"
+            base_env = clean_subprocess_env(
+                extra={
+                    "GH_BIN": str(gh),
+                    "KUBECTL_BIN": str(kubectl),
+                    "CLUSTER_MAINTENANCE_BIN": str(maint),
+                    "VERIFY_ROLLOUT_BIN": str(verify),
+                    "HOME_K8S_REPO_ROOT": str(temp),
+                    "MAINTENANCE_KUBECONFIG": str(kubeconfig),
+                    "ORDER_LOG": str(order_log),
+                    "SCOPE_CAPTURE": str(scope_capture),
+                    "TMPDIR": str(temp),
+                }
+            )
+
+            # Happy path: begin -> merge -> verify -> end
+            ok = subprocess.run(
+                [
+                    str(self.repo / "scripts/pr-deliver"),
+                    "789",
+                    "--merge",
+                    "--interval",
+                    "1",
+                    "--maintenance-state-file",
+                    str(state_file),
+                ],
+                cwd=temp,
+                env=base_env,
+                text=True,
+                capture_output=True,
+            )
+            self.assertEqual(ok.returncode, 0, ok.stderr)
+            events = [json.loads(line) for line in order_log.read_text().splitlines()]
+            self.assertEqual([e["step"] for e in events], ["maint-begin", "merge", "verify", "maint-end"])
+            self.assertEqual(events[0]["stateFile"], str(state_file))
+            self.assertIn("--duration", events[0]["args"])
+            self.assertIn("30m", events[0]["args"])
+            self.assertIn("d" * 40, events[2]["args"])
+            self.assertIn("sil-789", events[2]["args"])
+            scope = json.loads(scope_capture.read_text())
+            self.assertEqual(scope["namespaces"], ["default", "flux-system", "kube-system", "tools"])
+            self.assertEqual(scope["unrelatedNamespaces"], ["media"])
+
+            # Merge failure: releases unused silence
+            order_log.unlink()
+            merge_fail = subprocess.run(
+                [
+                    str(self.repo / "scripts/pr-deliver"),
+                    "789",
+                    "--merge",
+                    "--interval",
+                    "1",
+                    "--maintenance-state-file",
+                    str(state_file),
+                ],
+                cwd=temp,
+                env={**base_env, "MERGE_EXIT": "1"},
+                text=True,
+                capture_output=True,
+            )
+            self.assertNotEqual(merge_fail.returncode, 0)
+            events = [json.loads(line) for line in order_log.read_text().splitlines()]
+            self.assertEqual([e["step"] for e in events], ["maint-begin", "merge", "maint-end"])
+
+            # Post-merge verify failure: keeps bounded silence active for rollback/expiry
+            order_log.unlink()
+            verify_fail = subprocess.run(
+                [
+                    str(self.repo / "scripts/pr-deliver"),
+                    "789",
+                    "--merge",
+                    "--interval",
+                    "1",
+                    "--maintenance-state-file",
+                    str(state_file),
+                ],
+                cwd=temp,
+                env={**base_env, "VERIFY_EXIT": "1"},
+                text=True,
+                capture_output=True,
+            )
+            self.assertNotEqual(verify_fail.returncode, 0)
+            events = [json.loads(line) for line in order_log.read_text().splitlines()]
+            self.assertEqual([e["step"] for e in events], ["maint-begin", "merge", "verify"])
+            self.assertIn("left bounded", verify_fail.stderr)
 
     def test_kubernetes_apply_ks_resolves_single_cluster_path_and_dry_run_spacing(self) -> None:
         with tempfile.TemporaryDirectory() as raw:

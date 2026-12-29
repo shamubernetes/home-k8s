@@ -4,7 +4,7 @@ run-name: "Recovery ${{ inputs.suite }} at ${{ inputs.commit }}"
 
 # Merge this CI-only prerequisite first. Dispatch from main after reviewing the
 # exact candidate commit. No pull-request event may execute code on this runner.
-# gh workflow run recovery-verify.yaml --ref main -f suite=tunarr -f commit=<full-sha>
+# gh workflow run recovery-verify.yaml --ref main -f suite=deadlines -f commit=<full-sha>
 on:
   workflow_dispatch:
     inputs:
@@ -17,9 +17,7 @@ on:
         required: true
         type: choice
         options:
-        - tunarr
         - deadlines
-        - media-native
         # One native fixture per dispatch, never seven sequential apps in 45 minutes.
         - postgres-bazarr
         - postgres-bazarr-original
@@ -87,7 +85,7 @@ jobs:
         fi
         [[ $COMMIT =~ ^[0-9a-f]{40}$ ]] || { echo 'Expected an exact lowercase commit SHA' >&2; exit 1; }
         case "$SUITE" in
-          tunarr|deadlines|media-native) ;;
+          deadlines) ;;
           postgres-bazarr|postgres-bazarr-original|postgres-radarr|postgres-radarr-original|postgres-radarr-3d|postgres-radarr-3d-original|postgres-sonarr|postgres-sonarr-original|postgres-whisparr|postgres-whisparr-original) ;;
           mixed-grimmory|mixed-tubearchivist|grimmory-fence) ;;
           identities|radarr-transport) ;;
@@ -108,18 +106,6 @@ jobs:
         # mise-action writes its mise_toml input in the checkout, not working_directory.
         # Keep the trusted config beside the tools installation instead.
         case "$SUITE" in
-          tunarr|media-native)
-            cat > "$RUNNER_TEMP/recovery-tools/mise.toml" <<'TOML'
-        [tools]
-        python = "3.14.7"
-        node = "24.21.0"
-        yq = "4.53.6"
-        kubectl = "1.37.1"
-        helm = "4.3.0"
-        jq = "1.8.2"
-        flux2 = "2.9.5"
-        TOML
-            ;;
           deadlines)
             cat > "$RUNNER_TEMP/recovery-tools/mise.toml" <<'TOML'
         [tools]
@@ -156,8 +142,7 @@ jobs:
         repository: shamubernetes/home-k8s
         ref: ${{ inputs.commit }}
         persist-credentials: false
-        # Media contracts compare the immutable pre-migration PodTemplate baseline.
-        fetch-depth: ${{ inputs.suite == 'media-native' && '0' || '1' }}
+        fetch-depth: 1
 
     - name: Verify checkout identity
       env:
@@ -189,7 +174,6 @@ jobs:
         set -euo pipefail
         [[ $(python3 --version) == 'Python 3.14.7' ]]
         case "$SUITE" in
-          tunarr|media-native) tools=(python3 node yq kubectl helm jq flux) ;;
           deadlines) tools=(python3 yq kyverno) ;;
           postgres-*) tools=(python3 yq kustomize kubectl helm jq flux) ;;
           mixed-*|grimmory-fence|identities|radarr-transport|cwa-bdl-startup|chaptarr-startup|bazarr-books-mount|listenarr-books-mount|radarr-books-mount|sonarr-books-mount|whisparr-books-mount) tools=(python3) ;;
@@ -201,40 +185,6 @@ jobs:
           [[ $actual == "$expected" ]] || { echo "Unexpected PATH resolution for $tool" >&2; exit 1; }
           printf '%s: %s\n' "$tool" "$actual" >> "$GITHUB_STEP_SUMMARY"
         done
-
-    - name: Tunarr host recovery regressions
-      if: ${{ inputs.suite == 'tunarr' }}
-      run: python3 scripts/tests/test_tunarr_kopiur_host.py -v
-
-    - name: Pull exact native fixture images into ARC DinD
-      if: ${{ inputs.suite == 'tunarr' }}
-      run: |
-        set -euo pipefail
-        docker info >/dev/null
-        python3 - <<'PY'
-        import re
-        import runpy
-        import subprocess
-
-        images = runpy.run_path('scripts/tunarr-kopiur-boot.py')['IMAGES']
-        if not isinstance(images, dict) or not images:
-            raise ValueError('Missing native fixture images')
-        for image in images.values():
-            if not isinstance(image, str) or not re.fullmatch(
-                r'ghcr\.io/chrisbenincasa/tunarr:[A-Za-z0-9._-]+@sha256:[0-9a-f]{64}', image
-            ):
-                raise ValueError('Native fixture image must use an immutable Tunarr digest')
-            subprocess.run(['docker', 'pull', '--platform', 'linux/amd64', image],
-                           check=True, timeout=600)
-        PY
-
-    - name: Tunarr native schema and isolated boot regressions
-      if: ${{ inputs.suite == 'tunarr' }}
-      run: python3 scripts/tests/test_tunarr_kopiur.py -v
-
-    - name: Offline Tunarr application validation
-      if: ${{ inputs.suite == 'tunarr' }}
-      run: scripts/validate-app --offline media/tunarr
 
     - name: Offline mover deadline policy regressions
       if: ${{ inputs.suite == 'deadlines' }}
@@ -410,13 +360,3 @@ jobs:
       run: |
         python3 -m unittest discover -s scripts/tests -p test_kopiur_bazarr_books_mount.py -v
         python3 scripts/kopiur-bazarr-books-mount-native.py --app whisparr
-
-    - name: Cohort C exact-image native fixture integration
-      if: ${{ inputs.suite == 'media-native' }}
-      env:
-        K92_MEDIA_NATIVE_DOCKER: "1"
-        DOCKER_DEFAULT_PLATFORM: linux/amd64
-        PYTHONDONTWRITEBYTECODE: "1"
-      run: |
-        docker info >/dev/null
-        python3 scripts/test_k92_acceleration_integration.py

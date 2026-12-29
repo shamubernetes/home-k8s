@@ -120,7 +120,7 @@ jobs:
     - name: Setup validation tools
       uses: jdx/mise-action@a5ec3d509d64a7ab52a24d42140b1d69468bb72d # v5.7.1
       with:
-        install_args: crane flux2 helm jq kubectl kyverno node python yq npm:renovate
+        install_args: crane flux2 helm jq kubectl kyverno node python task yq npm:renovate
         cache: true
         fetch_from_github: false
 

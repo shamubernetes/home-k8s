@@ -98,36 +98,6 @@ jobs:
         GHCR_USERNAME: ${{ vars.GHCR_READ_USERNAME }}
       run: printf '%s' "$GHCR_TOKEN" | helm registry login ghcr.io --username "$GHCR_USERNAME" --password-stdin
 
-    - name: Prepare render snapshots
-      if: ${{ steps.kubernetes.outputs.changed_files != '[]' }}
-      run: |
-        python3 - <<'PY'
-        import textwrap
-        from pathlib import Path
-
-        manifest = textwrap.dedent("""\
-        apiVersion: v1
-        kind: ConfigMap
-        metadata:
-          name: loki-bucket
-          namespace: observability
-        data:
-          BUCKET_NAME: flate-offline-placeholder
-          BUCKET_REGION: us-east-1
-        """)
-        for checkout in (Path("pull"), Path("default")):
-            values = checkout / "kubernetes/flux/vars/flate-ci-values.yaml"
-            values.write_text(manifest)
-            kustomization = checkout / "kubernetes/flux/vars/kustomization.yaml"
-            content = kustomization.read_text()
-            content = content.replace(
-                "resources:\n",
-                "resources:\n- ./flate-ci-values.yaml\n",
-                1,
-            )
-            kustomization.write_text(content)
-        PY
-
     - name: Render resource and image diffs
       if: ${{ steps.kubernetes.outputs.changed_files != '[]' }}
       env:

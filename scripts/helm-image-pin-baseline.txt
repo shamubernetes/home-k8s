@@ -3,17 +3,4 @@
 # New entries are not accepted by default. Prefer chart values that pin the image digest.
 actions-runner-system/ghar-scale-set/arc-maudecode	docker:dind
 actions-runner-system/ghar-scale-set/arc-zoo	docker:dind
-
-observability/grafana/app	docker.io/curlimages/curl:8.9.1
-observability/grafana/app	docker.io/grafana/grafana:12.3.1
-observability/grafana/app	quay.io/kiwigrid/k8s-sidecar:2.5.0
 observability/kuberhealthy/app	docker.io/kuberhealthy/kuberhealthy:v2.8.0-rc2
-services/plane/app	busybox
-services/plane/app	makeplane/admin-commercial:v2.6.3
-services/plane/app	makeplane/backend-commercial:v2.6.3
-services/plane/app	makeplane/live-commercial:v2.6.3
-services/plane/app	makeplane/monitor-commercial:v2.6.3
-services/plane/app	makeplane/silo-commercial:v2.6.3
-services/plane/app	makeplane/space-commercial:v2.6.3
-services/plane/app	makeplane/web-commercial:v2.6.3
-volsync-system/volsync/app	quay.io/backube/volsync:0.16.0

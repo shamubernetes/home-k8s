@@ -58,7 +58,7 @@ class OriginalInputs(unittest.TestCase):
         suites = tuple("postgres-" + app + "-original" for app in APPS)
         cases = ((NAS, R2, True), (NAS, "", False), ("", R2, False),
                  (NAS.upper(), R2, False), (NAS, NAS, False))
-        for suite in suites + ("postgres-sonarr-original", "media-native"):
+        for suite in suites + ("postgres-sonarr-original", "deadlines"):
             for nas, offsite, valid in cases + (("", "", suite != "postgres-whisparr-original"),):
                 expected = valid and (suite in suites or not nas and not offsite)
                 env = dict(os.environ, SUITE=suite, NAS_SNAPSHOT=nas, R2_SNAPSHOT=offsite)

@@ -161,7 +161,46 @@ class RolloutScopeTests(unittest.TestCase):
                 ],
                 root,
             )
-            self.assertEqual([t.name for t in targets], ["cluster-apps", "demo-prereqs", "demo"])
+            self.assertEqual(
+                [t.name for t in targets], ["cluster-apps", "demo-prereqs", "demo"]
+            )
+
+    def test_discover_kustomization_targets_resolves_ks_namespace_variable(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            (root / "kubernetes/flux/vars").mkdir(parents=True)
+            (root / "kubernetes/flux/vars/cluster-settings.yaml").write_text(
+                "apiVersion: v1\n"
+                "kind: ConfigMap\n"
+                "metadata:\n"
+                "  name: cluster-settings\n"
+                "  namespace: flux-system\n"
+                "data:\n"
+                "  KS_NAMESPACE: flux-system\n",
+                encoding="utf-8",
+            )
+            app_dir = root / "kubernetes/apps/tools/demo/app"
+            app_dir.mkdir(parents=True)
+            (root / "kubernetes/apps/tools/demo/ks.yaml").write_text(
+                "apiVersion: kustomize.toolkit.fluxcd.io/v1\n"
+                "kind: Kustomization\n"
+                "metadata:\n"
+                "  name: &app demo\n"
+                "  namespace: \"${KS_NAMESPACE}\"\n"
+                "spec:\n"
+                "  targetNamespace: &namespace tools\n"
+                "  path: ./kubernetes/apps/tools/demo/app\n"
+                "  postBuild:\n"
+                "    substitute:\n"
+                "      APP: *app\n"
+                "      NAMESPACE: *namespace\n",
+                encoding="utf-8",
+            )
+            targets = discover_kustomization_targets((), root, explicit_apps=["tools/demo"])
+            self.assertEqual(len(targets), 1)
+            self.assertEqual(targets[0].name, "demo")
+            self.assertEqual(targets[0].namespace, "flux-system")
+            self.assertEqual(targets[0].target_namespace, "tools")
 
 
 class VerifyRolloutTests(unittest.TestCase):

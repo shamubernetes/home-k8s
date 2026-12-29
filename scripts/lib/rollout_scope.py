@@ -253,7 +253,24 @@ def load_yaml_documents(path: Path, *, yq_bin: str = "yq") -> list[dict[str, Any
     return docs
 
 
-def parse_ks_file(ks_file: Path, *, category: str = "", yq_bin: str = "yq") -> list[KustomizationTarget]:
+def _default_ks_namespace(repo_root: Path | None, *, yq_bin: str = "yq") -> str:
+    if repo_root is not None:
+        settings = repo_root / "kubernetes" / "flux" / "vars" / "cluster-settings.yaml"
+        if settings.is_file():
+            for doc in load_yaml_documents(settings, yq_bin=yq_bin):
+                value = str((doc.get("data") or {}).get("KS_NAMESPACE") or "").strip()
+                if value:
+                    return value
+    return "flux-system"
+
+
+def parse_ks_file(
+    ks_file: Path,
+    *,
+    category: str = "",
+    default_namespace: str = "flux-system",
+    yq_bin: str = "yq",
+) -> list[KustomizationTarget]:
     targets: list[KustomizationTarget] = []
     for doc in load_yaml_documents(ks_file, yq_bin=yq_bin):
         if doc.get("kind") != "Kustomization":
@@ -266,7 +283,11 @@ def parse_ks_file(ks_file: Path, *, category: str = "", yq_bin: str = "yq") -> l
         name = str(metadata.get("name") or "").strip()
         if not name:
             continue
-        namespace = str(metadata.get("namespace") or "flux-system").strip() or "flux-system"
+        raw_namespace = str(metadata.get("namespace") or "").strip()
+        if not raw_namespace or raw_namespace == "${KS_NAMESPACE}":
+            namespace = default_namespace
+        else:
+            namespace = raw_namespace
         target_namespace = str(spec.get("targetNamespace") or "").strip()
         spec_path = normalize_rel_path(str(spec.get("path") or ""))
         depends = tuple(
@@ -302,6 +323,7 @@ def discover_kustomization_targets(
     """Map changed repo files and explicit <category>/<app> args to Flux Kustomizations."""
     targets_by_key: dict[tuple[str, str], KustomizationTarget] = {}
     normalized_files = sorted({normalize_rel_path(p) for p in changed_files if normalize_rel_path(p)})
+    default_ks_namespace = _default_ks_namespace(repo_root, yq_bin=yq_bin)
 
     def add_target(target: KustomizationTarget) -> None:
         key = (target.namespace, target.name)
@@ -324,7 +346,12 @@ def discover_kustomization_targets(
         if not ks_files:
             raise ScopeError(f"missing ks.yaml for {category}/{app}")
         for ks_file in ks_files:
-            for target in parse_ks_file(ks_file, category=category, yq_bin=yq_bin):
+            for target in parse_ks_file(
+                ks_file,
+                category=category,
+                default_namespace=default_ks_namespace,
+                yq_bin=yq_bin,
+            ):
                 add_target(target)
 
     need_cluster_apps = False
@@ -365,7 +392,12 @@ def discover_kustomization_targets(
         matched_any = False
         for ks_file in ks_files:
             rel_ks = normalize_rel_path(ks_file.relative_to(repo_root).as_posix())
-            ks_targets = parse_ks_file(ks_file, category=category, yq_bin=yq_bin)
+            ks_targets = parse_ks_file(
+                ks_file,
+                category=category,
+                default_namespace=default_ks_namespace,
+                yq_bin=yq_bin,
+            )
             for target in ks_targets:
                 if path == rel_ks:
                     add_target(target)
@@ -376,7 +408,12 @@ def discover_kustomization_targets(
         if not matched_any:
             # Fallback: include all Kustomizations in that app directory if file sits alongside ks.yaml.
             for ks_file in ks_files:
-                for target in parse_ks_file(ks_file, category=category, yq_bin=yq_bin):
+                for target in parse_ks_file(
+                    ks_file,
+                    category=category,
+                    default_namespace=default_ks_namespace,
+                    yq_bin=yq_bin,
+                ):
                     add_target(target)
 
     if need_cluster:

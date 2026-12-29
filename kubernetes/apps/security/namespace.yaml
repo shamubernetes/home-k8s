@@ -4,7 +4,8 @@ kind: Namespace
 metadata:
   name: security
   labels:
-    pod-security.kubernetes.io/enforce: restricted
+    # Pocket ID Kopiur restore movers run as root with CHOWN/FOWNER/DAC_OVERRIDE.
+    pod-security.kubernetes.io/enforce: baseline
     pod-security.kubernetes.io/warn: restricted
     pod-security.kubernetes.io/audit: restricted
   annotations:

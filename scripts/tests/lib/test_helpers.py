@@ -4,13 +4,40 @@ from __future__ import annotations
 import importlib.machinery
 import importlib.util
 import json
+import os
 from pathlib import Path
 import re
+import stat
 import subprocess
 import types
 from typing import Any
 
 REPO_ROOT: Path = Path(__file__).resolve().parents[3]
+
+
+def write_executable(path: Path, content: str) -> Path:
+    """Write a script file and mark it executable by the current user."""
+    path.write_text(content, encoding="utf-8")
+    path.chmod(path.stat().st_mode | stat.S_IXUSR)
+    return path
+
+
+def clean_subprocess_env(
+    bin_dir: Path | None = None,
+    extra: dict[str, str] | None = None,
+) -> dict[str, str]:
+    """Return a host-isolated environment for offline script and Taskfile tests."""
+    env = {
+        key: value
+        for key, value in os.environ.items()
+        if key not in {"BASH_ENV", "ENV"}
+    }
+    env["KUBECONFIG"] = "/dev/null"
+    if bin_dir is not None:
+        env["PATH"] = f"{bin_dir}:{env.get('PATH', '')}"
+    if extra:
+        env.update(extra)
+    return env
 
 _JSON5_COMMENT_RE = re.compile(
     r'("(?:\\.|[^"\\])*")|//[^\n]*|/\*.*?\*/',

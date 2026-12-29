@@ -10,7 +10,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from lib.test_helpers import REPO_ROOT
+from lib.test_helpers import REPO_ROOT, clean_subprocess_env, write_executable
 
 
 class DeploymentToolingTest(unittest.TestCase):
@@ -19,9 +19,7 @@ class DeploymentToolingTest(unittest.TestCase):
         cls.repo = REPO_ROOT
 
     def executable(self, path: Path, content: str) -> Path:
-        path.write_text(content)
-        path.chmod(path.stat().st_mode | stat.S_IXUSR)
-        return path
+        return write_executable(path, content)
 
     def test_validate_yaml_routes_app_roots_to_validate_app(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
@@ -404,7 +402,7 @@ fi
             route = (app / "httproute-envoy.yaml").read_text()
             self.assertIn("./ocirepository.yaml", kustomization)
             self.assertIn("./httproute-envoy.yaml", kustomization)
-            self.assertIn("tag: 5.0.1", oci)
+            self.assertIn("tag: 5.5.1", oci)
             self.assertIn("chartRef:", helmrelease)
             self.assertNotIn("kind: HelmRepository", helmrelease)
             self.assertIn("path: /ping", helmrelease)
@@ -412,6 +410,319 @@ fi
             self.assertIn("name: envoy-internal", route)
             self.assertIn("name: example", route)
             self.assertIn("port: 8789", route)
+
+    def test_new_app_registers_parent_kustomization_with_exact_line_match(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            subprocess.run(
+                ["git", "init", "-q"],
+                cwd=root,
+                check=True,
+                env={**clean_subprocess_env(), "GIT_CONFIG_PARAMETERS": "'maintenance.auto=false'"},
+            )
+            category = root / "kubernetes/apps/tools"
+            category.mkdir(parents=True)
+            parent = category / "kustomization.yaml"
+            parent.write_text(
+                "apiVersion: kustomize.config.k8s.io/v1beta1\n"
+                "kind: Kustomization\n"
+                "resources:\n"
+                "# - ./example/ks.yaml\n"
+                "- ./example/ks.yaml-backup\n",
+                encoding="utf-8",
+            )
+            digest = "a" * 64
+            result = subprocess.run(
+                [
+                    str(self.repo / "scripts/new-app"),
+                    "tools",
+                    "example",
+                    "--image",
+                    f"ghcr.io/example/app:1.0.0@sha256:{digest}",
+                    "--port",
+                    "8080",
+                    "--no-health-endpoint",
+                    "--no-ingress",
+                ],
+                cwd=root,
+                env=clean_subprocess_env(),
+                text=True,
+                capture_output=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            lines = parent.read_text(encoding="utf-8").splitlines()
+            self.assertIn("- ./example/ks.yaml", lines)
+
+    def test_kubernetes_delete_failed_pods_skips_invalid_evicted_phase(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            temp = Path(raw)
+            bin_dir = temp / "bin"
+            bin_dir.mkdir()
+            kubectl_log = temp / "kubectl.jsonl"
+            write_executable(
+                bin_dir / "kubectl",
+                """#!/usr/bin/env python3
+import json, os, sys
+from pathlib import Path
+with Path(os.environ["FAKE_KUBECTL_LOG"]).open("a") as stream:
+    stream.write(json.dumps(sys.argv[1:]) + "\\n")
+""",
+            )
+            result = subprocess.run(
+                [
+                    "task",
+                    "-d",
+                    str(self.repo),
+                    "kubernetes:delete-failed-pods",
+                    "cluster=testctx",
+                ],
+                cwd=self.repo,
+                env=clean_subprocess_env(bin_dir, {"FAKE_KUBECTL_LOG": str(kubectl_log)}),
+                text=True,
+                capture_output=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            calls = [json.loads(line) for line in kubectl_log.read_text().splitlines()]
+            self.assertEqual(
+                calls,
+                [
+                    [
+                        "--context",
+                        "testctx",
+                        "delete",
+                        "pods",
+                        "--field-selector",
+                        "status.phase=Failed",
+                        "-A",
+                        "--ignore-not-found=true",
+                    ],
+                    [
+                        "--context",
+                        "testctx",
+                        "delete",
+                        "pods",
+                        "--field-selector",
+                        "status.phase=Succeeded",
+                        "-A",
+                        "--ignore-not-found=true",
+                    ],
+                ],
+            )
+
+    def test_kubernetes_sync_secrets_handles_all_and_single_modes(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            temp = Path(raw)
+            bin_dir = temp / "bin"
+            bin_dir.mkdir()
+            write_executable(
+                bin_dir / "kubectl",
+                """#!/usr/bin/env python3
+import json, os, sys
+from pathlib import Path
+args = sys.argv[1:]
+with Path(os.environ["FAKE_KUBECTL_LOG"]).open("a") as stream:
+    stream.write(json.dumps(args) + "\\n")
+if "get" in args and "externalsecret" in args:
+    if "--all-namespaces" in args and "-A" in args:
+        print("duplicate all-namespaces flag", file=sys.stderr)
+        raise SystemExit(2)
+    if "--all-namespaces" in args:
+        print("media plex-secret 1h")
+        print("tools demo-secret 2h")
+        raise SystemExit(0)
+    if os.environ.get("FAKE_ALLOW_DEFAULT_GET") == "1":
+        print("NAME")
+        raise SystemExit(0)
+    print("No resources found in default namespace.", file=sys.stderr)
+    raise SystemExit(1)
+if "annotate" in args:
+    raise SystemExit(0)
+raise SystemExit(2)
+""",
+            )
+
+            all_log = temp / "all.jsonl"
+            all_res = subprocess.run(
+                [
+                    "task",
+                    "-d",
+                    str(self.repo),
+                    "kubernetes:sync-secrets",
+                    "cluster=testctx",
+                ],
+                cwd=self.repo,
+                env=clean_subprocess_env(bin_dir, {"FAKE_KUBECTL_LOG": str(all_log)}),
+                text=True,
+                capture_output=True,
+            )
+            self.assertEqual(
+                all_res.returncode,
+                0,
+                f"stdout:\n{all_res.stdout}\nstderr:\n{all_res.stderr}",
+            )
+            all_calls = [json.loads(line) for line in all_log.read_text().splitlines()]
+            self.assertEqual(
+                all_calls[0],
+                [
+                    "--context",
+                    "testctx",
+                    "get",
+                    "externalsecret",
+                    "--all-namespaces",
+                    "--no-headers",
+                ],
+            )
+            annotated = sorted(
+                (call[1], call[3], call[6])
+                for call in all_calls[1:]
+                if call[:5] == ["--context", "testctx", "-n", call[3], "annotate"]
+                and call[5] == "externalsecret"
+                and call[7].startswith("force-sync=")
+                and call[8] == "--overwrite"
+            )
+            self.assertEqual(
+                annotated,
+                [
+                    ("testctx", "media", "plex-secret"),
+                    ("testctx", "tools", "demo-secret"),
+                ],
+                all_calls,
+            )
+
+            single_log = temp / "single.jsonl"
+            single_res = subprocess.run(
+                [
+                    "task",
+                    "-d",
+                    str(self.repo),
+                    "kubernetes:sync-secrets",
+                    "cluster=testctx",
+                    "ns=media",
+                    "secret=plex-secret",
+                ],
+                cwd=self.repo,
+                env=clean_subprocess_env(
+                    bin_dir,
+                    {"FAKE_KUBECTL_LOG": str(single_log), "FAKE_ALLOW_DEFAULT_GET": "1"},
+                ),
+                text=True,
+                capture_output=True,
+            )
+            self.assertEqual(single_res.returncode, 0, single_res.stderr)
+            single_calls = [json.loads(line) for line in single_log.read_text().splitlines()]
+            self.assertEqual(
+                single_calls[0],
+                ["--context", "testctx", "--namespace", "media", "get", "externalsecret", "plex-secret"],
+            )
+            self.assertEqual(
+                single_calls[1][:6],
+                ["--context", "testctx", "--namespace", "media", "annotate", "externalsecret"],
+            )
+            self.assertEqual(single_calls[1][6], "plex-secret")
+            self.assertTrue(single_calls[1][7].startswith("force-sync="))
+            self.assertEqual(single_calls[1][8], "--overwrite")
+
+    def test_github_publish_schemas_invokes_workflow_filename(self) -> None:
+        self.assertTrue((self.repo / ".github/workflows/publish-schemas.yaml").is_file())
+        with tempfile.TemporaryDirectory() as raw:
+            temp = Path(raw)
+            bin_dir = temp / "bin"
+            bin_dir.mkdir()
+            gh_log = temp / "gh.jsonl"
+            write_executable(
+                bin_dir / "gh",
+                """#!/usr/bin/env python3
+import json, os, sys
+from pathlib import Path
+with Path(os.environ["FAKE_GH_LOG"]).open("a") as stream:
+    stream.write(json.dumps(sys.argv[1:]) + "\\n")
+""",
+            )
+            result = subprocess.run(
+                ["task", "-d", str(self.repo), "github:publish-schemas"],
+                cwd=self.repo,
+                env=clean_subprocess_env(bin_dir, {"FAKE_GH_LOG": str(gh_log)}),
+                text=True,
+                capture_output=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            calls = [json.loads(line) for line in gh_log.read_text().splitlines()]
+            self.assertEqual(calls, [["workflow", "run", "publish-schemas.yaml"]])
+
+    def test_github_update_kubeconfig_uses_kubernetes_dir_and_guards_empty_file(self) -> None:
+        import base64
+
+        with tempfile.TemporaryDirectory() as raw:
+            temp = Path(raw)
+            bin_dir = temp / "bin"
+            bin_dir.mkdir()
+            gh_log = temp / "gh.jsonl"
+            write_executable(
+                bin_dir / "gh",
+                """#!/usr/bin/env python3
+import json, os, sys
+from pathlib import Path
+with Path(os.environ["FAKE_GH_LOG"]).open("a") as stream:
+    stream.write(json.dumps(sys.argv[1:]) + "\\n")
+""",
+            )
+            k8s_dir = temp / "kubernetes"
+            k8s_dir.mkdir()
+            env = clean_subprocess_env(bin_dir, {"FAKE_GH_LOG": str(gh_log)})
+
+            missing_res = subprocess.run(
+                [
+                    "task",
+                    "-d",
+                    str(self.repo),
+                    "github:update-kubeconfig",
+                    f"KUBERNETES_DIR={k8s_dir}",
+                ],
+                cwd=self.repo,
+                env=env,
+                text=True,
+                capture_output=True,
+            )
+            self.assertNotEqual(missing_res.returncode, 0)
+            self.assertFalse(gh_log.exists(), "gh should not run when kubeconfig is missing")
+
+            kubeconfig = k8s_dir / "kubeconfig"
+            kubeconfig.write_text("", encoding="utf-8")
+            empty_res = subprocess.run(
+                [
+                    "task",
+                    "-d",
+                    str(self.repo),
+                    "github:update-kubeconfig",
+                    f"KUBERNETES_DIR={k8s_dir}",
+                ],
+                cwd=self.repo,
+                env=env,
+                text=True,
+                capture_output=True,
+            )
+            self.assertNotEqual(empty_res.returncode, 0)
+            self.assertFalse(gh_log.exists(), "gh should not run when kubeconfig is empty")
+
+            payload = "apiVersion: v1\nkind: Config\nclusters: []\n"
+            kubeconfig.write_text(payload, encoding="utf-8")
+            ok_res = subprocess.run(
+                [
+                    "task",
+                    "-d",
+                    str(self.repo),
+                    "github:update-kubeconfig",
+                    f"KUBERNETES_DIR={k8s_dir}",
+                ],
+                cwd=self.repo,
+                env=env,
+                text=True,
+                capture_output=True,
+            )
+            self.assertEqual(ok_res.returncode, 0, ok_res.stderr)
+            calls = [json.loads(line) for line in gh_log.read_text().splitlines()]
+            expected_b64 = base64.b64encode(payload.encode("utf-8")).decode("ascii")
+            self.assertEqual(calls, [["secret", "set", "KUBECONFIG", "--body", expected_b64]])
 
     def test_pr_delivery_follows_superseded_head_and_uses_explicit_repo(self) -> None:
         with tempfile.TemporaryDirectory() as raw:

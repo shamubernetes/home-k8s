@@ -1,16 +1,16 @@
 {
   "repo_notes": [
     {
-      "content": "This is a GitOps-managed Kubernetes home lab running on Talos Linux with Flux CD. The cluster is named 'titans' and consists of 5 nodes (3 control-plane: k8s-oceanus, k8s-tethys, k8s-coeus; 2 workers: k8s-chronos, k8s-rhea). The primary entry point is kubernetes/flux/apps.yaml which aggregates all applications from kubernetes/apps/. Documentation should emphasize the GitOps workflow, variable substitution patterns, and the layered Kustomization structure."
+      "content": "This is a GitOps-managed Kubernetes home lab running on Talos Linux with Flux CD (managed via Flux Operator). The cluster is named 'titans' and consists of 5 nodes (3 control-plane: k8s-oceanus, k8s-tethys, k8s-coeus; 2 workers: k8s-chronos, k8s-rhea). The primary entry point is kubernetes/flux/apps.yaml which aggregates all applications from kubernetes/apps/. Documentation should emphasize the GitOps workflow, variable substitution patterns, and the layered Kustomization structure."
     },
     {
-      "content": "Key architectural patterns: 1) Apps live in kubernetes/apps/<category>/<app>/app/ with helmrelease.yaml and kustomization.yaml. 2) Flux variable substitution uses cluster-settings (ConfigMap), cluster-secrets (SOPS-encrypted Secret), and cluster-ipam (ConfigMap) for values like ${HOME_DOMAIN}, ${IPAM_IP_*}. 3) Secrets use SOPS+Age encryption with ExternalSecrets operator pulling from 1Password Connect. 4) Storage uses Rook-Ceph (ceph-block default, ceph-filesystem, ceph-bucket) and OpenEBS (hostpath for local). 5) VolSync handles PVC backup/restore to NFS and R2."
+      "content": "Key architectural patterns: 1) Apps live in kubernetes/apps/<category>/<app>/app/ with ocirepository.yaml, helmrelease.yaml, and kustomization.yaml. 2) Flux variable substitution uses cluster-settings (ConfigMap), cluster-secrets (SOPS-encrypted Secret), cluster-ipam (ConfigMap), and volsync-schedules (ConfigMap) for values like ${HOME_DOMAIN}, ${IPAM_IP_*}. 3) Runtime app secrets come from 1Password via External Secrets (op-secret-store), while SOPS+Age encrypts Flux cluster variables and Talos/bootstrap secrets. 4) Storage uses Rook-Ceph (ceph-block default, ceph-filesystem, ceph-bucket) and OpenEBS (hostpath for local). 5) Kopiur handles CSI-snapshot PVC backup, verification, and offsite replication to NAS and Cloudflare R2."
     },
     {
       "content": "The talos/ directory contains Talos Linux configuration using talhelper. The talconfig.yaml defines the cluster topology, and patches/ contains machine configuration patches. Bootstrap uses helmfile.yaml to install critical components (Cilium, CoreDNS, Spegel) before Flux takes over. Networking uses Cilium CNI with L2 announcements for LoadBalancer IPs in the 10.100.47.200-250 range."
     },
     {
-      "content": "Ingress is split into internal (default, via ingress-nginx-internal at ${IPAM_IP_NGINX_INTERNAL}) and external (via Cloudflare Tunnels for zero-trust access). TLS certificates are managed by cert-manager with Let's Encrypt. External-DNS automatically creates DNS records in Cloudflare and UniFi. The kubernetes/templates/ folder contains reusable Kustomize components for Gatus health checks and VolSync backup configurations."
+      "content": "HTTP routing uses Envoy Gateway (HTTPRoute resources in gateway.networking.k8s.io/v1) split into internal (default, via envoy-internal at ${IPAM_IP_ENVOY_INTERNAL}) and external (via envoy-external at ${IPAM_IP_ENVOY_EXTERNAL} and Cloudflare Tunnels). TLS certificates are managed by cert-manager with Let's Encrypt. External-DNS automatically creates DNS records in Cloudflare and UniFi. The kubernetes/templates/ folder contains reusable Kustomize components for Gatus health checks."
     }
   ],
   "pages": [
@@ -19,7 +19,7 @@
       "purpose": "Introduce the home-k8s repository as a GitOps-managed Kubernetes home lab running on Talos Linux with Flux CD, including high-level architecture diagram showing the cluster topology and key technologies",
       "page_notes": [
         {
-          "content": "Cover: Cluster name 'titans' with 5 nodes (3 control-plane, 2 workers) on 10.100.47.x network. Key technologies: Talos Linux v1.11+, Kubernetes v1.34+, Flux CD, Cilium CNI, Rook-Ceph storage, 1Password for secrets. Entry point is kubernetes/flux/apps.yaml. Mention the GitHub repo structure: kubernetes/ (apps, flux, templates), talos/ (OS config), .github/workflows (CI)."
+          "content": "Cover: Cluster name 'titans' with 5 nodes (3 control-plane, 2 workers) on 10.100.47.x network. Key technologies: Talos Linux v1.14+, Kubernetes v1.37+, Flux CD (Flux Operator), Cilium CNI, Envoy Gateway, Rook-Ceph storage, Kopiur backups, VictoriaLogs/VictoriaTraces/Prometheus observability, 1Password + External Secrets. Entry point is kubernetes/flux/apps.yaml. Mention the GitHub repo structure: kubernetes/ (apps, flux, templates), talos/ (OS config), .github/workflows (CI)."
         }
       ]
     },
@@ -28,7 +28,7 @@
       "purpose": "Guide for setting up the development environment and understanding the bootstrap process",
       "page_notes": [
         {
-          "content": "Prerequisites: age.key for SOPS decryption, kubeconfig, talosconfig. The .mise.toml defines required tools: kubectl, sops, age, task, flux2, talhelper, talosctl, krew. Environment variables set KUBECONFIG, SOPS_AGE_KEY_FILE, TALOSCONFIG paths. Taskfile.yaml provides common automation tasks."
+          "content": "Prerequisites: age.key for SOPS decryption, kubeconfig, talosconfig. The .mise.toml defines required tools: kubectl, kustomize, helm, sops, age, task, flux2, talhelper, talosctl, krew, flate, yayamlls, kyverno, crane, yq, jq, python, node, actionlint, shellcheck, zizmor, renovate. Environment variables set KUBECONFIG, SOPS_AGE_KEY_FILE, TALOSCONFIG paths. Taskfile.yaml provides common automation tasks."
         }
       ]
     },
@@ -38,7 +38,7 @@
       "parent": "Getting Started",
       "page_notes": [
         {
-          "content": "Tools in .mise.toml: kubectl 1.35.0, sops 3.11.0, age 1.2.1, task 3.44.0, flux2 2.7.5, talhelper latest, talosctl 1.11.6. Environment paths: kubernetes/kubeconfig, age.key at root, talos/clusterconfig/talosconfig. Bootstrap order: 1) Generate Talos configs with talhelper. 2) Apply configs to nodes. 3) Run helmfile (talos/helmfile.yaml) for cilium, coredns, kubelet-csr-approver, spegel. 4) Bootstrap Flux with sops-age secret. 5) Flux applies kubernetes/flux/config/ then apps.yaml."
+          "content": "Tools in .mise.toml: kubectl 1.38.0, kustomize 5.8.3, helm 4.3.3, sops 3.13.3, age 1.4.0, task 3.55.0, flux2 2.10.2, talhelper v3.1.17, talosctl 1.15.0, flate v0.8.3, yayamlls 0.3.3, kyverno 1.19.1, crane 0.22.1, yq 4.55.1, jq 1.8.2, python 3.15.3. Environment paths: kubernetes/kubeconfig, age.key at root, talos/clusterconfig/talosconfig. Bootstrap order: 1) Generate Talos configs with talhelper. 2) Apply configs to nodes. 3) Run helmfile (talos/helmfile.yaml) for cilium, coredns, kubelet-csr-approver, spegel. 4) Bootstrap Flux with sops-age secret. 5) Flux applies kubernetes/flux/config/ then apps.yaml (including flux-operator and flux-instance)."
         }
       ]
     },
@@ -48,7 +48,7 @@
       "parent": "Getting Started",
       "page_notes": [
         {
-          "content": "Two secret mechanisms: 1) SOPS with Age encryption for in-repo secrets (*.sops.yaml files). The .sops.yaml defines regex patterns - kubernetes/ encrypts data/stringData fields, talos/ encrypts entire files. Age public key: age1tk7tw0625mspavxe8lvv348p58ydqw6r04sxcjq76m98nan2lsnq3dhvxd. 2) ExternalSecrets operator with ClusterSecretStore pointing to 1Password Connect (http://onepassword-connect.op:8080). Apps use ExternalSecret resources referencing 1Password vault items."
+          "content": "Two secret mechanisms: 1) ExternalSecrets operator with ClusterSecretStore (op-secret-store) pointing to 1Password Connect (http://onepassword-connect.op:8080) as the default for runtime app secrets. Apps use ExternalSecret resources referencing 1Password Kubernetes vault items. 2) SOPS with Age encryption for Flux cluster variables, Talos/bootstrap secrets, and existing *.sops.yaml files. The .sops.yaml defines regex patterns - kubernetes/ encrypts data/stringData fields, talos/ encrypts entire files."
         }
       ]
     },
@@ -57,7 +57,7 @@
       "purpose": "Comprehensive overview of the system architecture, deployment patterns, and design decisions with diagrams",
       "page_notes": [
         {
-          "content": "Include architecture diagram showing: Control plane VIP at 10.100.47.10, node IPs (oceanus .35, tethys .48, coeus .49, chronos .50, rhea .51), pod CIDR 10.69.0.0/16, service CIDR 10.96.0.0/16. LoadBalancer IP pool 10.100.47.200-250. NFS at 10.100.47.100. Show Flux reconciliation flow from Git to cluster. Highlight separation of concerns: kube-system (CNI, DNS), rook-ceph (storage), observability (monitoring), network (ingress), apps (workloads)."
+          "content": "Include architecture diagram showing: Control plane VIP at 10.100.47.10, node IPs (oceanus .35, tethys .48, coeus .49, chronos .50, rhea .51), pod CIDR 10.69.0.0/16, service CIDR 10.96.0.0/16. LoadBalancer IP pool 10.100.47.200-250. NFS at 10.100.47.100. Show Flux reconciliation flow from Git to cluster. Highlight separation of concerns: kube-system (CNI, DNS), rook-ceph (storage), kopiur-system (backups), observability (monitoring/logging/tracing), network (Envoy Gateway, DNS, tunnels), apps (workloads)."
         }
       ]
     },
@@ -67,7 +67,7 @@
       "parent": "Architecture",
       "page_notes": [
         {
-          "content": "Flux structure: kubernetes/flux/config/ (cluster.yaml, flux.yaml), kubernetes/flux/repositories/ (helm, git, oci sources), kubernetes/flux/vars/ (cluster-settings, cluster-secrets, cluster-ipam). The apps.yaml Kustomization patches all child Kustomizations with decryption and postBuild.substituteFrom unless labeled substitution.flux.home.arpa/disabled: true. GitHub Actions: meta-flux-diff.yaml runs flux-local test and diff on PRs, flux-failure-issue.yaml creates issues on Flux errors. Renovate handles dependency updates."
+          "content": "Flux structure: kubernetes/flux/config/ (cluster.yaml), kubernetes/flux/repositories/ (helm, git, oci sources), kubernetes/flux/vars/ (cluster-settings, cluster-secrets, cluster-ipam, volsync-schedules), and self-managed Flux via kubernetes/apps/flux-system/ (flux-operator, flux-instance, konflate, monitoring, webhooks). The apps.yaml Kustomization patches all child Kustomizations with decryption and postBuild.substituteFrom unless labeled substitution.flux.home.arpa/disabled: true. GitHub Actions: meta-flux-diff.yaml renders and diffs Flux manifests with Flate on PRs; meta-static-analysis.yaml runs actionlint, zizmor, shellcheck, offline validation fixtures, and image pin checks; image-gate.yaml, schema-validate.yaml, and talos-validate.yaml validate workloads and configs. Renovate handles dependency updates."
         }
       ]
     },
@@ -77,16 +77,16 @@
       "parent": "Architecture",
       "page_notes": [
         {
-          "content": "Talos: talconfig.yaml defines nodes with static IPs, VIP on control-plane. Patches in talos/patches/global/ and patches/controlplane/. Cilium: Host networking, L2 announcements, LoadBalancer IPs. CoreDNS with custom Corefile. Spegel for P2P container images. Kubelet-csr-approver for cert approval. System upgrades via TUPPR (system-upgrade/tuppr/) with TalosUpgrade and KubernetesUpgrade CRs coordinated with Renovate."
+          "content": "Talos: talconfig.yaml defines nodes with static IPs, VIP on control-plane (Talos v1.14.9, Kubernetes v1.37.4). Patches in talos/patches/global/ and patches/controlplane/. Cilium: Host networking, L2 announcements, LoadBalancer IPs. CoreDNS with custom Corefile. Spegel for P2P container images. Kubelet-csr-approver for cert approval. System upgrades via TUPPR (system-upgrade/tuppr/) with TalosUpgrade and KubernetesUpgrade CRs coordinated with Renovate and gated by Ceph/Kopiur/Alertmanager health checks."
         }
       ]
     },
     {
       "title": "Storage",
-      "purpose": "Overview of the storage architecture including Rook-Ceph distributed storage, OpenEBS local volumes, and VolSync backups",
+      "purpose": "Overview of the storage architecture including Rook-Ceph distributed storage, OpenEBS local volumes, and Kopiur backups",
       "page_notes": [
         {
-          "content": "Primary storage: Rook-Ceph on /dev/sda devices across nodes. OpenEBS hostpath for local volumes. VolSync for backup/restore with restic to NFS (10.100.47.100) and Cloudflare R2. Snapshot-controller enables CSI snapshots. Storage dependencies: most apps dependsOn rook-ceph-cluster and volsync."
+          "content": "Primary storage: Rook-Ceph on /dev/sda devices across nodes. OpenEBS hostpath for local volumes. Kopiur (kopiur-system/kopiur/) manages CSI-snapshot PVC backups, verification, and replication to NAS (10.100.47.100) and Cloudflare R2. Snapshot-controller enables CSI VolumeSnapshots. Storage dependencies: stateful apps depend on rook-ceph-cluster and declare Kopiur backup resources."
         }
       ]
     },
@@ -102,11 +102,11 @@
     },
     {
       "title": "Backup & Disaster Recovery",
-      "purpose": "Guide to VolSync backup strategies, Ceph snapshots, PostgreSQL PITR with barman-cloud, and recovery procedures",
+      "purpose": "Guide to Kopiur backup strategies, Ceph snapshots, PostgreSQL PITR with barman-cloud, and recovery procedures",
       "parent": "Storage",
       "page_notes": [
         {
-          "content": "Backup strategies: 1) VolSync ReplicationSource to NFS and R2 for PVCs - templates in kubernetes/templates/volsync/. 2) Ceph VolumeSnapshots. 3) CNPG continuous backup to R2 via barman-cloud with PITR. Recovery: VolSync ReplicationDestination restores PVCs, CNPG bootstrap.recovery section for database. Apps include volsync.yaml referencing templates."
+          "content": "Backup strategies: 1) Kopiur (kopiur.home-operations.com/v1alpha1) Repository, SnapshotPolicy, SnapshotSchedule, and SnapshotReplication CRs backing up PVCs via CSI snapshots to NAS (rclone/SMB) and Cloudflare R2 (S3) with automated quick/deep verification. 2) Ceph VolumeSnapshots via snapshot-controller. 3) CNPG continuous backup to R2 via barman-cloud with PITR. Recovery: Kopiur Restore resources restore PVCs, CNPG bootstrap.recovery restores databases."
         }
       ]
     },
@@ -115,7 +115,7 @@
       "purpose": "Overview of network architecture including Cilium CNI, load balancing, DNS, and external access patterns",
       "page_notes": [
         {
-          "content": "Network topology: Node network 10.100.47.0/24, gateway 10.100.47.1. Pod CIDR 10.69.0.0/16, Service CIDR 10.96.0.0/16. LoadBalancer pool 10.100.47.200-250 via Cilium L2. Key IPs: Plex .230, NGINX external .249, internal .250, AdGuard .200-.202, Postgres .220. Ingress split: internal (default) vs external (Cloudflare Tunnel)."
+          "content": "Network topology: Node network 10.100.47.0/24, gateway 10.100.47.1. Pod CIDR 10.69.0.0/16, Service CIDR 10.96.0.0/16. LoadBalancer pool 10.100.47.200-250 via Cilium L2. Key IPs: Plex .230, Envoy external .247, Envoy internal .248, AdGuard .200-.202, Postgres .220, RustDesk .214. HTTP routing uses Envoy Gateway split into internal (default) and external (via Cloudflare Tunnel)."
         }
       ]
     },
@@ -125,17 +125,17 @@
       "parent": "Networking",
       "page_notes": [
         {
-          "content": "Cilium in kube-system/cilium/: app/ (helmrelease, helm-values), config/ (l2announcementpolicy, loadbalancerippool, localredirectpolicy, peeringpolicy). CNI mode: none in Talos (Cilium takes over). CiliumLoadBalancerIPPool defines 10.100.47.200-250. Services request IPs via io.cilium/lb-ipam-ips annotation. Hubble UI for observability. Kyverno policies for pod security in kubernetes/apps/kyverno/policies/."
+          "content": "Cilium in kube-system/cilium/: app/ (helmrelease, helm-values), config/ (l2announcementpolicy, loadbalancerippool, localredirectpolicy, peeringpolicy). CNI mode: none in Talos (Cilium takes over). CiliumLoadBalancerIPPool defines 10.100.47.200-250. Services request IPs via io.cilium/lb-ipam-ips annotation. Hubble UI for observability. Kyverno policies for pod security in kubernetes/apps/kyverno/kyverno/policies/."
         }
       ]
     },
     {
-      "title": "DNS & Ingress",
-      "purpose": "Documentation of AdGuard Home HA, CoreDNS, External-DNS (Cloudflare/UniFi), ingress-nginx internal/external, Cloudflare Tunnels, and cert-manager TLS",
+      "title": "DNS & Gateway Routing",
+      "purpose": "Documentation of AdGuard Home HA, CoreDNS, External-DNS (Cloudflare/UniFi), Envoy Gateway internal/external, Cloudflare Tunnels, and cert-manager TLS",
       "parent": "Networking",
       "page_notes": [
         {
-          "content": "DNS layers: 1) AdGuard Home 3 replicas at .200-.202 for ad blocking. 2) CoreDNS cluster DNS. 3) External-DNS with Cloudflare + UniFi providers. Ingress: ingress-nginx internal (default, .250) and external (.249). Cloudflared tunnels for zero-trust external access. Cert-manager with Let's Encrypt ClusterIssuers. Apps use external-dns.alpha.kubernetes.io/target annotation and className: internal or tunnel via cloudflared."
+          "content": "DNS layers: 1) AdGuard Home 3 replicas at .200-.202 for ad blocking. 2) CoreDNS cluster DNS. 3) External-DNS with Cloudflare + UniFi providers. Gateway routing: Envoy Gateway in network/envoy-gateway/ exposing envoy-internal (.248, default) and envoy-external (.247). Cloudflared tunnels provide zero-trust external access. Cert-manager manages Let's Encrypt ClusterIssuers and gateway certificates. Apps expose HTTP services with Gateway API HTTPRoute manifests targeting envoy-internal or envoy-external (sectionName: https)."
         }
       ]
     },
@@ -154,7 +154,7 @@
       "parent": "Data Services",
       "page_notes": [
         {
-          "content": "CNPG in database/cloudnative-pg/: app/ (operator), cluster/ (cluster17.yaml, pooler.yaml, scheduledbackup.yaml, objectstore-r2.yaml). Cluster: 3 instances, PostgreSQL 17.4, 20Gi storage + 5Gi WAL on ceph-block. Backup via barman-cloud to R2 (serverName: postgres17-v1). Features: hugepages-2Mi, max_connections 250, PodMonitor. Recovery: uncomment bootstrap.recovery, set externalClusters. See README.md."
+          "content": "CNPG in database/cloudnative-pg/: app/ (operator), cluster/ (cluster17.yaml, timescaledb18.yaml, pooler.yaml, pooler-session.yaml, scheduledbackup.yaml, objectstore-r2.yaml). Primary cluster17 runs PostgreSQL 17.11 on ceph-block with PgBouncer transaction/session poolers and continuous barman-cloud backup to R2 (serverName: postgres17-v1). Recovery uses bootstrap.recovery and externalClusters. See README.md."
         }
       ]
     },
@@ -170,10 +170,10 @@
     },
     {
       "title": "Observability",
-      "purpose": "Overview of the observability stack: Prometheus, Alertmanager, Loki, Vector, Grafana, Gatus, and exporters",
+      "purpose": "Overview of the observability stack: Prometheus, Alertmanager, VictoriaLogs, VictoriaTraces, OpenTelemetry Collector, VictoriaMetrics, Grafana, Gatus, and exporters",
       "page_notes": [
         {
-          "content": "Observability namespace: prometheus-operator-crds, kube-prometheus-stack, loki, vector, grafana, gatus, smartctl-exporter, unpoller, tautulli, kuberhealthy. Logs: containers → Vector agent → aggregator → Loki. Metrics: Prometheus scrapes ServiceMonitors. Alerts via Alertmanager to Pushover. Gatus for health checks with templates in kubernetes/templates/gatus/."
+          "content": "Observability namespace: prometheus-operator-crds, kube-prometheus-stack, victoria-logs, victoria-traces, otel-collector, victoria-metrics-ha, grafana-operator, grafana, gatus, smartctl-exporter, unpoller, tautulli, kuberhealthy, siren, tracearr. Logs and traces flow through otel-collector and native ingestion into VictoriaLogs and VictoriaTraces. Metrics are scraped by Prometheus/VictoriaMetrics via ServiceMonitors. Alerts route through Alertmanager to Pushover. Gatus handles status checks with templates in kubernetes/templates/gatus/."
         }
       ]
     },
@@ -188,12 +188,12 @@
       ]
     },
     {
-      "title": "Logging & Visualization",
-      "purpose": "Guide to Loki with S3 backend, Vector agent/aggregator pipeline, Grafana dashboards, and Gatus status monitoring",
+      "title": "Logging, Tracing & Visualization",
+      "purpose": "Guide to VictoriaLogs, VictoriaTraces, OpenTelemetry Collector, Grafana dashboards, and Gatus status monitoring",
       "parent": "Observability",
       "page_notes": [
         {
-          "content": "Loki in observability/loki/ with ObjectBucketClaim for S3 storage. Vector: agent DaemonSet → aggregator StatefulSet (LB at .214) → Loki. Grafana at grafana.${HOME_DOMAIN} with Prometheus, Loki, Alertmanager datasources. Gatus health checks: templates in kubernetes/templates/gatus/ (external, guarded, infrastructure). ConfigMaps with gatus.io/enabled: true auto-discovered."
+          "content": "VictoriaLogs (observability/victoria-logs/) handles cluster log storage and LogsQL queries; VictoriaTraces (observability/victoria-traces/) stores OTLP traces with Tempo/Jaeger-compatible query APIs; otel-collector provides the authenticated internal OTLP/HTTP gateway at otlp.${HOME_DOMAIN}. Grafana (managed via grafana-operator) at grafana.${HOME_DOMAIN} connects Prometheus, VictoriaLogs, VictoriaTraces, and Alertmanager datasources. Gatus health checks use templates in kubernetes/templates/gatus/ (external, guarded, infrastructure)."
         }
       ]
     },
@@ -202,7 +202,7 @@
       "purpose": "Overview of user-facing applications organized by category with common deployment patterns",
       "page_notes": [
         {
-          "content": "Categories: arrs/ (media automation), media/ (Plex, Stash), home-assistant/, games/ (Minecraft, RomM), services/ (Atuin, static-webserver), renovate/. Common patterns: app-template helm chart, dependsOn rook-ceph-cluster + volsync, postgres-init container, reloader.stakater.com/auto annotation, NFS at /mnt/user/Media."
+          "content": "Categories: arrs/ (media automation), media/ (Plex, Stash), home-assistant/, games/ (Minecraft, RomM), services/ (Atuin, Kanvil, Documenso, etc.), tools/ (Firecrawl, OpenWebUI, etc.), renovate/. Common patterns: app-template OCI Helm chart, Envoy Gateway HTTPRoute, dependsOn rook-ceph-cluster, Kopiur backup policies, postgres-init container, reloader.stakater.com/auto annotation, NFS at /mnt/user/Media."
         }
       ]
     },
@@ -212,7 +212,7 @@
       "parent": "Applications",
       "page_notes": [
         {
-          "content": "Arrs in kubernetes/apps/arrs/: prowlarr, sonarr, radarr, radarr-3d, whisparr, bazarr (with subcleaner), sabnzbd, seerr, wizarr, profilarr. All use app-template, PostgreSQL, NFS media at ${IPAM_IP_NFS}:/mnt/user/Media. Pushover notifications. Media servers: plex (LB at .230, LokiRule), stash (VolSync backup), tautulli (Kuberhealthy check). Internal ingress at <app>.${HOME_DOMAIN}."
+          "content": "Arrs in kubernetes/apps/arrs/: prowlarr, sonarr, radarr, radarr-3d, whisparr, bazarr (with subcleaner), sabnzbd, seerr, wizarr, profilarr, chaptarr, cleanrr, cwa-bdl, listenarr. All use app-template, PostgreSQL, NFS media at ${IPAM_IP_NFS}:/mnt/user/Media. Pushover notifications. Media servers: plex (LB at .230), stash (Kopiur backup), tautulli (Kuberhealthy check). Internal HTTPRoute at <app>.${HOME_DOMAIN}."
         }
       ]
     },
@@ -222,7 +222,7 @@
       "parent": "Applications",
       "page_notes": [
         {
-          "content": "Home Assistant in home-assistant/: init containers for postgres-init and HACS. Main: ghcr.io/home-operations/home-assistant. Sidecar: code-server at code.ha.${HOME_DOMAIN}. Persistence: config PVC with VolSync, emptyDir for logs/tts/tmp. Ingress at ha.${HOME_DOMAIN}. Descheduler eviction disabled."
+          "content": "Home Assistant in home-assistant/: init containers for postgres-init and HACS. Main: ghcr.io/home-operations/home-assistant. Sidecar: code-server at code.ha.${HOME_DOMAIN}. Persistence: config PVC with Kopiur backups, emptyDir for logs/tts/tmp. Internal HTTPRoute at ha.${HOME_DOMAIN}. Descheduler eviction disabled."
         }
       ]
     },
@@ -232,7 +232,7 @@
       "parent": "Applications",
       "page_notes": [
         {
-          "content": "AdGuard Home (3 replicas at .200-.202 for HA DNS filtering). Cloudflared (2 replicas, QUIC, post-quantum). Cloudflare-ddns for dynamic DNS. SMTP-relay with Maddy. Unpoller in observability/ for UniFi metrics. Echo-server for testing."
+          "content": "AdGuard Home (3 replicas at .200-.202 for HA DNS filtering). Cloudflared (2 replicas, QUIC, post-quantum). Cloudflare-ddns for dynamic DNS. SMTP-relay with Maddy. Tailscale operator for tailnet routing. Unpoller in observability/ for UniFi metrics. Echo-server for testing."
         }
       ]
     },
@@ -242,16 +242,17 @@
       "parent": "Applications",
       "page_notes": [
         {
-          "content": "Renovate in renovate/ with S3 cache via ObjectBucketClaim, config in app/config/. Atuin in services/atuin/ for shell history sync. GitHub Actions Runner Controller in actions-runner-system/ with ghar-scale-set (runners named 'ghar-set-zoo'). Games: mc-router (Minecraft proxy at .211), minecraft-stoneblock4, romm (ROM manager with PostgreSQL)."
+          "content": "Renovate in renovate/ with S3 cache via ObjectBucketClaim, config in app/config/. Atuin in services/atuin/ for shell history sync. GitHub Actions Runner Controller in actions-runner-system/ with ghar-scale-set (runners named 'ghar-set-zoo' and 'ghar-set-maudecode'). Games: mc-router (Minecraft proxy at .211), minecraft-stoneblock4, romm (ROM manager with PostgreSQL)."
         }
       ]
     },
     {
       "title": "Security & RBAC",
       "purpose": "Documentation of Kyverno policies, pod security contexts, RBAC patterns, and Reflector for secret mirroring",
+      "parent": "Applications",
       "page_notes": [
         {
-          "content": "Kyverno in kubernetes/apps/kyverno/ with policies: defaultPodResources, disallowEmptyIngress, externalsecret-usage-tracking, safeToEvict, volsync-movers. All apps use: runAsNonRoot, readOnlyRootFilesystem, drop ALL capabilities, seccompProfile RuntimeDefault, runAsUser/runAsGroup 568. Reflector (tools/reflector/) mirrors secrets across namespaces."
+          "content": "Kyverno in kubernetes/apps/kyverno/kyverno/ with policies: defaultPodResources, disallowEmptyIngress, ghcrPullSecret, grimmory-r2-retain, kopiur-movers, safeToEvict. Apps use restrictive securityContext defaults: runAsNonRoot, readOnlyRootFilesystem, drop ALL capabilities, seccompProfile RuntimeDefault, runAsUser/runAsGroup 568. Reflector (tools/reflector/) mirrors secrets across namespaces."
         }
       ]
     }

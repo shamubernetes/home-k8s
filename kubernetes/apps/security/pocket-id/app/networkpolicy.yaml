@@ -1,0 +1,34 @@
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/kubernetes/master/networkpolicy-networking-v1.json
+# Pocket ID runs with TRUST_PROXY=true; restrict direct access on :1411 to Envoy
+# gateway proxy pods (envoy-internal and envoy-external) and Prometheus scrapes.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: pocket-id
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/controller: pocket-id
+      app.kubernetes.io/instance: pocket-id
+      app.kubernetes.io/name: pocket-id
+  policyTypes:
+  - Ingress
+  ingress:
+  - from:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: network
+      podSelector:
+        matchLabels:
+          app.kubernetes.io/component: proxy
+          app.kubernetes.io/managed-by: envoy-gateway
+          app.kubernetes.io/name: envoy
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: observability
+      podSelector:
+        matchLabels:
+          app.kubernetes.io/name: prometheus
+    ports:
+    - port: 1411
+      protocol: TCP

@@ -8,6 +8,7 @@ resources:
 - ./init-nuq-schema-job.yaml
 - ./ocirepository.yaml
 - ./helmrelease.yaml
+- ./networkpolicy.yaml
 components:
 - ../../../../components/helmrelease-defaults
 - ../../../../components/envoy-httproute-internal

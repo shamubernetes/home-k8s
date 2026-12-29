@@ -11,5 +11,6 @@ resources:
 - ./scheduledbackup-timescaledb18.yaml
 - ./snapshot-retention.yaml
 - ./prometheusrule.yaml
+- ./networkpolicy.yaml
 - ./service.yaml
 - ../../../../templates/gatus/infrastructure

@@ -11,6 +11,7 @@ spec:
       app.kubernetes.io/name: *app
   dependsOn:
   - name: external-secrets-secret-store
+  - name: rook-ceph-cluster
   path: ./kubernetes/apps/services/convex/app
   prune: true
   sourceRef:

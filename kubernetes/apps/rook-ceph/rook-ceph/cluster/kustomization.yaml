@@ -7,6 +7,7 @@ resources:
 - ./tuppr-osd-maintenance.yaml
 - ./fs-fuse.yaml
 - ./convex-objectstoreuser.yaml
+- ./convex-secret-reader-rbac.yaml
 - ./httproute-storage-envoy.yaml
 components:
 - ../../../../components/helmrelease-defaults

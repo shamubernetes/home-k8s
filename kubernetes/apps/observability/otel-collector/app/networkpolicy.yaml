@@ -16,6 +16,9 @@ spec:
     - namespaceSelector:
         matchLabels:
           kubernetes.io/metadata.name: network
+      podSelector:
+        matchLabels:
+          gateway.envoyproxy.io/owning-gateway-name: envoy-internal
     ports:
     - port: 4318
       protocol: TCP

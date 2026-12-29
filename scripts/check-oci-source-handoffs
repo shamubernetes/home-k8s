@@ -40,17 +40,26 @@ tmpdir=$(mktemp -d)
 trap 'rm -rf "$tmpdir"' EXIT
 base_root="${tmpdir}/base"
 mkdir -p "$base_root"
-git -C "$repo_root" archive "$base" kubernetes/apps kubernetes/flux/repositories/helm \
+archive_paths=(kubernetes/apps kubernetes/flux/repositories/helm)
+for extra_dir in kubernetes/components kubernetes/templates; do
+  if git -C "$repo_root" cat-file -e "${base}:${extra_dir}" 2>/dev/null; then
+    archive_paths+=("$extra_dir")
+  fi
+done
+git -C "$repo_root" archive "$base" "${archive_paths[@]}" \
   | tar -x -C "$base_root"
 
-mapfile -t changed_yaml < <(
+changed_yaml=()
+while IFS= read -r path; do
+  [[ -n $path ]] && changed_yaml+=("$path")
+done < <(
   git -C "$repo_root" diff --name-only --diff-filter=AM "$base" -- \
     ':(glob)kubernetes/apps/**/*.yaml' \
     | sort -u
 )
 
 handoffs=0
-for path in "${changed_yaml[@]}"; do
+for path in ${changed_yaml[@]+"${changed_yaml[@]}"}; do
   [[ -f "${repo_root}/${path}" ]] || continue
   if ! git -C "$repo_root" cat-file -e "${base}:${path}" 2>/dev/null; then
     continue
@@ -213,8 +222,14 @@ for path in "${changed_yaml[@]}"; do
     helm pull "$chart" --repo "$repository_url" --version "$version" --destination "$source_pull"
   fi
   helm pull "$oci_url" --version "$version" --destination "$oci_pull"
-  mapfile -t source_packages < <(find "$source_pull" -maxdepth 1 -type f -name '*.tgz' -print)
-  mapfile -t oci_packages < <(find "$oci_pull" -maxdepth 1 -type f -name '*.tgz' -print)
+  source_packages=()
+  while IFS= read -r pkg; do
+    [[ -n $pkg ]] && source_packages+=("$pkg")
+  done < <(find "$source_pull" -maxdepth 1 -type f -name '*.tgz' -print)
+  oci_packages=()
+  while IFS= read -r pkg; do
+    [[ -n $pkg ]] && oci_packages+=("$pkg")
+  done < <(find "$oci_pull" -maxdepth 1 -type f -name '*.tgz' -print)
   if (( ${#source_packages[@]} != 1 || ${#oci_packages[@]} != 1 )); then
     printf 'expected one chart package from each source for %s\n' "$release_name" >&2
     exit 1

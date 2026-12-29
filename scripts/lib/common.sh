@@ -141,3 +141,68 @@ resolve_flux_helm_repo() {
   [[ -z $temp_json ]] || rm -f "$temp_json"
   printf '%s\n' "$url"
 }
+
+discover_helmrelease_app_dirs() {
+  local repo_root=$1
+  local output=$2
+  local work_root=${3:-}
+  local own_tmpdir=false
+  local tmpdir yaml_files apps_unsorted names file grep_rc
+
+  need git yq
+  if [[ -n $work_root ]]; then
+    tmpdir=$(mktemp -d "${work_root%/}/helmrelease-discover.XXXXXX")
+  else
+    tmpdir=$(mktemp -d)
+    own_tmpdir=true
+  fi
+
+  yaml_files="${tmpdir}/yaml-files"
+  apps_unsorted="${tmpdir}/apps-unsorted"
+  names="${tmpdir}/names"
+  : > "$apps_unsorted"
+
+  if (cd "$repo_root" && git grep -l -E \
+    '^[[:space:]]*kind:[[:space:]]*HelmRelease[[:space:]]*(#.*)?$' -- \
+    'kubernetes/apps/**/*.yaml' 'kubernetes/apps/**/*.yml') > "$yaml_files"; then
+    :
+  else
+    grep_rc=$?
+    if (( grep_rc != 1 )); then
+      [[ $own_tmpdir == true ]] && rm -rf "$tmpdir"
+      echo 'failed to discover tracked HelmRelease candidate files' >&2
+      return 1
+    fi
+  fi
+  if [[ ! -s $yaml_files ]]; then
+    [[ $own_tmpdir == true ]] && rm -rf "$tmpdir"
+    echo 'no tracked HelmRelease candidate files found' >&2
+    return 1
+  fi
+
+  # Prefilter by an exact kind line so Helm template source containing unrelated
+  # templating is not parsed as Kubernetes YAML. Candidate resources themselves
+  # are then parsed by kind, independent of their filename.
+  while IFS= read -r file; do
+    if ! yq '.' "${repo_root}/${file}" >/dev/null; then
+      printf 'failed to parse tracked Kubernetes YAML while discovering HelmReleases: %s\n' "$file" >&2
+      [[ $own_tmpdir == true ]] && rm -rf "$tmpdir"
+      return 1
+    fi
+    if ! yq -r -N 'select(.kind == "HelmRelease") | .metadata.name' "${repo_root}/${file}" > "$names"; then
+      printf 'failed to inspect HelmRelease metadata while discovering HelmReleases: %s\n' "$file" >&2
+      [[ $own_tmpdir == true ]] && rm -rf "$tmpdir"
+      return 1
+    fi
+    if [[ -s $names ]]; then
+      dirname "$file" >> "$apps_unsorted"
+    fi
+  done < "$yaml_files"
+
+  sort -u "$apps_unsorted" | sed 's#^kubernetes/apps/##' > "$output"
+  [[ $own_tmpdir == true ]] && rm -rf "$tmpdir"
+  if [[ ! -s $output ]]; then
+    echo 'no tracked HelmRelease resources found' >&2
+    return 1
+  fi
+}

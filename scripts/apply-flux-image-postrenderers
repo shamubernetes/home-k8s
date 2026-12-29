@@ -7,6 +7,7 @@ import argparse
 import json
 import os
 import re
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -18,9 +19,9 @@ if _REPO_ROOT not in sys.path:
 from scripts.lib.images import normalize_image
 
 DIGEST_RE = re.compile(r"sha256:[0-9a-f]{64}$")
-IMAGE_ITEM_RE = re.compile(r"^(?P<indent>[ \t]*)-\s+name:\s*(?P<value>\S+)\s*$")
-IMAGE_FIELD_RE = re.compile(
-    r"^[ \t]+(?P<key>newName|newTag|digest):\s*(?P<value>\S+)\s*$"
+HELMRELEASE_KIND_RE = re.compile(r"(?m)^\s*kind:\s*HelmRelease\s*(?:#.*)?$")
+YQ_IMAGES_EXPR = (
+    'select(.kind == "HelmRelease") | .spec.postRenderers[]?.kustomize.images[]?'
 )
 
 
@@ -33,33 +34,44 @@ def image_name(image: str) -> str:
     return normalize_image(without_digest)
 
 
-def indentation(line: str) -> int:
-    return len(line) - len(line.lstrip(" \t"))
+def _scalar_field(entry: dict[str, object], key: str, path: Path) -> str | None:
+    value = entry.get(key)
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, (str, int, float)):
+        raise ValueError(f"invalid post-renderer {key} value in {path}: {value!r}")
+    return str(value)
 
 
 def transform_blocks(path: Path) -> list[dict[str, str]]:
     text = path.read_text()
-    if not re.search(r"(?m)^\s*kind:\s*HelmRelease\s*$", text):
+    if not HELMRELEASE_KIND_RE.search(text) or "postRenderers" not in text:
         return []
-    lines = text.splitlines()
+
+    proc = subprocess.run(
+        ["yq", "-o=json", "-I=0", YQ_IMAGES_EXPR, str(path)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if proc.returncode != 0:
+        detail = proc.stderr.strip() or proc.stdout.strip() or f"exit {proc.returncode}"
+        raise ValueError(f"failed to parse HelmRelease post-renderers in {path}: {detail}")
+
     result: list[dict[str, str]] = []
-    for index, line in enumerate(lines):
-        match = IMAGE_ITEM_RE.match(line)
-        if not match:
+    for raw_line in proc.stdout.splitlines():
+        line = raw_line.strip()
+        if not line or line == "null":
             continue
-        base_indent = indentation(line)
-        fields = {"name": match.group("value")}
-        for following in lines[index + 1 :]:
-            if not following.strip():
-                continue
-            if indentation(following) <= base_indent:
-                break
-            if following.lstrip().startswith("#"):
-                continue
-            field = IMAGE_FIELD_RE.match(following)
-            if field:
-                fields[field.group("key")] = field.group("value")
-        if "newTag" in fields and ("newName" in fields or "name" in fields):
+        item = json.loads(line)
+        if not isinstance(item, dict):
+            raise ValueError(f"invalid post-renderer image entry in {path}: {item!r}")
+        fields: dict[str, str] = {}
+        for key in ("name", "newName", "newTag", "digest"):
+            value = _scalar_field(item, key, path)
+            if value is not None:
+                fields[key] = value
+        if "newTag" in fields and (fields.get("newName") or fields.get("name")):
             result.append(fields)
     return result
 
@@ -71,7 +83,7 @@ def load_transforms(checkout: Path) -> dict[str, str]:
     transforms: dict[str, str] = {}
     for path in sorted((*app_root.rglob("*.yaml"), *app_root.rglob("*.yml"))):
         for fields in transform_blocks(path):
-            package = image_name(fields.get("newName", fields["name"]))
+            package = image_name(fields.get("newName") or fields["name"])
             new_tag = fields["newTag"]
             digest = fields.get("digest", "")
             if "@" in new_tag:

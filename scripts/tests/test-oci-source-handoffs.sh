@@ -9,11 +9,34 @@ mkdir -p \
   "${fixture}/scripts" \
   "${fixture}/kubernetes/apps/media/pasta/app" \
   "${fixture}/kubernetes/apps/media/pasta/app/chart/templates" \
+  "${fixture}/kubernetes/components/common" \
+  "${fixture}/kubernetes/templates/common" \
   "${fixture}/kubernetes/flux/repositories/helm" \
   "${tmpdir}/bin"
 cp "${repo_root}/scripts/check-oci-source-handoffs" "${fixture}/scripts/check-oci-source-handoffs"
 cp -R "${repo_root}/scripts/lib" "${fixture}/scripts/lib"
 chmod +x "${fixture}/scripts/check-oci-source-handoffs"
+
+cat > "${fixture}/kubernetes/components/common/kustomization.yaml" <<'YAML'
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+commonAnnotations:
+  test.home.arpa/component: enabled
+YAML
+cat > "${fixture}/kubernetes/templates/common/kustomization.yaml" <<'YAML'
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+- configmap.yaml
+YAML
+cat > "${fixture}/kubernetes/templates/common/configmap.yaml" <<'YAML'
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: shared-template
+data:
+  enabled: "true"
+YAML
 
 cat > "${fixture}/kubernetes/flux/repositories/helm/kustomization.yaml" <<'YAML'
 apiVersion: kustomize.config.k8s.io/v1beta1
@@ -43,7 +66,10 @@ YAML
 cat > "${fixture}/kubernetes/apps/media/pasta/app/kustomization.yaml" <<'YAML'
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
+components:
+- ../../../../components/common
 resources:
+- ../../../../templates/common
 - helmrelease.yaml
 YAML
 cat > "${fixture}/kubernetes/apps/media/pasta/app/helmrelease.yaml" <<'YAML'
@@ -144,7 +170,10 @@ YAML
 cat > "${fixture}/kubernetes/apps/media/pasta/app/kustomization.yaml" <<'YAML'
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
+components:
+- ../../../../components/common
 resources:
+- ../../../../templates/common
 - ocirepository.yaml
 - helmrelease.yaml
 YAML
@@ -167,7 +196,7 @@ cp "${fixture}/kubernetes/apps/media/pasta/app/ocirepository.yaml" "${tmpdir}/oc
 
 (
   cd "$fixture"
-  PATH="${tmpdir}/bin:${PATH}" scripts/check-oci-source-handoffs "$base" >/dev/null
+  PATH="${tmpdir}/bin:${PATH}" /bin/bash scripts/check-oci-source-handoffs "$base" >/dev/null
 )
 
 INTERVAL=30m yq '.spec.interval = strenv(INTERVAL)' \
@@ -231,7 +260,7 @@ oci_base=$(git -C "$fixture" rev-parse HEAD)
 cp "${tmpdir}/http-helmrelease.yaml" "${fixture}/kubernetes/apps/media/pasta/app/helmrelease.yaml"
 (
   cd "$fixture"
-  PATH="${tmpdir}/bin:${PATH}" scripts/check-oci-source-handoffs "$oci_base" >/dev/null
+  PATH="${tmpdir}/bin:${PATH}" /bin/bash scripts/check-oci-source-handoffs "$oci_base" >/dev/null
 )
 
 git -C "$fixture" reset --hard -q "$base"

@@ -40,9 +40,12 @@ CHECK_RUN_CONCLUSIONS = {
     "neutral",
     "skipped",
     "stale",
+    "startup_failure",
     "success",
     "timed_out",
 }
+CHECK_RUN_PAGE_SIZE = 100
+MAX_CHECK_RUN_PAGES = 100
 
 
 def gh_json(*args: str) -> Any:
@@ -54,6 +57,43 @@ def gh_json(*args: str) -> Any:
         timeout=60,
     )
     return json.loads(result.stdout)
+
+
+def fetch_check_runs(head_sha: str) -> dict[str, object]:
+    first_page = gh_json(
+        "api",
+        f"repos/{REPOSITORY}/commits/{head_sha}/check-runs?per_page={CHECK_RUN_PAGE_SIZE}",
+    )
+    if not isinstance(first_page, dict):
+        return {"total_count": -1, "check_runs": []}
+    total_count = first_page.get("total_count")
+    first_runs = first_page.get("check_runs")
+    if type(total_count) is not int or not isinstance(first_runs, list) or not first_runs:
+        return first_page
+
+    runs = list(first_runs)
+    page = 2
+    while len(runs) < total_count and page <= MAX_CHECK_RUN_PAGES:
+        next_page = gh_json(
+            "api",
+            f"repos/{REPOSITORY}/commits/{head_sha}/check-runs?per_page={CHECK_RUN_PAGE_SIZE}&page={page}",
+        )
+        if not isinstance(next_page, dict):
+            return {"total_count": -1, "check_runs": []}
+        page_total = next_page.get("total_count")
+        page_runs = next_page.get("check_runs")
+        if (
+            type(page_total) is not int
+            or page_total != total_count
+            or not isinstance(page_runs, list)
+        ):
+            return {"total_count": -1, "check_runs": []}
+        if not page_runs:
+            break
+        runs.extend(page_runs)
+        page += 1
+
+    return {"total_count": total_count, "check_runs": runs}
 
 
 def checks_green(
@@ -69,19 +109,34 @@ def checks_green(
     if type(total_count) is not int or total_count != len(runs):
         return False
 
-    successful_checks: set[tuple[str, int]] = set()
+    seen_ids: set[int] = set()
+    latest_by_check: dict[tuple[str, int], tuple[int, str, str | None]] = {}
     for check in runs:
         if not isinstance(check, dict):
             return False
+        run_id = check.get("id")
         name = check.get("name")
+        if "app" not in check:
+            return False
         app = check.get("app")
-        app_id = app.get("id") if isinstance(app, dict) else None
+        if app is None:
+            app_id: int | None = None
+        elif isinstance(app, dict):
+            raw_app_id = app.get("id")
+            if type(raw_app_id) is not int or raw_app_id <= 0:
+                return False
+            app_id = raw_app_id
+        else:
+            return False
+
         status = check.get("status")
         conclusion = check.get("conclusion")
         if (
-            not isinstance(name, str)
+            type(run_id) is not int
+            or run_id <= 0
+            or run_id in seen_ids
+            or not isinstance(name, str)
             or not name
-            or type(app_id) is not int
             or status not in CHECK_RUN_STATUSES
             or (
                 status == "completed"
@@ -94,12 +149,28 @@ def checks_green(
             or check.get("head_sha") != expected_head_sha
         ):
             return False
-        if (
-            status == "completed"
-            and conclusion in {"success", "neutral", "skipped"}
-        ):
-            successful_checks.add((name, app_id))
-    return bool(required_checks) and required_checks <= successful_checks
+        seen_ids.add(run_id)
+
+        if app_id is not None:
+            key = (name, app_id)
+            previous = latest_by_check.get(key)
+            if previous is None or run_id > previous[0]:
+                latest_by_check[key] = (run_id, status, conclusion)
+
+    if not required_checks:
+        return False
+    for key in required_checks:
+        latest = latest_by_check.get(key)
+        if latest is None:
+            return False
+        _, latest_status, latest_conclusion = latest
+        if latest_status != "completed" or latest_conclusion not in {
+            "success",
+            "neutral",
+            "skipped",
+        }:
+            return False
+    return True
 
 
 def workflow_runs_valid(
@@ -190,10 +261,11 @@ def main() -> int:
         )
         for status in ACTIVE_WORKFLOW_RUN_STATUS_QUERY_ORDER
     }
-    older_workflow_run_snapshots_valid = all(
-        workflow_runs_valid(snapshot, expected_status=status)
+    older_workflow_run_validity = {
+        status: workflow_runs_valid(snapshot, expected_status=status)
         for status, snapshot in older_workflow_run_snapshots.items()
-    )
+    }
+    older_workflow_run_snapshots_valid = all(older_workflow_run_validity.values())
     older_workflow_run_snapshots_complete = (
         older_workflow_run_snapshots_valid
         and all(
@@ -201,18 +273,14 @@ def main() -> int:
             for snapshot in older_workflow_run_snapshots.values()
         )
     )
-    workflow_runs = {
-        run["databaseId"]: run
-        for run in [
-            *recent_workflow_runs,
-            *(
-                run
-                for snapshot in older_workflow_run_snapshots.values()
-                if isinstance(snapshot, list)
-                for run in snapshot
-            ),
-        ]
-    }
+    workflow_runs: dict[int, dict[str, Any]] = {}
+    if workflow_run_snapshot_valid:
+        for run in recent_workflow_runs:
+            workflow_runs[run["databaseId"]] = run
+    for status, snapshot in older_workflow_run_snapshots.items():
+        if older_workflow_run_validity[status]:
+            for run in snapshot:
+                workflow_runs[run["databaseId"]] = run
     pull_requests = gh_json(
         "pr",
         "list",
@@ -238,10 +306,7 @@ def main() -> int:
                 or pr["mergeStateStatus"] not in {"CLEAN", "BEHIND"}
             ):
                 continue
-            check_runs = gh_json(
-                "api",
-                f"repos/{REPOSITORY}/commits/{pr['headRefOid']}/check-runs?per_page=100",
-            )
+            check_runs = fetch_check_runs(pr["headRefOid"])
             if checks_green(check_runs, required_checks, pr["headRefOid"]):
                 candidates.append(
                     {

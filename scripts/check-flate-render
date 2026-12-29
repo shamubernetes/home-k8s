@@ -15,6 +15,12 @@ LINE = re.compile(
     r"(Kustomization|HelmRelease|GitRepository|OCIRepository|HelmRepository|HelmChart|Bucket)\s+"
     r"(\S+)\s+(.*)$"
 )
+SUMMARY_LINE = re.compile(
+    r"^\s*[✗⊘]\s+\d+\s+(?:passed|failed|blocked)"
+    r"(?:\s+·\s+\d+\s+(?:passed|failed|blocked))*\s+\S+\s*$"
+)
+SUMMARY_COUNT = re.compile(r"(\d+)\s+(failed|blocked)")
+FAILURE_MARKER = re.compile(r"^\s*[✗⊘]")
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
 
@@ -63,15 +69,28 @@ def main() -> int:
         return 2
 
     actual: dict[tuple[str, str, str], str] = {}
+    unrecognized: list[str] = []
+    summary_counts: dict[str, int] | None = None
     for raw in output.splitlines():
         match = LINE.match(raw)
-        if not match:
+        if match:
+            key = (STATUS[match.group(1)], match.group(2), match.group(3))
+            if key in actual:
+                print(f"duplicate Flate failure: {key}", file=sys.stderr)
+                return 1
+            actual[key] = match.group(4)
             continue
-        key = (STATUS[match.group(1)], match.group(2), match.group(3))
-        if key in actual:
-            print(f"duplicate Flate failure: {key}", file=sys.stderr)
-            return 1
-        actual[key] = match.group(4)
+        if SUMMARY_LINE.match(raw):
+            counts = {"failed": 0, "blocked": 0}
+            for count_str, label in SUMMARY_COUNT.findall(raw):
+                counts[label] = int(count_str)
+            summary_counts = counts
+            continue
+        if FAILURE_MARKER.match(raw):
+            unrecognized.append(raw.strip())
+
+    for raw in unrecognized:
+        print(f"unrecognized Flate failure line: {raw}", file=sys.stderr)
 
     unexpected = sorted(set(actual) - set(expected))
     stale = sorted(set(expected) - set(actual))
@@ -90,10 +109,32 @@ def main() -> int:
             file=sys.stderr,
         )
 
-    if unexpected or stale or changed:
+    summary_mismatch = False
+    if summary_counts is not None:
+        parsed_failed = sum(1 for status, _, _ in actual if status == "failed")
+        parsed_blocked = sum(1 for status, _, _ in actual if status == "blocked")
+        if (
+            parsed_failed != summary_counts["failed"]
+            or parsed_blocked != summary_counts["blocked"]
+        ):
+            print(
+                f"Flate summary reported {summary_counts['failed']} failed and "
+                f"{summary_counts['blocked']} blocked, but parsed {parsed_failed} failed "
+                f"and {parsed_blocked} blocked",
+                file=sys.stderr,
+            )
+            summary_mismatch = True
+
+    if unrecognized or unexpected or stale or changed or summary_mismatch:
         return 1
-    if result.returncode == 0 and expected:
-        print("Flate succeeded but the exception baseline is not empty", file=sys.stderr)
+    if result.returncode == 1 and not actual:
+        print(
+            "Flate exited with status 1 without any recognized resource failures",
+            file=sys.stderr,
+        )
+        return 1
+    if result.returncode == 0 and (expected or actual):
+        print("Flate succeeded but failures or exception baseline entries exist", file=sys.stderr)
         return 1
 
     print(f"ok: Flate full-tree rendering matches {len(expected)} explicit offline exceptions")

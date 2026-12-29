@@ -142,6 +142,57 @@ done
 
 printf 'ok: Kubernetes schema discovery, cache, and schema hacks fail closed\n'
 
+# k8s-schema-hacks.sh must honor SCHEMA_DIR, run portably on /bin/bash, handle empty hacks dirs,
+# and fail closed on missing target schemas or invalid hack YAML.
+hack_schemas="${tmpdir}/hack-schemas"
+mkdir -p "${hack_schemas}/kustomize.toolkit.fluxcd.io"
+cat > "${hack_schemas}/kustomize.toolkit.fluxcd.io/kustomization_v1.json" <<'JSON'
+{
+  "properties": {
+    "spec": {
+      "properties": {
+        "retryInterval": { "pattern": "^old$" },
+        "interval": { "pattern": "^old$" },
+        "timeout": { "pattern": "^old$" }
+      }
+    }
+  }
+}
+JSON
+SCHEMA_DIR="$hack_schemas" /bin/bash "${repo_root}/.github/workflows/resources/k8s-schema-hacks.sh" >/dev/null
+if ! jq -e '.properties.spec.properties.interval.pattern | contains("\\$\\{[A-Z_][A-Z0-9_]*\\}")' \
+  "${hack_schemas}/kustomize.toolkit.fluxcd.io/kustomization_v1.json" >/dev/null; then
+  echo 'k8s-schema-hacks.sh did not apply kustomize.toolkit.fluxcd.io hack under SCHEMA_DIR' >&2
+  exit 1
+fi
+
+empty_hacks_root="${tmpdir}/empty-hacks-root"
+mkdir -p "${empty_hacks_root}/.github/workflows/resources/schema-hacks"
+(
+  cd "$empty_hacks_root"
+  SCHEMA_DIR="$hack_schemas" /bin/bash "${repo_root}/.github/workflows/resources/k8s-schema-hacks.sh" >/dev/null
+)
+
+missing_target_schemas="${tmpdir}/missing-target-schemas"
+mkdir -p "$missing_target_schemas"
+if SCHEMA_DIR="$missing_target_schemas" \
+  /bin/bash "${repo_root}/.github/workflows/resources/k8s-schema-hacks.sh" >/dev/null 2>&1; then
+  echo 'k8s-schema-hacks.sh accepted a missing target CRD schema JSON file' >&2
+  exit 1
+fi
+
+bad_hacks_root="${tmpdir}/bad-hacks-root"
+mkdir -p "${bad_hacks_root}/.github/workflows/resources/schema-hacks"
+printf 'not: [valid: yaml\n' > "${bad_hacks_root}/.github/workflows/resources/schema-hacks/broken.yaml"
+if (
+  cd "$bad_hacks_root"
+  SCHEMA_DIR="$hack_schemas" /bin/bash "${repo_root}/.github/workflows/resources/k8s-schema-hacks.sh" >/dev/null 2>&1
+); then
+  echo 'k8s-schema-hacks.sh masked a yq parse failure' >&2
+  exit 1
+fi
+printf 'ok: k8s-schema-hacks.sh is portable and fails closed\n'
+
 # Vendored crd-extractor.sh must convert CRDs offline using the local converter without calling curl.
 crd_home="${tmpdir}/crd-home"
 crd_bin="${tmpdir}/crd-bin"

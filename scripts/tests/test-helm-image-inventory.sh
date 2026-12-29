@@ -7,6 +7,7 @@ trap 'rm -rf "$tmpdir"' EXIT
 repo="${tmpdir}/repo"
 mkdir -p "${repo}/scripts" "${repo}/kubernetes/apps/test/alt/app"
 cp "${repo_root}/scripts/check-helmrelease-images" "${repo}/scripts/check-helmrelease-images"
+cp -R "${repo_root}/scripts/lib" "${repo}/scripts/lib"
 
 cat > "${repo}/kubernetes/apps/test/alt/app/custom-release.yaml" <<'YAML'
 apiVersion: helm.toolkit.fluxcd.io/v2
@@ -130,15 +131,42 @@ cat > "${repo}/scripts/helm-image-validation-skips.txt" <<'TXT'
 # app-directory<TAB>expected diagnostic substring<TAB>reason
 TXT
 
-mkdir -p "${repo}/kubernetes/apps/test/second/app" "${tmpdir}/sync"
+mkdir -p "${repo}/kubernetes/apps/test/second/app" "${repo}/kubernetes/apps/test/non-hr/app" "${tmpdir}/sync"
 cp "${repo}/kubernetes/apps/test/alt/app/custom-release.yaml" \
   "${repo}/kubernetes/apps/test/second/app/custom-release.yaml"
-git -C "$repo" add kubernetes/apps/test/second/app/custom-release.yaml
+# A ConfigMap containing a literal "kind: HelmRelease" line inside data must not
+# be counted as a HelmRelease app by either check-helmrelease-images or plan-helm-image-shards.
+cat > "${repo}/kubernetes/apps/test/non-hr/app/configmap.yaml" <<'YAML'
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: example-doc
+data:
+  sample.yaml: |
+    kind: HelmRelease
+YAML
+git -C "$repo" add kubernetes/apps/test/second/app/custom-release.yaml kubernetes/apps/test/non-hr/app/configmap.yaml
 (
   cd "$repo"
   HELM_IMAGE_JOBS=2 VALIDATE_CALLS="$calls" VALIDATE_MODE=concurrent \
     VALIDATE_SYNC="${tmpdir}/sync" scripts/check-helmrelease-images >/dev/null
 )
+
+cat > "${repo}/scripts/helm-image-pin-baseline.txt" <<'TXT'
+# app-directory<TAB>rendered-image
+test/removed/app	docker.io/example/removed:1.0
+TXT
+if (
+  cd "$repo"
+  HELM_IMAGE_SHARD_COUNT=2 HELM_IMAGE_SHARD_INDEX=0 \
+    VALIDATE_CALLS="$calls" VALIDATE_MODE=success scripts/check-helmrelease-images >/dev/null 2>&1
+); then
+  echo 'stale Helm image pin baseline entry was accepted' >&2
+  exit 1
+fi
+cat > "${repo}/scripts/helm-image-pin-baseline.txt" <<'TXT'
+# app-directory<TAB>rendered-image
+TXT
 
 matrix=$("${repo_root}/scripts/plan-helm-image-shards" 101)
 if ! jq -e '

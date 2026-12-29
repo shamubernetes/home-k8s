@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+# shellcheck source=scripts/lib/common.sh
+source "${script_dir}/lib/common.sh"
+
 usage() {
   echo "Usage: $0 [APPLICATION_COUNT]" >&2
 }
@@ -20,34 +24,10 @@ if (( $# == 1 )); then
   app_count=$1
 else
   repo_root=$(git rev-parse --show-toplevel)
-  cd "$repo_root"
   tmpdir=$(mktemp -d)
   trap 'rm -rf "$tmpdir"' EXIT
-  candidates="${tmpdir}/candidates"
-  apps_unsorted="${tmpdir}/apps-unsorted"
   apps="${tmpdir}/apps"
-  : > "$apps_unsorted"
-
-  if git grep -l -E \
-    '^[[:space:]]*kind:[[:space:]]*HelmRelease[[:space:]]*$' -- \
-    'kubernetes/apps/**/*.yaml' 'kubernetes/apps/**/*.yml' > "$candidates"; then
-    :
-  else
-    grep_rc=$?
-    if (( grep_rc != 1 )); then
-      echo 'failed to discover tracked HelmRelease candidate files' >&2
-      exit 1
-    fi
-  fi
-  [[ -s $candidates ]] || {
-    echo 'no tracked HelmRelease candidate files found' >&2
-    exit 1
-  }
-
-  while IFS= read -r file; do
-    dirname "$file" >> "$apps_unsorted"
-  done < "$candidates"
-  sort -u "$apps_unsorted" > "$apps"
+  discover_helmrelease_app_dirs "$repo_root" "$apps" "$tmpdir"
   app_count=$(awk 'END { print NR }' "$apps")
 fi
 

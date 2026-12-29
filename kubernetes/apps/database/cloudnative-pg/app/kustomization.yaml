@@ -6,3 +6,5 @@ resources:
 - ./externalsecret.yaml
 - ./externalsecret-tracearr.yaml
 - ./helmrelease.yaml
+components:
+- ../../../../components/helmrelease-defaults

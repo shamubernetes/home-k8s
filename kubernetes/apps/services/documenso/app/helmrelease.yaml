@@ -4,19 +4,10 @@ kind: HelmRelease
 metadata:
   name: &app documenso
 spec:
-  interval: 10m
   timeout: 15m
   chartRef:
     kind: OCIRepository
     name: documenso
-  install:
-    remediation:
-      retries: 3
-  upgrade:
-    cleanupOnFail: true
-    remediation:
-      strategy: rollback
-      retries: 3
   values:
     controllers:
       documenso:

@@ -8,6 +8,7 @@ resources:
 - ./externalsecret.yaml
 - ./helmrelease.yaml
 components:
+- ../../../../components/helmrelease-defaults
 - ../../../../components/legacy-volsync-recovery-secrets
 - ../../../../components/kopiur-sqlite-originals
 - ../../../../components/kopiur-secrets

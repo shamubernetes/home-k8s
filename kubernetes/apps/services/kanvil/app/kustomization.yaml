@@ -5,4 +5,19 @@ resources:
 - ./objectbucketclaim.yaml
 - ./ocirepository.yaml
 - ./helmrelease.yaml
-- ./httproute-envoy.yaml
+components:
+- ../../../../components/helmrelease-defaults
+- ../../../../components/envoy-httproute-internal
+patches:
+- target:
+    kind: HTTPRoute
+    name: .*ENVOY_ROUTE_NAME.*
+  patch: |-
+    - op: add
+      path: /spec/rules/0/timeouts
+      value:
+        request: 0s
+        backendRequest: 0s
+    - op: replace
+      path: /spec/rules/0/backendRefs/0/port
+      value: 5180

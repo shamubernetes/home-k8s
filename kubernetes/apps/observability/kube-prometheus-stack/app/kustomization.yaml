@@ -10,4 +10,5 @@ resources:
 - ./observability-pipeline-prometheusrule.yaml
 - ./gatus-prometheusrule.yaml
 - ../../../../templates/gatus/guarded
-- ./gatus-alertmanager.yaml
+components:
+- ../../../../components/helmrelease-defaults

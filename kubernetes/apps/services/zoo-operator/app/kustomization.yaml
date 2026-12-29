@@ -7,6 +7,8 @@ resources:
 - ./zoo-database-bootstrap.yaml
 - ./cowbell-rollback-externalsecret.yaml
 - ./helmrelease.yaml
+components:
+- ../../../../components/helmrelease-defaults
 generatorOptions:
   disableNameSuffixHash: true
 secretGenerator:

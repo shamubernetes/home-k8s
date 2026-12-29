@@ -58,3 +58,4 @@ spec:
       GATUS_INTERNAL_APP: changedetection-app
       GATUS_INTERNAL_PORT: "5000"
       VOLSYNC_CAPACITY: 5Gi
+      ENVOY_BACKEND_NAME: changedetection-app

@@ -4,20 +4,13 @@ kind: HelmRelease
 metadata:
   name: kopiur
 spec:
-  interval: 30m
   chartRef:
     kind: OCIRepository
     name: kopiur
   install:
     crds: Skip
-    remediation:
-      retries: 3
   upgrade:
-    cleanupOnFail: true
     crds: Skip
-    remediation:
-      strategy: rollback
-      retries: 3
   # Recreate preserves one writer until upstream election fails closed.
   postRenderers:
   - kustomize:

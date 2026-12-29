@@ -10,6 +10,8 @@ resources:
 - ./ciliumnetworkpolicy.yaml
 - ./ha-clients-job.yaml
 - ./verification-cronjob.yaml
+components:
+- ../../../../components/helmrelease-defaults
 configMapGenerator:
 - name: mosquitto-config
   files:

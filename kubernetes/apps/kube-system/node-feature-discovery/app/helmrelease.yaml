@@ -4,20 +4,13 @@ kind: HelmRelease
 metadata:
   name: node-feature-discovery
 spec:
-  interval: 30m
   chartRef:
     kind: OCIRepository
     name: node-feature-discovery
   install:
     crds: CreateReplace
-    remediation:
-      retries: 3
   upgrade:
-    cleanupOnFail: true
     crds: CreateReplace
-    remediation:
-      strategy: rollback
-      retries: 3
   postRenderers:
   - kustomize:
       images:

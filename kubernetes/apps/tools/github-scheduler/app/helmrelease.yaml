@@ -4,18 +4,9 @@ kind: HelmRelease
 metadata:
   name: &app github-scheduler
 spec:
-  interval: 10m
   chartRef:
     kind: OCIRepository
     name: github-scheduler
-  install:
-    remediation:
-      retries: 3
-  upgrade:
-    cleanupOnFail: true
-    remediation:
-      strategy: rollback
-      retries: 3
   values:
     controllers:
       github-scheduler:

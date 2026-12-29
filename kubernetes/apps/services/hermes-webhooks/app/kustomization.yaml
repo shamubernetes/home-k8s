@@ -4,4 +4,15 @@ kind: Kustomization
 resources:
 - ./service.yaml
 - ./endpointslice.yaml
-- ./httproute-envoy.yaml
+components:
+- ../../../../components/envoy-httproute-external
+patches:
+- target:
+    kind: HTTPRoute
+    name: .*ENVOY_ROUTE_NAME.*
+  patch: |-
+    - op: replace
+      path: /spec/rules/0/matches/0/path
+      value:
+        type: Exact
+        value: /webhooks/firecrawl-automation

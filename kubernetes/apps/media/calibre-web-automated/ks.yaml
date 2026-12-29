@@ -29,6 +29,7 @@ spec:
       VOLSYNC_CAPACITY: 100Gi
       VOLSYNC_SCHEDULE: "${VOLSYNC_SCHEDULE_CALIBRE_WEB_AUTOMATED}"
       VOLSYNC_R2_SCHEDULE: "${VOLSYNC_R2_SCHEDULE_CALIBRE_WEB_AUTOMATED}"
+      ENVOY_SUBDOMAIN: calibre
 ---
 # Dedicated prepared backends only. No app or capture activation.
 apiVersion: kustomize.toolkit.fluxcd.io/v1

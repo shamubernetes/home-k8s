@@ -32,6 +32,8 @@ spec:
       GATUS_SUBDOMAIN: panel
       GATUS_DOMAIN: "${GAME_DOMAIN}"
       GATUS_PATH: /up
+      ENVOY_SUBDOMAIN: panel
+      ENVOY_DOMAIN: "${GAME_DOMAIN}"
     substituteFrom:
     - kind: ConfigMap
       name: cluster-settings

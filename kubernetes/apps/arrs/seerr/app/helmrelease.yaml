@@ -4,18 +4,9 @@ kind: HelmRelease
 metadata:
   name: seerr
 spec:
-  interval: 10m
   chartRef:
     kind: OCIRepository
     name: seerr
-  install:
-    remediation:
-      retries: 3
-  upgrade:
-    cleanupOnFail: true
-    remediation:
-      strategy: rollback
-      retries: 3
   dependsOn:
   - name: rook-ceph-cluster
     namespace: rook-ceph

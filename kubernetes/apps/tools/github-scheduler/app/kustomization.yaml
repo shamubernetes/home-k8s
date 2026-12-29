@@ -8,3 +8,5 @@ resources:
 - ./helmrelease.yaml
 - ./httproute-envoy.yaml
 - ./networkpolicy.yaml
+components:
+- ../../../../components/helmrelease-defaults

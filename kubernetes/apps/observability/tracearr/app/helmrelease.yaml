@@ -4,18 +4,9 @@ kind: HelmRelease
 metadata:
   name: tracearr
 spec:
-  interval: 10m
   chartRef:
     kind: OCIRepository
     name: tracearr
-  install:
-    remediation:
-      retries: 3
-  upgrade:
-    cleanupOnFail: true
-    remediation:
-      strategy: rollback
-      retries: 3
   values:
     controllers:
       tracearr:

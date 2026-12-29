@@ -4,20 +4,11 @@ kind: HelmRelease
 metadata:
   name: adguard-home
 spec:
-  interval: 10m
   chartRef:
     kind: OCIRepository
     name: adguard-home
-  install:
-    remediation:
-      retries: 3
   driftDetection:
     mode: enabled
-  upgrade:
-    cleanupOnFail: true
-    remediation:
-      strategy: rollback
-      retries: 3
   dependsOn:
   - name: rook-ceph-cluster
     namespace: rook-ceph

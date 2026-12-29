@@ -4,20 +4,13 @@ kind: HelmRelease
 metadata:
   name: envoy-gateway
 spec:
-  interval: 1h
   chartRef:
     kind: OCIRepository
     name: envoy-gateway
   install:
     crds: CreateReplace
-    remediation:
-      retries: 3
   upgrade:
-    cleanupOnFail: true
     crds: CreateReplace
-    remediation:
-      strategy: rollback
-      retries: 3
   values:
     deployment:
       envoyGateway:

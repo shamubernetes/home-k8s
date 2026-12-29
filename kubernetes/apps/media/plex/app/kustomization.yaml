@@ -9,6 +9,7 @@ resources:
 - ../../../../templates/gatus/external
 - ./kopiur-original.yaml
 components:
+- ../../../../components/helmrelease-defaults
 - ../../../../components/legacy-volsync-recovery-secrets
 - ../../../../components/kopiur-secrets
 - ../../../../components/kopiur-repositories

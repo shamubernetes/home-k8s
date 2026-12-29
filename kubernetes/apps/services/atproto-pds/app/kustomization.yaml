@@ -10,9 +10,10 @@ resources:
 - ./externalsecret.yaml
 - ./helmrelease.yaml
 - ./kopiur-original.yaml
-- ./httproute-envoy.yaml
 - ../../../../templates/gatus/external
 components:
+- ../../../../components/helmrelease-defaults
+- ../../../../components/envoy-httproute-external
 - ../../../../components/legacy-volsync-recovery-secrets
 - ./kopiur-runtime
 - ../../../../components/kopiur-secrets
@@ -22,3 +23,15 @@ patches:
 - path: ./kopiur-recurring-runtime-patch.yaml
 - path: ./kopiur-repositories-patch.yaml
 - path: ./kopiur-policy.yaml
+- target:
+    kind: HTTPRoute
+    name: .*ENVOY_ROUTE_NAME.*
+  patch: |-
+    - op: replace
+      path: /spec/hostnames
+      value:
+        - pds.kiliantyler.com
+        - "*.kiliantyler.com"
+    - op: replace
+      path: /spec/rules/0/backendRefs/0/port
+      value: 3000

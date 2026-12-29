@@ -5,7 +5,6 @@ resources:
 - ./ocirepository.yaml
 - ./legacy-data-recovery-secrets.yaml
 - ./helmrelease.yaml
-- ./httproute-envoy.yaml
 - ../../../../templates/gatus/guarded
 - ./kopiur-original-data.yaml
 - ./kopiur-config-verification-baseline.yaml
@@ -13,6 +12,8 @@ resources:
 - ./kopiur-original-r2-restore.yaml
 - ./kopiur-native-originals.yaml
 components:
+- ../../../../components/helmrelease-defaults
+- ../../../../components/envoy-httproute-internal
 - ../../../../components/legacy-volsync-recovery-secrets
 - ../../../../components/kopiur-secrets
 - ../../../../components/kopiur-repositories
@@ -21,6 +22,12 @@ components:
 patches:
 - path: ./kopiur-repositories-patch.yaml
 - path: ./kopiur-policy.yaml
+- target:
+    kind: HelmRelease
+  patch: |-
+    - op: replace
+      path: /spec/interval
+      value: 30m
 configMapGenerator:
 - name: stash-kopiur-native
   files:

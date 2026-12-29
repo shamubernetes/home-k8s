@@ -10,6 +10,15 @@ resources:
 - ./vmalert-service.yaml
 - ./vmalert-podmonitor.yaml
 - ./collector
+components:
+- ../../../../components/helmrelease-defaults
+patches:
+- target:
+    kind: HelmRelease
+  patch: |-
+    - op: replace
+      path: /spec/interval
+      value: 30m
 configMapGenerator:
 - name: victoria-logs-vmalert-rules
   files:

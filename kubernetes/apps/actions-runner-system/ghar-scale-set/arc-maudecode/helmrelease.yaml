@@ -5,20 +5,11 @@ metadata:
   name: &name ghar-set-maudecode
   namespace: actions-runner-system
 spec:
-  interval: 10m
   chartRef:
     kind: OCIRepository
     name: ghar-set-maudecode
   driftDetection:
     mode: enabled
-  install:
-    remediation:
-      retries: 3
-  upgrade:
-    cleanupOnFail: true
-    remediation:
-      strategy: rollback
-      retries: 3
   dependsOn:
     - name: ghar-controller
       namespace: actions-runner-system

@@ -4,19 +4,10 @@ kind: HelmRelease
 metadata:
   name: &app openviking
 spec:
-  interval: 10m
   timeout: 20m
   chartRef:
     kind: OCIRepository
     name: openviking
-  install:
-    remediation:
-      retries: 3
-  upgrade:
-    cleanupOnFail: true
-    remediation:
-      strategy: rollback
-      retries: 3
   values:
     controllers:
       openviking:

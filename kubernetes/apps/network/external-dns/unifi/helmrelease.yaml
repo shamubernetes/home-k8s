@@ -4,18 +4,9 @@ kind: HelmRelease
 metadata:
   name: &app external-dns-unifi
 spec:
-  interval: 10m
   chartRef:
     kind: OCIRepository
     name: external-dns-unifi
-  install:
-    remediation:
-      retries: 3
-  upgrade:
-    cleanupOnFail: true
-    remediation:
-      strategy: rollback
-      retries: 3
   values:
     fullnameOverride: *app
     image:

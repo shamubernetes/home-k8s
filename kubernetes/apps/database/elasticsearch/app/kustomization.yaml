@@ -5,5 +5,21 @@ resources:
 - ./ocirepository.yaml
 - ./externalsecret.yaml
 - ./helmrelease.yaml
-- ./httproute-envoy.yaml
 - ../../../../templates/gatus/infrastructure
+components:
+- ../../../../components/helmrelease-defaults
+- ../../../../components/envoy-httproute-internal
+patches:
+- target:
+    kind: HTTPRoute
+    name: .*ENVOY_ROUTE_NAME.*
+  patch: |-
+    - op: replace
+      path: /spec/rules/0/backendRefs/0/port
+      value: 9200
+- target:
+    kind: HelmRelease
+  patch: |-
+    - op: replace
+      path: /spec/interval
+      value: 30m

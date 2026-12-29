@@ -4,6 +4,36 @@ kind: Kustomization
 resources:
 - ./externalsecret.yaml
 - ./helmrelease.yaml
-- ./httproute-envoy.yaml
 - ./ocirepository.yaml
 - ./storage.yaml
+components:
+- ../../../../components/helmrelease-defaults
+- ../../../../components/envoy-httproute-external
+patches:
+- target:
+    kind: HTTPRoute
+    name: .*ENVOY_ROUTE_NAME.*
+  patch: |-
+    apiVersion: gateway.networking.k8s.io/v1
+    kind: HTTPRoute
+    metadata:
+      name: not-used
+      annotations:
+        homepage.shamubernetes.com/enabled: "true"
+        homepage.shamubernetes.com/name: Zoo Fleet
+        homepage.shamubernetes.com/description: Manage household devices
+        homepage.shamubernetes.com/group: Home
+        homepage.shamubernetes.com/order: "30"
+        homepage.shamubernetes.com/favorite: "false"
+- target:
+    kind: HTTPRoute
+    name: .*ENVOY_ROUTE_NAME.*
+  patch: |-
+    - op: add
+      path: /spec/rules/0/timeouts
+      value:
+        request: 300s
+        backendRequest: 300s
+    - op: replace
+      path: /spec/rules/0/backendRefs/0/port
+      value: 3000

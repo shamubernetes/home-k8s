@@ -4,18 +4,9 @@ kind: HelmRelease
 metadata:
   name: victoria-metrics-ha
 spec:
-  interval: 30m
   chartRef:
     kind: OCIRepository
     name: victoria-metrics-ha
-  install:
-    remediation:
-      retries: 3
-  upgrade:
-    cleanupOnFail: true
-    remediation:
-      strategy: rollback
-      retries: 3
   dependsOn:
   - name: rook-ceph-cluster
     namespace: rook-ceph

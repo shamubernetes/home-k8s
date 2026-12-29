@@ -5,12 +5,7 @@ resources:
 - ./pvc.yaml
 - ./ocirepository.yaml
 - ./externalsecret.yaml
-- ./externalsecret-oidc.yaml
 - ./helmrelease.yaml
-- ./httproute-envoy-api.yaml
-- ./httproute-envoy-browser.yaml
-- ./securitypolicy-oidc.yaml
-- ./service-envoy-dns.yaml
 - ../../../../templates/gatus/guarded
 - ./kopiur-daily-recovery.yaml
 - ./kopiur-capture-recovery-20261022.yaml
@@ -30,6 +25,9 @@ resources:
 - ./kopiur-scheduled-r2-retain.yaml
 - ./kopiur-policy-schedule.yaml
 components:
+- ../../../../components/helmrelease-defaults
+- ../../../../components/envoy-oidc-protected
+- ../../../../components/envoy-oidc-api-route
 - ../../../../components/legacy-volsync-recovery-secrets
 - ../../../../components/kopiur-postgres
 - ../../../../components/kopiur-secrets

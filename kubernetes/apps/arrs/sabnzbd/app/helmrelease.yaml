@@ -4,18 +4,9 @@ kind: HelmRelease
 metadata:
   name: sabnzbd
 spec:
-  interval: 10m
   chartRef:
     kind: OCIRepository
     name: sabnzbd
-  install:
-    remediation:
-      retries: 3
-  upgrade:
-    cleanupOnFail: true
-    remediation:
-      strategy: rollback
-      retries: 3
   dependsOn:
   - name: rook-ceph-cluster
     namespace: rook-ceph

@@ -6,18 +6,9 @@ metadata:
   name: n8n-operator
   namespace: services
 spec:
-  interval: 30m
   chartRef:
     kind: OCIRepository
     name: n8n-operator
-  install:
-    remediation:
-      retries: 3
-  upgrade:
-    cleanupOnFail: true
-    remediation:
-      strategy: rollback
-      retries: 3
   postRenderers:
     - kustomize:
         patches:

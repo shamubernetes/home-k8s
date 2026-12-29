@@ -4,11 +4,12 @@ kind: Kustomization
 resources:
 - ./ocirepository.yaml
 - ./helmrelease.yaml
-- ./httproute-envoy.yaml
 - ./kopiur-original-restores.yaml
 - ./kopiur-native-originals.yaml
 - ../../../../templates/gatus/external
 components:
+- ../../../../components/helmrelease-defaults
+- ../../../../components/envoy-httproute-external
 - ../../../../components/legacy-volsync-recovery-secrets
 - ../../../../components/kopiur-secrets
 - ../../../../components/kopiur-secrets-legacy-shared
@@ -19,6 +20,19 @@ patches:
 - path: ./externalsecret-kopiur-patch.yaml
 - path: ./kopiur-repositories-patch.yaml
 - path: ./kopiur-policy.yaml
+- target:
+    kind: HTTPRoute
+    name: .*ENVOY_ROUTE_NAME.*
+  patch: |-
+    - op: replace
+      path: /spec/rules/0/backendRefs/0/port
+      value: 5690
+- target:
+    kind: HelmRelease
+  patch: |-
+    - op: replace
+      path: /spec/interval
+      value: 30m
 configMapGenerator:
 - name: wizarr-k92-original-native
   files:

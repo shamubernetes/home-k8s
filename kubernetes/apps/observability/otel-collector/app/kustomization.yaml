@@ -5,6 +5,22 @@ resources:
 - ./helmrepository.yaml
 - ./helmrelease.yaml
 - ./externalsecret.yaml
-- ./httproute-envoy.yaml
 - ./networkpolicy.yaml
 - ./prometheusrule.yaml
+components:
+- ../../../../components/helmrelease-defaults
+- ../../../../components/envoy-httproute-internal
+patches:
+- target:
+    kind: HTTPRoute
+    name: .*ENVOY_ROUTE_NAME.*
+  patch: |-
+    - op: replace
+      path: /spec/rules/0/backendRefs/0/port
+      value: 4318
+- target:
+    kind: HelmRelease
+  patch: |-
+    - op: replace
+      path: /spec/interval
+      value: 30m

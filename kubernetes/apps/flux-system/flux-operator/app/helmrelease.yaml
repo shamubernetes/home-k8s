@@ -4,19 +4,10 @@ kind: HelmRelease
 metadata:
   name: flux-operator
 spec:
-  interval: 10m
   releaseName: flux-operator
   chartRef:
     kind: OCIRepository
     name: flux-operator
-  install:
-    remediation:
-      retries: 3
-  upgrade:
-    cleanupOnFail: true
-    remediation:
-      strategy: rollback
-      retries: 3
   valuesFrom:
   - kind: ConfigMap
     name: flux-operator-helm-values

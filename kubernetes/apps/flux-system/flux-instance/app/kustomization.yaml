@@ -4,6 +4,8 @@ kind: Kustomization
 resources:
 - ./ocirepository.yaml
 - ./helmrelease.yaml
+components:
+- ../../../../components/helmrelease-defaults
 configMapGenerator:
 - name: flux-instance-helm-values
   files:

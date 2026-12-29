@@ -4,20 +4,13 @@ kind: HelmRelease
 metadata:
   name: kuberhealthy
 spec:
-  interval: 10m
   chartRef:
     kind: OCIRepository
     name: kuberhealthy
   install:
     crds: CreateReplace
-    remediation:
-      retries: 3
   upgrade:
-    cleanupOnFail: true
     crds: CreateReplace
-    remediation:
-      strategy: rollback
-      retries: 3
   values:
     resources:
       requests:

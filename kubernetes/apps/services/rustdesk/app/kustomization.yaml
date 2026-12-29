@@ -7,3 +7,5 @@ resources:
 - ./pvc.yaml
 - ./dnsendpoint.yaml
 - ./bgp-advertisement.yaml
+components:
+- ../../../../components/helmrelease-defaults

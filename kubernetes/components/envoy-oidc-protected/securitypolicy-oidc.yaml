@@ -1,0 +1,35 @@
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/gateway.envoyproxy.io/securitypolicy_v1alpha1.json
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: SecurityPolicy
+metadata:
+  name: "${APP}-oidc"
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: HTTPRoute
+    name: "${APP}-envoy-browser"
+  oidc:
+    provider:
+      issuer: "https://sso.${HOME_DOMAIN}"
+    clientIDRef:
+      group: ""
+      kind: Secret
+      name: "${APP}-oidc-secret"
+    clientSecret:
+      group: ""
+      kind: Secret
+      name: "${APP}-oidc-secret"
+    redirectURL: "https://${ENVOY_SUBDOMAIN:-${APP}}.${HOME_DOMAIN}/oauth2/callback"
+    logoutPath: /oauth2/logout
+    scopes:
+    - openid
+    - profile
+    - email
+    refreshToken: true
+    forwardAccessToken: false
+    passThroughAuthHeader: false
+    cookieConfig:
+      sameSite: Lax
+    cookieNames:
+      accessToken: "${APP}-access-token"
+      idToken: "${APP}-id-token"

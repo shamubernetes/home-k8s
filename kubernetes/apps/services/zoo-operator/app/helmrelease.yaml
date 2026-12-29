@@ -4,20 +4,13 @@ kind: HelmRelease
 metadata:
   name: zoo-operator
 spec:
-  interval: 10m
   timeout: 10m
   chartRef:
     kind: OCIRepository
     name: zoo-operator
   install:
-    remediation:
-      retries: 3
     crds: CreateReplace
   upgrade:
-    cleanupOnFail: true
-    remediation:
-      strategy: rollback
-      retries: 3
     crds: CreateReplace
   values:
     image:

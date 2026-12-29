@@ -46,6 +46,8 @@ spec:
     name: home-kubernetes
   wait: true
   postBuild:
+    substitute:
+      APP: *app
     substituteFrom:
     - kind: ConfigMap
       name: cluster-settings

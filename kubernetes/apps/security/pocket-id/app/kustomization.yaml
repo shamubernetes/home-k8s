@@ -10,8 +10,17 @@ resources:
 - ./objectbucketclaim.yaml
 - ./poddisruptionbudget.yaml
 - ./helmrelease.yaml
-- ./httproute-envoy.yaml
 - ./httproute-email-logo-external.yaml
 - ./httproute-oidc-external.yaml
 components:
+- ../../../../components/helmrelease-defaults
+- ../../../../components/envoy-httproute-internal
 - ../../../../components/legacy-volsync-recovery-secrets
+patches:
+- target:
+    kind: HTTPRoute
+    name: .*ENVOY_ROUTE_NAME.*
+  patch: |-
+    - op: replace
+      path: /spec/rules/0/backendRefs/0/port
+      value: 1411

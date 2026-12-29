@@ -30,6 +30,11 @@ spec:
                   timeoutSeconds: 5
                   failureThreshold: 6
               readiness: *probes
+            securityContext:
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities:
+                drop: ["ALL"]
             resources:
               requests:
                 cpu: 50m
@@ -37,6 +42,7 @@ spec:
               limits:
                 memory: 1Gi
     defaultPodOptions:
+      automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
         runAsUser: 1001
@@ -55,3 +61,7 @@ spec:
         type: emptyDir
         globalMounts:
         - path: /tmp
+      home:
+        type: emptyDir
+        globalMounts:
+        - path: /home/gotenberg

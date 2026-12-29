@@ -77,6 +77,10 @@ spec:
                   timeoutSeconds: 5
                   failureThreshold: 5
             securityContext:
+              # Grimmory entrypoint starts as root to chown and drop privileges to USER_ID/GROUP_ID 568.
+              runAsNonRoot: false
+              runAsUser: 0
+              runAsGroup: 0
               allowPrivilegeEscalation: false
               readOnlyRootFilesystem: false
               capabilities:
@@ -127,6 +131,10 @@ spec:
                   failureThreshold: 5
               readiness: *mariadbProbes
             securityContext:
+              # LinuxServer s6 mariadb starts as root to initialize state and drop to PUID/PGID 568.
+              runAsNonRoot: false
+              runAsUser: 0
+              runAsGroup: 0
               allowPrivilegeEscalation: false
               readOnlyRootFilesystem: false
               capabilities:
@@ -139,6 +147,7 @@ spec:
               limits:
                 memory: 1Gi
     defaultPodOptions:
+      automountServiceAccountToken: false
       securityContext:
         fsGroup: 568
         fsGroupChangePolicy: OnRootMismatch

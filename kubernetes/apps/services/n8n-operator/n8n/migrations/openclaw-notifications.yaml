@@ -23,11 +23,25 @@ spec:
   ttlSecondsAfterFinished: 300
   template:
     spec:
+      automountServiceAccountToken: false
       restartPolicy: OnFailure
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: migrate
           image: ghcr.io/home-operations/postgres-init:17.6.0@sha256:86a1992d46273c58fd4ad95b626081dfaabfe16bd56944675169e406d1a660dd
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
           env:
+            - name: HOME
+              value: /tmp
             - name: PGHOST
               valueFrom:
                 secretKeyRef:
@@ -64,7 +78,12 @@ spec:
           volumeMounts:
             - name: migrations
               mountPath: /migrations
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
       volumes:
         - name: migrations
           configMap:
             name: n8n-migration-openclaw-notifications
+        - name: tmp
+          emptyDir: {}

@@ -28,6 +28,9 @@ spec:
               - -ec
               - stat /books >/dev/null
             securityContext:
+              runAsNonRoot: true
+              runAsUser: 568
+              runAsGroup: 568
               allowPrivilegeEscalation: false
               readOnlyRootFilesystem: true
               capabilities: {drop: ["ALL"]}
@@ -84,6 +87,7 @@ spec:
                   failureThreshold: 30
                   periodSeconds: 10
             securityContext:
+              # Upstream /init entrypoint starts as root to chown/drop to PUID/PGID 568.
               allowPrivilegeEscalation: false
               readOnlyRootFilesystem: false
               capabilities:
@@ -124,6 +128,9 @@ spec:
                 HTTPServer(("0.0.0.0", 8085), Handler).serve_forever()
                 '
             securityContext:
+              runAsNonRoot: true
+              runAsUser: 568
+              runAsGroup: 568
               allowPrivilegeEscalation: false
               readOnlyRootFilesystem: true
               capabilities: {drop: ["ALL"]}
@@ -134,6 +141,7 @@ spec:
               limits:
                 memory: 64Mi
     defaultPodOptions:
+      automountServiceAccountToken: false
       annotations:
         kubectl.kubernetes.io/restartedAt: "2026-08-10T20:20:45Z"
       securityContext:

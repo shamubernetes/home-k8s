@@ -23,6 +23,9 @@ spec:
               tag: canary-0.2.47@sha256:c917f40d7a79f89e10ecef754cf4fd189f018a55ad561f3a8f95f6766e47086b
             env:
               TZ: America/New_York
+              HOME: /tmp
+              XDG_CACHE_HOME: /tmp/.cache
+              NPM_CONFIG_CACHE: /tmp/.npm
               LISTENARR_LOG_LEVEL: info
               LISTENARR_PUBLIC_URL: https://listenarr.${HOME_DOMAIN}
               ASPNETCORE_FORWARDEDHEADERS_ENABLED: "true"
@@ -49,14 +52,28 @@ spec:
                   timeoutSeconds: 5
                   failureThreshold: 3
               readiness: *probes
+            securityContext:
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities:
+                drop: ["ALL"]
             resources:
               requests:
                 cpu: 10m
               limits:
                 memory: 2Gi
     defaultPodOptions:
+      automountServiceAccountToken: false
       annotations:
         kubectl.kubernetes.io/restartedAt: "2026-08-10T19:15:43Z"
+      securityContext:
+        # Listenarr owns root-only 0600 dataprotection keys and 0700 Kopiur capture dir under /app/config.
+        runAsNonRoot: false
+        runAsUser: 0
+        runAsGroup: 0
+        fsGroup: 568
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile: {type: RuntimeDefault}
     service:
       app:
         controller: *app
@@ -80,3 +97,7 @@ spec:
             - path: /media/Books
               subPath: Books
               readOnly: true
+      tmp:
+        type: emptyDir
+        globalMounts:
+        - path: /tmp

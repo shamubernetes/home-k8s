@@ -63,10 +63,21 @@ fi
 
 deadline=$((SECONDS + ks_timeout))
 while true; do
-  state=$(resource_state flux-system kustomization firecrawl '{.status.lastAppliedRevision}')
-  IFS='|' read -r gen obs_gen ready ks_revision <<<"$state"
-  if [[ $ready == "True" && ( -z $gen || $obs_gen == "$gen" ) && ( -z $expected_git_revision || $ks_revision == *"$expected_git_revision"* ) ]]; then
-    break
+  state=$(resource_state flux-system kustomization firecrawl '{.status.lastAppliedRevision}|{.spec.sourceRef.kind}|{.spec.sourceRef.name}|{.spec.sourceRef.namespace}')
+  IFS='|' read -r gen obs_gen ready ks_revision source_kind source_name source_ns <<<"$state"
+  if [[ $ready == "True" && ( -z $gen || $obs_gen == "$gen" ) ]]; then
+    if [[ $source_kind == "ExternalArtifact" ]]; then
+      ea_ns=${source_ns:-flux-system}
+      ea_state=$(kubectl -n "$ea_ns" get externalartifact "$source_name" \
+        -o 'jsonpath={.metadata.generation}|{.status.conditions[?(@.type=="Ready")].observedGeneration}|{.status.conditions[?(@.type=="Ready")].status}|{.status.artifact.revision}|{.status.artifact.metadata.org\.opencontainers\.image\.revision}' \
+        2>/dev/null || true)
+      IFS='|' read -r ea_gen ea_obs_gen ea_ready ea_revision ea_origin <<<"$ea_state"
+      if [[ $ea_ready == "True" && ( -z $ea_gen || -z $ea_obs_gen || $ea_obs_gen == "$ea_gen" ) && -n $ea_revision && $ks_revision == "$ea_revision" && ( -z $expected_git_revision || $ea_origin == *"$expected_git_revision"* ) ]]; then
+        break
+      fi
+    elif [[ -z $expected_git_revision || $ks_revision == *"$expected_git_revision"* ]]; then
+      break
+    fi
   fi
   if (( SECONDS >= deadline )); then
     printf 'timed out waiting for kustomization/firecrawl convergence (ready=%s, revision=%s)\n' \

@@ -111,6 +111,12 @@ class KustomizationTarget:
     deleted: bool = False
 
 
+@dataclass(frozen=True)
+class ArtifactGeneratorTarget:
+    name: str
+    namespace: str = "flux-system"
+
+
 def normalize_rel_path(path: str) -> str:
     value = path.strip().replace("\\", "/")
     while value.startswith("./"):
@@ -494,6 +500,42 @@ def _discover_shared_consumers(
                 consumers.append(target)
 
     return consumers
+
+
+def discover_artifact_generator_targets(
+    changed_files: Iterable[str],
+    repo_root: Path,
+    *,
+    yq_bin: str = "yq",
+) -> list[ArtifactGeneratorTarget]:
+    """Return Flux ArtifactGenerator resources declared in changed manifests."""
+    default_ks_namespace = _default_ks_namespace(repo_root, yq_bin=yq_bin)
+    targets_by_key: dict[tuple[str, str], ArtifactGeneratorTarget] = {}
+    for raw_path in sorted({normalize_rel_path(p) for p in changed_files if normalize_rel_path(p)}):
+        if not raw_path.startswith("kubernetes/") or not raw_path.endswith((".yaml", ".yml")):
+            continue
+        candidate = repo_root / raw_path
+        if not candidate.is_file():
+            continue
+        for doc in load_yaml_documents(candidate, yq_bin=yq_bin):
+            if doc.get("kind") != "ArtifactGenerator":
+                continue
+            api_version = str(doc.get("apiVersion") or "")
+            if not api_version.startswith("source.extensions.fluxcd.io/"):
+                continue
+            metadata = doc.get("metadata") or {}
+            name = str(metadata.get("name") or "").strip()
+            if not name:
+                continue
+            raw_namespace = str(metadata.get("namespace") or "").strip()
+            namespace = (
+                default_ks_namespace
+                if not raw_namespace or raw_namespace == "${KS_NAMESPACE}"
+                else raw_namespace
+            )
+            key = (namespace, name)
+            targets_by_key[key] = ArtifactGeneratorTarget(name=name, namespace=namespace)
+    return [targets_by_key[key] for key in sorted(targets_by_key)]
 
 
 def discover_kustomization_targets(

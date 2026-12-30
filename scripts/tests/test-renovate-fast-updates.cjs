@@ -446,6 +446,48 @@ test('rollout accepts a verified descendant only when its target pin is unchange
   assert.equal(f.apiCalls(), 1, 'Immutable ancestry proof is cached across source and Kustomization');
 });
 
+test('rollout verifies ExternalArtifact Kustomizations via originRevision and matching artifact revision', async () => {
+  const eaRev = 'latest@sha256:' + 'e'.repeat(64);
+  const oldRev = 'latest@sha256:' + '0'.repeat(64);
+  const f = rolloutFixture(), observe = f.options.observe;
+  let ksRev = eaRev, eaOrigin = 'main@sha1:' + f.merge;
+  f.options.observe = async (kind, ns, name, selector) => {
+    if (kind.startsWith('kustomizations')) {
+      const ks = await observe(kind, ns, name, selector);
+      return {
+        ...ks,
+        spec: { ...ks.spec, sourceRef: { kind: 'ExternalArtifact', name: 'services-kanvil' } },
+        status: { ...ks.status, lastAppliedRevision: ksRev }
+      };
+    }
+    if (kind.startsWith('externalartifacts')) {
+      assert.equal(ns, 'flux-system');
+      assert.equal(name, 'services-kanvil');
+      return {
+        metadata: { name: 'services-kanvil', generation: 1 },
+        status: {
+          artifact: { revision: eaRev, metadata: { 'org.opencontainers.image.revision': eaOrigin } },
+          conditions: [{ type: 'Ready', status: 'True', observedGeneration: 1 }]
+        }
+      };
+    }
+    return observe(kind, ns, name, selector);
+  };
+  const ok = await f.run();
+  assert.equal(ok.appliedRevision, eaRev);
+  assert.equal(ok.health, 200);
+
+  // Stale Kustomization revision fails closed even when ExternalArtifact originRevision matches.
+  ksRev = oldRev;
+  await assert.rejects(f.run(), /timed out.*Flux revisions/);
+
+  // Stale ExternalArtifact originRevision fails closed even when Kustomization matches eaRev.
+  ksRev = eaRev;
+  eaOrigin = 'main@sha1:' + '9'.repeat(40);
+  f.options.api = async () => ({ status: 'behind', merge_base_commit: { sha: '9'.repeat(40) } });
+  await assert.rejects(f.run(), /timed out.*Flux revisions/);
+});
+
 test('rollout rejects divergent history and a descendant that changes the pin', async () => {
   const divergent = rolloutFixture('c'.repeat(40));
   divergent.options.api = async () => ({ status: 'diverged', merge_base_commit: { sha: 'd'.repeat(40) } });

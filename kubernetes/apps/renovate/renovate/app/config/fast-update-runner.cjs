@@ -368,8 +368,21 @@ async function verifyRollout(target, mergeSha, token, yaml, options = {}) {
       const source = await observe('gitrepositories.source.toolkit.fluxcd.io', 'flux-system', 'home-kubernetes');
       stage = 'observe-kustomization';
       const ks = await observe('kustomizations.kustomize.toolkit.fluxcd.io', 'flux-system', ownerName);
-      stage = 'verify-ancestry';
-      if (ownsTargetPath(ks?.spec?.path, target.file) && ready(ks) && await containsChange(source.status?.artifact?.revision) && await containsChange(ks.status?.lastAppliedRevision)) {
+      let appliedMatches = false;
+      if (ks?.spec?.sourceRef?.kind === 'ExternalArtifact') {
+        stage = 'observe-externalartifact';
+        const eaName = ks.spec.sourceRef.name;
+        const eaNamespace = ks.spec.sourceRef.namespace || 'flux-system';
+        const ea = eaName ? await observe('externalartifacts.source.toolkit.fluxcd.io', eaNamespace, eaName) : null;
+        const eaRev = ea?.status?.artifact?.revision;
+        const eaOrigin = ea?.status?.artifact?.metadata?.['org.opencontainers.image.revision'] || eaRev;
+        stage = 'verify-ancestry';
+        appliedMatches = Boolean(ready(ea) && eaRev && ks.status?.lastAppliedRevision === eaRev && await containsChange(eaOrigin));
+      } else {
+        stage = 'verify-ancestry';
+        appliedMatches = await containsChange(ks.status?.lastAppliedRevision);
+      }
+      if (ownsTargetPath(ks?.spec?.path, target.file) && ready(ks) && await containsChange(source.status?.artifact?.revision) && appliedMatches) {
         const namespace = ks.spec.targetNamespace;
         stage = 'observe-helmrelease';
         const live = await observe('helmreleases.helm.toolkit.fluxcd.io', namespace, hr.metadata.name);

@@ -335,6 +335,114 @@ raise SystemExit(0)
             self.assertIn("--max-time", curl_calls[0])
             self.assertEqual(curl_calls[0][curl_calls[0].index("--max-time") + 1], "30")
 
+    def test_verifies_external_artifact_firecrawl_kustomization_and_rejects_stale_origin(self) -> None:
+        expected_sha = "e" * 40
+        stale_sha = "1" * 40
+        ea_rev = "latest@sha256:" + "c" * 64
+        stale_art = "latest@sha256:" + "d" * 64
+
+        with tempfile.TemporaryDirectory() as raw:
+            temp = Path(raw)
+            bin_dir = temp / "bin"
+            bin_dir.mkdir()
+            curl_log = temp / "curl.jsonl"
+            write_executable(
+                bin_dir / "kubectl",
+                f"""#!/usr/bin/env python3
+import json, os, sys
+
+args = sys.argv[1:]
+if args[:4] == ["-n", "flux-system", "get", "gitrepository"]:
+    print("1|1|True|main@sha1:{expected_sha}")
+    raise SystemExit(0)
+
+if args[:4] == ["-n", "flux-system", "get", "kustomization"]:
+    print(f"2|2|True|{{os.environ['FAKE_KS_REV']}}|ExternalArtifact|tools-firecrawl|")
+    raise SystemExit(0)
+
+if args[:4] == ["-n", "flux-system", "get", "externalartifact"]:
+    print(f"1|1|True|{{os.environ['FAKE_EA_REV']}}|{{os.environ['FAKE_EA_ORIGIN']}}")
+    raise SystemExit(0)
+
+if args[:4] == ["-n", "tools", "get", "ocirepository"]:
+    print("1|1|True|{self.version}@{self.digest}")
+    raise SystemExit(0)
+
+if args[:4] == ["-n", "tools", "get", "helmrelease"]:
+    print("1|1|True|{self.version}+deadbeef")
+    raise SystemExit(0)
+
+if args[:3] == ["-n", "tools", "get"] and len(args) == 4:
+    raise SystemExit(1)
+
+if "exec" in args:
+    sys.stdin.read()
+    raise SystemExit(0)
+
+raise SystemExit(0)
+""",
+            )
+            write_executable(bin_dir / "curl", FAKE_CURL)
+            base_env = {
+                "FAKE_CURL_LOG": str(curl_log),
+                "FAKE_HTTP_STATUS": "200",
+                "FIRECRAWL_POLL_INTERVAL": "0",
+                "FIRECRAWL_GIT_TIMEOUT": "0",
+                "FIRECRAWL_KS_TIMEOUT": "0",
+                "FIRECRAWL_OCI_TIMEOUT": "0",
+                "FIRECRAWL_HELM_TIMEOUT": "0",
+            }
+            ok = subprocess.run(
+                [str(SCRIPT), expected_sha],
+                cwd=REPO_ROOT,
+                env=clean_subprocess_env(
+                    bin_dir,
+                    {
+                        **base_env,
+                        "FAKE_KS_REV": ea_rev,
+                        "FAKE_EA_REV": ea_rev,
+                        "FAKE_EA_ORIGIN": f"main@sha1:{expected_sha}",
+                    },
+                ),
+                text=True,
+                capture_output=True,
+            )
+            self.assertEqual(ok.returncode, 0, ok.stderr)
+
+            stale_origin = subprocess.run(
+                [str(SCRIPT), expected_sha],
+                cwd=REPO_ROOT,
+                env=clean_subprocess_env(
+                    bin_dir,
+                    {
+                        **base_env,
+                        "FAKE_KS_REV": ea_rev,
+                        "FAKE_EA_REV": ea_rev,
+                        "FAKE_EA_ORIGIN": f"main@sha1:{stale_sha}",
+                    },
+                ),
+                text=True,
+                capture_output=True,
+            )
+            self.assertEqual(stale_origin.returncode, 1)
+
+            stale_ks = subprocess.run(
+                [str(SCRIPT), expected_sha],
+                cwd=REPO_ROOT,
+                env=clean_subprocess_env(
+                    bin_dir,
+                    {
+                        **base_env,
+                        "FAKE_KS_REV": stale_art,
+                        "FAKE_EA_REV": ea_rev,
+                        "FAKE_EA_ORIGIN": f"main@sha1:{expected_sha}",
+                    },
+                ),
+                text=True,
+                capture_output=True,
+            )
+            self.assertEqual(stale_ks.returncode, 1)
+
 
 if __name__ == "__main__":
     unittest.main()

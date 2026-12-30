@@ -2986,6 +2986,65 @@ fi
             )
             self.assertEqual(app_res.returncode, 0, app_res.stderr)
 
+    def test_validate_app_checks_external_artifact_source_ref_name(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            temp = Path(raw)
+            repo = temp / "repo"
+            repo.mkdir()
+            self._create_validate_app_fixture_repo(
+                repo,
+                ks_yaml=(
+                    "apiVersion: kustomize.toolkit.fluxcd.io/v1\n"
+                    "kind: Kustomization\n"
+                    "metadata:\n"
+                    "  name: demo\n"
+                    "  namespace: flux-system\n"
+                    "spec:\n"
+                    "  path: ./kubernetes/apps/tools/demo/app\n"
+                    "  targetNamespace: tools\n"
+                    "  sourceRef:\n"
+                    "    kind: ExternalArtifact\n"
+                    "    name: tools-wrong\n"
+                ),
+            )
+            bin_dir = temp / "bin"
+            bin_dir.mkdir()
+            helm_log = temp / "helm-args.json"
+            self._write_fake_helm(bin_dir, helm_log)
+
+            bad = subprocess.run(
+                [str(repo / "scripts/validate-app"), "--offline", "tools/demo"],
+                cwd=repo,
+                env=clean_subprocess_env(bin_dir),
+                text=True,
+                capture_output=True,
+            )
+            self.assertNotEqual(bad.returncode, 0)
+            self.assertIn("expected flux-system/tools-demo", bad.stderr)
+
+            (repo / "kubernetes/apps/tools/demo/ks.yaml").write_text(
+                "apiVersion: kustomize.toolkit.fluxcd.io/v1\n"
+                "kind: Kustomization\n"
+                "metadata:\n"
+                "  name: demo\n"
+                "  namespace: flux-system\n"
+                "spec:\n"
+                "  path: ./kubernetes/apps/tools/demo/app\n"
+                "  targetNamespace: tools\n"
+                "  sourceRef:\n"
+                "    kind: ExternalArtifact\n"
+                "    name: tools-demo\n",
+                encoding="utf-8",
+            )
+            good = subprocess.run(
+                [str(repo / "scripts/validate-app"), "--offline", "tools/demo"],
+                cwd=repo,
+                env=clean_subprocess_env(bin_dir),
+                text=True,
+                capture_output=True,
+            )
+            self.assertEqual(good.returncode, 0, good.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

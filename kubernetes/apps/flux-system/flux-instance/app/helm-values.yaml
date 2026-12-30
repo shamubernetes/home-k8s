@@ -5,6 +5,7 @@ instance:
     registry: ghcr.io/fluxcd
   components:
   - source-controller
+  - source-watcher
   - kustomize-controller
   - helm-controller
   - notification-controller

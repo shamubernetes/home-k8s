@@ -287,6 +287,21 @@ if yq -e 'select(.kind == "ExternalSecret")' "$app_substituted" >/dev/null 2>&1;
   fi
 fi
 
+if [[ -f "$ks_path" ]]; then
+  ea_mismatch=$(APP_PATH="./${app_path}" EXPECTED_EA="${category}-${app_name}" yq -r -N '
+    select(.kind == "Kustomization" and .spec.path == strenv(APP_PATH) and .spec.sourceRef.kind == "ExternalArtifact") |
+    select(
+      .spec.sourceRef.name != strenv(EXPECTED_EA) or
+      ((.spec.sourceRef.namespace // "") != "" and .spec.sourceRef.namespace != "flux-system" and .spec.sourceRef.namespace != "${KS_NAMESPACE}")
+    ) |
+    "Kustomization " + (.metadata.name // "<unknown>") + " references ExternalArtifact " + (.spec.sourceRef.namespace // "flux-system") + "/" + (.spec.sourceRef.name // "") + " (expected flux-system/" + strenv(EXPECTED_EA) + ")"
+  ' "$ks_path")
+  if [[ -n $ea_mismatch ]]; then
+    printf '%s\n' "$ea_mismatch" >&2
+    exit 1
+  fi
+fi
+
 if [[ $offline == false ]]; then
   printf '==> server dry-run app manifests, skipping raw Secret docs\n'
   yq 'select(.kind != "Secret")' "$app_substituted" > "$non_secret"

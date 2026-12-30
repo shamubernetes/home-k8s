@@ -5,6 +5,8 @@ script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 # shellcheck source=scripts/lib/common.sh
 source "${script_dir}/lib/common.sh"
 
+need git python3 yq
+
 repo_root=$(git rev-parse --show-toplevel)
 cd "$repo_root"
 
@@ -44,6 +46,9 @@ app_count=$(awk 'END { print NR }' "$all_apps")
 }
 awk -v count="$shard_count" -v shard="$shard_index" \
   '((NR - 1) % count) == shard' "$all_apps" > "$apps"
+
+python3 "${script_dir}/lib/check_helmrelease_image_overrides.py" \
+  --repo-root "$repo_root" --apps-file "$apps"
 
 load_skip() {
   local target=$1 app

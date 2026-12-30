@@ -238,4 +238,225 @@ sort -u "$calls" > "${tmpdir}/sharded-calls"
 printf '%s\n' test/alt/app test/second/app > "${tmpdir}/expected-sharded-calls"
 diff -u "${tmpdir}/expected-sharded-calls" "${tmpdir}/sharded-calls"
 
-printf 'ok: HelmRelease discovery, classified skips, concurrency, and balanced dynamic sharding validated\n'
+override_err="${tmpdir}/override.err"
+assert_override_rejected() {
+  local rel_path=$1 expected_pattern=$2 description=$3
+  git -C "$repo" add "$rel_path"
+  if (
+    cd "$repo"
+    VALIDATE_CALLS="$calls" VALIDATE_MODE=success scripts/check-helmrelease-images \
+      >/dev/null 2>"$override_err"
+  ); then
+    printf 'FAIL: %s was accepted\n' "$description" >&2
+    exit 1
+  fi
+  if ! grep -Fq "$expected_pattern" "$override_err"; then
+    printf 'FAIL: %s exited non-zero without expected diagnostic (%s):\n' \
+      "$description" "$expected_pattern" >&2
+    cat "$override_err" >&2
+    exit 1
+  fi
+}
+
+# Valid image override shapes must be accepted.
+cat > "${repo}/kubernetes/apps/test/alt/app/custom-release.yaml" <<'YAML'
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: alternate-filename
+spec:
+  postRenderers:
+  - kustomize:
+      images:
+      - name: docker.io/example/combined
+        newName: docker.io/example/combined
+        newTag: 1.8.5@sha256:1111111111111111111111111111111111111111111111111111111111111111
+      - name: registry.k8s.io/example/separate
+        newName: registry.k8s.io/example/separate
+        newTag: v3
+        digest: sha256:2222222222222222222222222222222222222222222222222222222222222222
+  values:
+    baseImage: &base_image
+      repository: ghcr.io/example/anchored
+    anchored:
+      <<: *base_image
+      tag: v1.0.0@sha256:3333333333333333333333333333333333333333333333333333333333333333
+    image:
+      repository: ghcr.io/example/pinned
+      tag: v1.4.25@sha256:4444444444444444444444444444444444444444444444444444444444444444
+      digest: ""
+      sha: null
+    tagWithSha:
+      repository: quay.io/example/prometheus
+      tag: v3.13.2-distroless
+      sha: 5555555555555555555555555555555555555555555555555555555555555555
+    digestOnly:
+      repository: ghcr.io/example/digest-only
+      digest: sha256:6666666666666666666666666666666666666666666666666666666666666666
+YAML
+git -C "$repo" add kubernetes/apps/test/alt/app/custom-release.yaml
+(
+  cd "$repo"
+  VALIDATE_CALLS="$calls" VALIDATE_MODE=success scripts/check-helmrelease-images >/dev/null
+)
+
+# Reject digest-pinned tag combined with a separate digest override.
+cat > "${repo}/kubernetes/apps/test/alt/app/custom-release.yaml" <<'YAML'
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: alternate-filename
+spec:
+  values:
+    operatorConfig:
+      image:
+        repository: ghcr.io/example/operator
+        tag: v1.106.6@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+        digest: sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+YAML
+assert_override_rejected \
+  kubernetes/apps/test/alt/app/custom-release.yaml \
+  'spec.values.operatorConfig.image sets both digest-pinned tag' \
+  'conflicting digest override with digest-pinned tag'
+
+# Reject digest-pinned tag combined with a separate sha override (including via anchor).
+cat > "${repo}/kubernetes/apps/test/alt/app/custom-release.yaml" <<'YAML'
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: alternate-filename
+spec:
+  values:
+    defaults: &image_defaults
+      sha: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+    sidecars:
+    - image:
+        <<: *image_defaults
+        repository: ghcr.io/example/sidecar
+        tag: v2.0.0@sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
+YAML
+assert_override_rejected \
+  kubernetes/apps/test/alt/app/custom-release.yaml \
+  'spec.values.sidecars[0].image sets both digest-pinned tag' \
+  'conflicting sha override with digest-pinned tag'
+
+# Reject postRenderers kustomize image entry setting digest without newTag.
+cat > "${repo}/kubernetes/apps/test/alt/app/custom-release.yaml" <<'YAML'
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: alternate-filename
+spec:
+  postRenderers:
+  - kustomize:
+      images:
+      - name: docker.io/1password/connect-api
+        digest: sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
+YAML
+assert_override_rejected \
+  kubernetes/apps/test/alt/app/custom-release.yaml \
+  'sets digest' \
+  'postRenderers digest-only image entry without newTag'
+grep -Fq 'without newTag' "$override_err" || {
+  echo 'FAIL: postRenderers digest-only diagnostic did not mention without newTag' >&2
+  cat "$override_err" >&2
+  exit 1
+}
+
+# Reject postRenderers kustomize image entry setting empty newTag with digest.
+cat > "${repo}/kubernetes/apps/test/alt/app/custom-release.yaml" <<'YAML'
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: alternate-filename
+spec:
+  postRenderers:
+  - kustomize:
+      images:
+      - name: docker.io/1password/connect-sync
+        newTag: ""
+        digest: sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
+YAML
+assert_override_rejected \
+  kubernetes/apps/test/alt/app/custom-release.yaml \
+  'without newTag' \
+  'postRenderers image entry with empty newTag and digest'
+
+# Reject postRenderers kustomize image entry combining digest-pinned newTag and digest.
+cat > "${repo}/kubernetes/apps/test/alt/app/custom-release.yaml" <<'YAML'
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: alternate-filename
+spec:
+  postRenderers:
+  - kustomize:
+      images:
+      - name: docker.io/example/double-pin
+        newTag: 1.8.5@sha256:1111111111111111111111111111111111111111111111111111111111111111
+        digest: sha256:2222222222222222222222222222222222222222222222222222222222222222
+YAML
+assert_override_rejected \
+  kubernetes/apps/test/alt/app/custom-release.yaml \
+  'sets both digest-pinned newTag' \
+  'postRenderers digest-pinned newTag combined with digest'
+
+# A render skip must not mask a static override violation.
+cat > "${repo}/scripts/helm-image-validation-skips.txt" <<'TXT'
+# app-directory<TAB>expected diagnostic substring<TAB>reason
+test/alt/app	expected external value is unavailable	test-only expected render gap
+TXT
+if (
+  cd "$repo"
+  VALIDATE_CALLS="$calls" VALIDATE_MODE=expected scripts/check-helmrelease-images \
+    >/dev/null 2>"$override_err"
+); then
+  echo 'FAIL: render skip masked a static HelmRelease image override violation' >&2
+  exit 1
+fi
+grep -Fq 'sets both digest-pinned newTag' "$override_err" || {
+  echo 'FAIL: skipped-app static override violation missing expected diagnostic' >&2
+  cat "$override_err" >&2
+  exit 1
+}
+
+# Merged valuesFrom + spec.values check (validate-app mode) rejects cross-source conflicts.
+cat > "${tmpdir}/valuesfrom-hr.yaml" <<'YAML'
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: valuesfrom-demo
+spec:
+  values:
+    image:
+      digest: sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+YAML
+cat > "${tmpdir}/merged-values-bad.yaml" <<'YAML'
+image:
+  repository: ghcr.io/example/valuesfrom
+  tag: v1.0.0@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  digest: sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+YAML
+cat > "${tmpdir}/merged-values-ok.yaml" <<'YAML'
+image:
+  repository: ghcr.io/example/valuesfrom
+  tag: v1.0.0@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+YAML
+if python3 "${repo_root}/scripts/lib/check_helmrelease_image_overrides.py" \
+  --helmrelease "${tmpdir}/valuesfrom-hr.yaml" \
+  --values "${tmpdir}/merged-values-bad.yaml" \
+  --label "test/valuesfrom (valuesfrom-demo)" >/dev/null 2>"$override_err"; then
+  echo 'FAIL: validate-app merged values conflict was accepted' >&2
+  exit 1
+fi
+grep -Fq 'values.image sets both digest-pinned tag' "$override_err" || {
+  echo 'FAIL: validate-app merged values conflict missing expected diagnostic' >&2
+  cat "$override_err" >&2
+  exit 1
+}
+python3 "${repo_root}/scripts/lib/check_helmrelease_image_overrides.py" \
+  --helmrelease "${tmpdir}/valuesfrom-hr.yaml" \
+  --values "${tmpdir}/merged-values-ok.yaml" \
+  --label "test/valuesfrom (valuesfrom-demo)"
+
+printf 'ok: HelmRelease discovery, classified skips, concurrency, balanced dynamic sharding, and static image override guards validated\n'

@@ -72,16 +72,22 @@ spec:
                 - /bin/sh
                 - -c
                 - |
+                  set -eu
                   KEEP_DAYS=7
                   CUTOFF=$(date -u -d "-$${KEEP_DAYS} days" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -v-$${KEEP_DAYS}d +%Y-%m-%dT%H:%M:%SZ)
+                  if [ -z "$${CUTOFF}" ]; then
+                    echo "ERROR: failed to compute retention cutoff timestamp" >&2
+                    exit 1
+                  fi
                   echo "Pruning VolumeSnapshots older than $${KEEP_DAYS} days (before $${CUTOFF})"
 
-                  # Delete old VolumeSnapshots
+                  # Delete old CNPG VolumeSnapshots only
                   DELETED=0
-                  for snap in $(kubectl get volumesnapshot -n database -o jsonpath='{range .items[*]}{.metadata.name}{"|"}{.metadata.creationTimestamp}{"\n"}{end}'); do
-                    NAME=$(echo "$snap" | cut -d'|' -f1)
-                    CREATED=$(echo "$snap" | cut -d'|' -f2)
-                    if [ "$CREATED" \< "$CUTOFF" ]; then
+                  SNAPS=$(kubectl get volumesnapshot -n database -l cnpg.io/cluster -o jsonpath='{range .items[*]}{.metadata.name}{"|"}{.metadata.creationTimestamp}{"\n"}{end}')
+                  for snap in $${SNAPS}; do
+                    NAME=$(printf '%s\n' "$${snap}" | cut -d'|' -f1)
+                    CREATED=$(printf '%s\n' "$${snap}" | cut -d'|' -f2)
+                    if [ -n "$${NAME}" ] && [ -n "$${CREATED}" ] && [ "$${CREATED}" \< "$${CUTOFF}" ]; then
                       echo "Deleting VolumeSnapshot: $${NAME} (created: $${CREATED})"
                       kubectl delete volumesnapshot -n database "$${NAME}" --wait=false
                       DELETED=$((DELETED + 1))
@@ -91,10 +97,11 @@ spec:
 
                   # Delete old Backup objects (volumeSnapshot method only)
                   BACKUP_DELETED=0
-                  for backup in $(kubectl get backup -n database -o jsonpath='{range .items[?(@.spec.method=="volumeSnapshot")]}{.metadata.name}{"|"}{.metadata.creationTimestamp}{"\n"}{end}'); do
-                    NAME=$(echo "$backup" | cut -d'|' -f1)
-                    CREATED=$(echo "$backup" | cut -d'|' -f2)
-                    if [ "$CREATED" \< "$CUTOFF" ]; then
+                  BACKUPS=$(kubectl get backup -n database -o jsonpath='{range .items[?(@.spec.method=="volumeSnapshot")]}{.metadata.name}{"|"}{.metadata.creationTimestamp}{"\n"}{end}')
+                  for backup in $${BACKUPS}; do
+                    NAME=$(printf '%s\n' "$${backup}" | cut -d'|' -f1)
+                    CREATED=$(printf '%s\n' "$${backup}" | cut -d'|' -f2)
+                    if [ -n "$${NAME}" ] && [ -n "$${CREATED}" ] && [ "$${CREATED}" \< "$${CUTOFF}" ]; then
                       kubectl delete backup -n database "$${NAME}" --wait=false
                       BACKUP_DELETED=$((BACKUP_DELETED + 1))
                     fi

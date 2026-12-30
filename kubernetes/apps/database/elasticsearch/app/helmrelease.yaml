@@ -37,8 +37,18 @@ spec:
                 enabled: true
                 custom: true
                 spec:
-                  tcpSocket:
-                    port: &httpPort 9200
+                  exec: &healthExec
+                    command:
+                    - /bin/sh
+                    - -c
+                    - |
+                      set -eu
+                      [ -n "$${ELASTIC_PASSWORD:-}" ]
+                      auth=$(printf 'elastic:%s' "$${ELASTIC_PASSWORD}" | base64 | tr -d '\n')
+                      resp=$(printf 'header = "Authorization: Basic %s"\n' "$${auth}" | curl -sS --max-time 4 -w '\n%{http_code}' -K - 'http://127.0.0.1:9200/_cluster/health?local=true')
+                      code=$(printf '%s\n' "$${resp}" | tail -n 1)
+                      [ "$${code}" = "200" ]
+                      printf '%s\n' "$${resp}" | sed '$d' | grep -Eq '"status"[[:space:]]*:[[:space:]]*"(green|yellow)"'
                   initialDelaySeconds: 60
                   periodSeconds: 20
                   timeoutSeconds: 5
@@ -48,9 +58,9 @@ spec:
                 enabled: true
                 custom: true
                 spec:
-                  tcpSocket:
-                    port: *httpPort
+                  exec: *healthExec
                   periodSeconds: 10
+                  timeoutSeconds: 5
                   failureThreshold: 60
             securityContext:
               allowPrivilegeEscalation: false
@@ -83,6 +93,6 @@ spec:
         controller: *app
         ports:
           http:
-            port: *httpPort
+            port: 9200
           transport:
             port: 9300

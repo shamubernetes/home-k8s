@@ -38,7 +38,7 @@ spec:
               NEXT_PRIVATE_SMTP_SECURE: "false"
               NEXT_PRIVATE_SMTP_UNSAFE_IGNORE_TLS: "true"
               NEXT_PRIVATE_JOBS_PROVIDER: local
-              NEXT_PRIVATE_REDIS_URL: redis://dragonfly.database.svc.cluster.local:6379/13
+              NEXT_PRIVATE_REDIS_URL: redis://dragonfly.database.svc.cluster.local:6379/8
               NEXT_PRIVATE_REDIS_PREFIX: documenso
               NEXT_PRIVATE_DOCUMENT_CONVERSION_URL: http://documenso-gotenberg.services.svc.cluster.local:3000
               NEXT_PRIVATE_DOCUMENT_CONVERSION_TIMEOUT_MS: "60000"

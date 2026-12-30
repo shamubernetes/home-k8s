@@ -7,5 +7,20 @@ machine:
       imageGCHighThresholdPercent: 55
       imageGCLowThresholdPercent: 50
       imageMinimumGCAge: 2m
+      kubeReserved:
+        cpu: 250m
+        memory: 512Mi
+        ephemeral-storage: 1Gi
+      systemReserved: # Replaces every Talos default, so pid is repeated here
+        cpu: 250m
+        memory: 512Mi
+        ephemeral-storage: 1Gi
+        pid: "100"
+      evictionHard: # Kubelet sets any threshold omitted here to 0
+        memory.available: 500Mi
+        nodefs.available: 10%
+        nodefs.inodesFree: 5%
+        imagefs.available: 10%
+        imagefs.inodesFree: 5%
     nodeIP:
       validSubnets: ["10.100.47.0/24"]

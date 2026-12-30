@@ -26,10 +26,11 @@ spec:
   postgresql:
     parameters:
       checkpoint_timeout: 15min
+      huge_pages: "off"
       max_wal_size: 4GB
       max_connections: "400"
       min_wal_size: 1GB
-      shared_buffers: 128MB
+      shared_buffers: 1GB
       wal_compression: "on"
       wal_receiver_timeout: 60s
       wal_sender_timeout: 60s
@@ -39,9 +40,9 @@ spec:
   resources:
     requests:
       cpu: 500m
+      memory: 2Gi
     limits:
       memory: 4Gi
-      hugepages-2Mi: 2Gi # Requires sysctl set on the host
   monitoring:
     enablePodMonitor: true
   # Using the barman-cloud plugin for backups (required for CNPG 1.26+)

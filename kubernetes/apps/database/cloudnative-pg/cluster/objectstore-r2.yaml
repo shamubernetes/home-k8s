@@ -15,9 +15,9 @@ spec:
         name: cloudnative-pg-secret
         key: aws-secret-access-key
     data:
-      compression: bzip2
+      compression: gzip
     wal:
-      compression: bzip2
+      compression: snappy
       maxParallel: 8
   retentionPolicy: 30d
 

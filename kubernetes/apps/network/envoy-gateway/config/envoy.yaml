@@ -17,9 +17,11 @@ spec:
           resources:
             requests:
               cpu: 100m
+              memory: 256Mi
             limits:
               memory: 1Gi
         pod:
+          priorityClassName: system-cluster-critical
           labels:
             titans/network-intensive: "true"
           topologySpreadConstraints:
@@ -38,8 +40,10 @@ spec:
               requiredDuringSchedulingIgnoredDuringExecution:
                 nodeSelectorTerms:
                 - matchExpressions:
-                  - key: node-role.kubernetes.io/control-plane
-                    operator: DoesNotExist
+                  - key: kubernetes.io/hostname
+                    operator: NotIn
+                    values:
+                    - k8s-rhea
             podAntiAffinity:
               preferredDuringSchedulingIgnoredDuringExecution:
               - weight: 100
@@ -48,10 +52,12 @@ spec:
                     matchLabels:
                       titans/network-intensive: "true"
                   topologyKey: kubernetes.io/hostname
+      envoyPDB:
+        minAvailable: 1
       envoyService:
         # Cilium DSR (loadBalancer.mode=dsr) preserves real external/LAN client source IPs.
-        # Do not set externalTrafficPolicy: Local: L2 announcements include control-plane nodes
-        # that do not run Envoy pods (#3294).
+        # Do not set externalTrafficPolicy: Local: L2 announcements can land on nodes
+        # that do not run a local Envoy pod (#3294).
         externalTrafficPolicy: Cluster
   shutdown:
     drainTimeout: 120s
@@ -181,7 +187,7 @@ spec:
       - reset
   timeout:
     http:
-      requestTimeout: 0s
+      requestTimeout: 120s
 ---
 # yaml-language-server: $schema=https://k8s-schemas.pages.dev/gateway.envoyproxy.io/clienttrafficpolicy_v1alpha1.json
 apiVersion: gateway.envoyproxy.io/v1alpha1

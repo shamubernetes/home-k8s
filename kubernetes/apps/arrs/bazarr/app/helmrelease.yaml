@@ -79,6 +79,12 @@ spec:
             - --wait=86400 # 1 day
             - --root=/add-ons
             - --git-config=safe.directory:/add-ons
+            resources:
+              requests:
+                cpu: 10m
+                memory: 64Mi
+              limits:
+                memory: 256Mi
     defaultPodOptions:
       securityContext:
         runAsNonRoot: true

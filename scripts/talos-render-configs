@@ -52,6 +52,7 @@ if [[ "$no_gitignore" == true ]]; then
   genconfig_args+=(--no-gitignore)
 fi
 
+"$script_dir/check-talconfig-keys" "$talos_dir/talconfig.yaml"
 talhelper "${genconfig_args[@]}"
 "$script_dir/append-talos-config-documents" \
   "$out_dir" \

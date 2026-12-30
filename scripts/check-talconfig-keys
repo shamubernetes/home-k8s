@@ -1,0 +1,48 @@
+#!/usr/bin/env python3
+"""Reject talconfig.yaml keys that the installed talhelper would silently ignore."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+from typing import Any, Iterator
+
+
+def run_json(*command: str) -> Any:
+    return json.loads(subprocess.run(command, check=True, stdout=subprocess.PIPE).stdout)
+
+
+def unknown_keys(value: Any, node: Any, definitions: dict[str, Any], path: str = "") -> Iterator[str]:
+    if not isinstance(node, dict):
+        return
+    if "$ref" in node:
+        node = definitions[node["$ref"].removeprefix("#/$defs/")]
+    if isinstance(value, dict):
+        known = node.get("properties", {})
+        extra = node.get("additionalProperties", True)
+        for key, child in value.items():
+            child_path = f"{path}.{key}" if path else key
+            if key not in known and extra is False:
+                yield child_path
+            else:
+                yield from unknown_keys(child, known.get(key, extra), definitions, child_path)
+    elif isinstance(value, list):
+        for index, child in enumerate(value):
+            yield from unknown_keys(child, node.get("items"), definitions, f"{path}[{index}]")
+
+
+def main() -> int:
+    if len(sys.argv) != 2:
+        print("usage: check-talconfig-keys <talconfig.yaml>", file=sys.stderr)
+        return 2
+    schema = run_json("talhelper", "genschema", "--file", "/dev/stdout")
+    talconfig = run_json("yq", "-o=json", "explode(.)", sys.argv[1])
+    unknown = list(unknown_keys(talconfig, schema, schema["$defs"]))
+    for path in unknown:
+        print(f"unknown talconfig key {path}: talhelper would ignore it", file=sys.stderr)
+    return 1 if unknown else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -4,6 +4,7 @@ kind: ClusterPolicy
 metadata:
   name: default-pod-resources
   annotations:
+    pod-policies.kyverno.io/autogen-controllers: none
     policies.kyverno.io/title: Default Pod Resources
     policies.kyverno.io/category: Other
     policies.kyverno.io/severity: medium

@@ -4,8 +4,10 @@ kind: Kustomization
 metadata:
   name: &app grafana-operator-crds
   namespace: "${KS_NAMESPACE}"
+  labels:
+    substitution.flux.home.arpa/disabled: "true"
 spec:
-  targetNamespace: &namespace observability
+  targetNamespace: observability
   commonMetadata:
     labels:
       app.kubernetes.io/name: *app
@@ -18,7 +20,3 @@ spec:
   interval: "${KS_INTERVAL}"
   retryInterval: "${KS_RETRY_INTERVAL}"
   timeout: "${KS_TIMEOUT}"
-  postBuild:
-    substitute:
-      APP: *app
-      NAMESPACE: *namespace

@@ -28,8 +28,10 @@ nodes:
   talosImageURL: &image factory.talos.dev/installer/5b3717ebb1bc80ddea39bb8ae3cfd3294bfcfb13e05dcd6f1aa54b8e8f9dbcc1
   controlPlane: true
   networkInterfaces:
-  - deviceSelector:
-      hardwareAddr: "58:47:ca:75:7a:24"
+  # This node's META partition stores a platform DHCP operator for enp2s0. A
+  # deviceSelector renders the link as ethSel0, and the two names then fight
+  # over the same address.
+  - interface: enp2s0
     dhcp: false
     addresses:
     - "10.100.47.35/24"
@@ -78,9 +80,8 @@ nodes:
   installDisk: "/dev/nvme0n1"
   talosImageURL: *image
   controlPlane: false
-  configBundle:
-    extraDocuments:
-    - "@./patches/chronos-ethernet.yaml"
+  patches:
+  - "@./patches/k8s-chronos/network.yaml"
   networkInterfaces:
   - deviceSelector:
       hardwareAddr: "18:31:bf:e0:3d:1e"
@@ -93,7 +94,9 @@ nodes:
       gateway: *gateway
 - hostname: "k8s-rhea"
   ipAddress: "10.100.47.51"
-  installDisk: "/dev/sda"
+  # Two SATA disks swap names between boots; this is the Samsung SSD 850.
+  installDiskSelector:
+    wwid: "naa.5002538d40fac3d2"
   talosImageURL: *image
   controlPlane: false
   networkInterfaces:
@@ -116,11 +119,17 @@ patches:
 - "@./patches/global/nodeLabels.yaml"
 - "@./patches/global/ntp.yaml"
 - "@./patches/global/openebs.yaml"
-- "@./patches/global/sysctl.yaml"
 
+# Talhelper applies the list above after a node's own patches, so a value there
+# cannot be overridden per node. Load sysctl.yaml through both groups instead.
 controlPlane:
   patches:
+  - "@./patches/global/sysctl.yaml"
   - "@./patches/controlplane/apiserver.yaml"
   - "@./patches/controlplane/cluster.yaml"
   - "@./patches/controlplane/etcd.yaml"
   - "@./patches/controlplane/talos-api.yaml"
+
+worker:
+  patches:
+  - "@./patches/global/sysctl.yaml"

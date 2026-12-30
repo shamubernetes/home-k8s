@@ -31,6 +31,11 @@ for config in "${configs[@]}"; do
     echo "unexpected PodSecurity defaults in $config; review admission policy explicitly" >&2
     exit 1
   fi
+  encryption=$(yq ea -o=json -I=0 '[select(.kind == "KubeEtcdEncryptionConfig") | .config.resources[].providers[]] | map([(keys | .[0]), (.secretbox.keys // [] | .[].name)])' "$config")
+  if [[ "$encryption" != '[]' && "$encryption" != '[["secretbox","key1"]]' ]]; then
+    echo "unexpected etcd encryption providers in $config; review key names explicitly" >&2
+    exit 1
+  fi
 done
 
 tmp=
@@ -40,7 +45,13 @@ for config in "${configs[@]}"; do
   # The existing 1.13 source explicitly removes admissionControl. Preserve
   # that choice, not Talhelper 1.14's newly generated default PodSecurity.
   # Other admission and Kubernetes security documents remain untouched.
-  yq 'select(.kind != "KubeAdmissionControlConfig" or .name != "PodSecurity")' "$config" > "$tmp"
+  #
+  # Talos before 1.14 wrote etcd Secrets under the key name key2 with a
+  # plaintext fallback. Talhelper names the same key key1 and drops the
+  # fallback, which leaves kube-apiserver unable to read existing Secrets.
+  yq 'select(.kind != "KubeAdmissionControlConfig" or .name != "PodSecurity")
+    | with(select(.kind == "KubeEtcdEncryptionConfig") | .config.resources[0].providers;
+        .[0].secretbox.keys[0].name = "key2" | . += [{"identity": {}}])' "$config" > "$tmp"
   for document in "$@"; do
     printf '%s\n' '' '---' >> "$tmp"
     command cat "$document" >> "$tmp"

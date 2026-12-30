@@ -6,6 +6,7 @@ import json
 import os
 import pathlib
 import runpy
+import shutil
 import stat
 import subprocess
 import sys
@@ -34,6 +35,17 @@ apiVersion: v1alpha1
 kind: KubeAdmissionControlConfig
 name: OtherPlugin
 configuration: {fixture: preserved}
+"""
+ETCD_ENCRYPTION = """---
+apiVersion: v1alpha1
+kind: KubeEtcdEncryptionConfig
+config:
+  resources:
+  - providers:
+    - secretbox:
+        keys:
+        - {name: key1, secret: fixture-secret}
+    resources: [secrets]
 """
 EXTRA = "apiVersion: v1alpha1\nkind: EtcFileConfig\nname: fixture.conf\ncontents: fixture-data\n"
 
@@ -74,6 +86,19 @@ class AppendTests(unittest.TestCase):
         before = self.config.read_bytes()
         self.assertNotEqual(self.invoke().returncode, 0)
         self.assertEqual(self.config.read_bytes(), before)
+
+    def test_unexpected_etcd_encryption_providers_refused(self):
+        for case, document in (
+            ("renamed key", ETCD_ENCRYPTION.replace("key1", "key3")),
+            ("second provider", ETCD_ENCRYPTION.replace("    resources:", "    - identity: {}\n    resources:")),
+        ):
+            with self.subTest(case=case):
+                self.config.write_text(BASE + document)
+                before = self.config.read_bytes()
+                result = self.invoke()
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("unexpected etcd encryption providers", result.stderr)
+                self.assertEqual(self.config.read_bytes(), before)
 
     def test_missing_document_refused(self):
         before = self.config.read_bytes()
@@ -201,6 +226,12 @@ import json, os, pathlib, sys
 args = sys.argv[1:]
 with pathlib.Path(os.environ["FAKE_CALL_LOG"]).open("a", encoding="utf-8") as fh:
     fh.write(json.dumps({{"tool": "talhelper", "args": args}}) + "\\n")
+if args and args[0] == "genschema":
+    schema = {{"properties": {{"talosVersion": {{}}}}, "additionalProperties": False}}
+    pathlib.Path(args[args.index("--file") + 1]).write_text(
+        json.dumps({{"$ref": "#/$defs/Config", "$defs": {{"Config": schema}}}}), encoding="utf-8"
+    )
+    raise SystemExit(0)
 if args and args[0] == "genconfig":
     out_dir = pathlib.Path(args[args.index("--out-dir") + 1])
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -264,6 +295,7 @@ print("decrypted: fixture")
                 self.assertEqual(
                     calls,
                     [
+                        {"tool": "talhelper", "args": ["genschema", "--file", "/dev/stdout"]},
                         {
                             "tool": "talhelper",
                             "args": [
@@ -333,8 +365,8 @@ print("decrypted: fixture")
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         calls = self.read_calls()
-        self.assertEqual([call["tool"] for call in calls], ["sops", "talhelper", "talosctl"])
-        self.assertNotIn("--no-gitignore", calls[1]["args"])
+        self.assertEqual([call["tool"] for call in calls], ["sops", "talhelper", "talhelper", "talosctl"])
+        self.assertNotIn("--no-gitignore", calls[2]["args"])
         docs = load_yaml_docs(self.talos_dir / "clusterconfig/node.yaml", eval_all=True)
         self.assertEqual(
             [doc.get("name") for doc in docs[1:]],
@@ -358,6 +390,119 @@ print("decrypted: fixture")
         )
         self.assertNotEqual(empty_res.returncode, 0)
         self.assertFalse(any(call["tool"] == "talosctl" for call in self.read_calls()))
+
+
+class RepositoryRenderTests(unittest.TestCase):
+    """Render the committed talconfig with the pinned tools and throwaway secrets."""
+
+    @classmethod
+    def setUpClass(cls):
+        tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(tmp.cleanup)
+        cls.root = pathlib.Path(tmp.name)
+        cls.talos_dir = cls.root / "talos"
+        cls.talos_dir.mkdir()
+        shutil.copy(ROOT / "talos/talconfig.yaml", cls.talos_dir)
+        shutil.copytree(ROOT / "talos/patches", cls.talos_dir / "patches")
+        (cls.talos_dir / "patches/global/ghcr-auth.sops.yaml").write_text(
+            "apiVersion: v1alpha1\nkind: RegistryAuthConfig\nname: ghcr.io\nusername: fixture\npassword: fixture\n",
+            encoding="utf-8",
+        )
+        cls.secret = cls.root / "talsecret.yaml"
+        cls.secret.write_text(
+            subprocess.run(["talhelper", "gensecret"], text=True, capture_output=True, check=True).stdout,
+            encoding="utf-8",
+        )
+        out_dir = cls.root / "out"
+        result = cls.render(out_dir)
+        if result.returncode != 0:
+            raise AssertionError(result.stdout + result.stderr)
+        cls.nodes = {
+            path.stem.removeprefix("titans-"): load_yaml_docs(path, eval_all=True)
+            for path in out_dir.glob("*.yaml")
+        }
+
+    @classmethod
+    def render(cls, out_dir):
+        return subprocess.run(
+            [
+                str(RENDER),
+                "--talos-dir", str(cls.talos_dir),
+                "--secret-file", str(cls.secret),
+                "--out-dir", str(out_dir),
+                "--no-gitignore",
+            ],
+            text=True,
+            capture_output=True,
+        )
+
+    def documents(self, node, kind):
+        return [doc for doc in self.nodes[node] if doc.get("kind") == kind]
+
+    def machine(self, node):
+        return next(doc["machine"] for doc in self.nodes[node] if "machine" in doc)
+
+    def test_control_planes_read_secrets_written_before_talos_1_14(self):
+        for node in ("k8s-oceanus", "k8s-tethys", "k8s-coeus"):
+            with self.subTest(node=node):
+                (document,) = self.documents(node, "KubeEtcdEncryptionConfig")
+                (resource,) = document["config"]["resources"]
+                secret = resource["providers"][0]["secretbox"]["keys"][0]["secret"]
+                self.assertTrue(secret)
+                self.assertEqual(
+                    resource,
+                    {
+                        "resources": ["secrets"],
+                        "providers": [
+                            {"secretbox": {"keys": [{"name": "key2", "secret": secret}]}},
+                            {"identity": {}},
+                        ],
+                    },
+                )
+
+    def test_oceanus_shares_the_link_name_of_its_platform_dhcp_operator(self):
+        self.assertEqual(self.documents("k8s-oceanus", "LinkAliasConfig"), [])
+        (link,) = self.documents("k8s-oceanus", "LinkConfig")
+        (vip,) = self.documents("k8s-oceanus", "Layer2VIPConfig")
+        self.assertEqual((link["name"], vip["link"]), ("enp2s0", "enp2s0"))
+        self.assertEqual(link["addresses"], [{"address": "10.100.47.35/24"}])
+
+    def test_rhea_installs_onto_the_disk_with_the_ssd_wwid(self):
+        install = self.machine("k8s-rhea")["install"]
+        self.assertEqual(
+            {key: value for key, value in install.items() if key.startswith("disk")},
+            {"diskSelector": {"wwid": "naa.5002538d40fac3d2"}},
+        )
+
+    def test_chronos_alone_overrides_nic_settings(self):
+        names = ("net.core.netdev_budget", "net.core.netdev_budget_usecs", "net.core.netdev_max_backlog")
+        for node in self.nodes:
+            with self.subTest(node=node):
+                sysctls = self.machine(node)["sysctls"]
+                expected = (["600", None, "8192"], [])
+                if node == "k8s-chronos":
+                    expected = (["1200", "4000", "16384"], [("enp0s31f6", {"rx": 4096, "tx": 4096})])
+                self.assertEqual(
+                    (
+                        [sysctls.get(name) for name in names],
+                        [(doc["name"], doc["rings"]) for doc in self.documents(node, "EthernetConfig")],
+                    ),
+                    expected,
+                )
+
+    def test_unknown_talconfig_key_fails_before_rendering(self):
+        talconfig = self.talos_dir / "talconfig.yaml"
+        original = talconfig.read_text(encoding="utf-8")
+        self.addCleanup(talconfig.write_text, original, encoding="utf-8")
+        talconfig.write_text(
+            original.replace("  controlPlane: false\n", "  controlPlane: false\n  unsupportedSetting: {}\n", 1),
+            encoding="utf-8",
+        )
+        out_dir = self.root / "out-unknown-key"
+        result = self.render(out_dir)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("nodes[3].unsupportedSetting", result.stderr)
+        self.assertFalse(out_dir.exists())
 
 
 class TalosTaskPreconditionTests(unittest.TestCase):

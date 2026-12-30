@@ -38,6 +38,15 @@ patches:
         homepage.shamubernetes.com/favorite: "false"
         homepage.shamubernetes.com/icon: "dashboard-icons:audiobookshelf"
 - target:
+    kind: HTTPRoute
+    name: .*ENVOY_ROUTE_NAME.*
+  patch: |-
+    - op: add
+      path: /spec/rules/0/timeouts
+      value:
+        request: 0s
+        backendRequest: 0s
+- target:
     kind: HelmRelease
   patch: |-
     - op: replace

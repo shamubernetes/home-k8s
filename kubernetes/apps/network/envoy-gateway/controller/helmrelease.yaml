@@ -12,7 +12,21 @@ spec:
   upgrade:
     crds: CreateReplace
   values:
+    podDisruptionBudget:
+      minAvailable: 1
     deployment:
+      replicas: 2
+      priorityClassName: system-cluster-critical
+      pod:
+        topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/instance: envoy-gateway
+              app.kubernetes.io/name: gateway-helm
+              control-plane: envoy-gateway
       envoyGateway:
         image:
           repository: docker.io/envoyproxy/gateway

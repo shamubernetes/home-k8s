@@ -27,3 +27,12 @@ patches:
         homepage.shamubernetes.com/favorite: "true"
         homepage.shamubernetes.com/icon: "dashboard-icons:open-webui"
         homepage.shamubernetes.com/icon-light: "dashboard-icons:open-webui-light"
+- target:
+    kind: HTTPRoute
+    name: .*ENVOY_ROUTE_NAME.*
+  patch: |-
+    - op: add
+      path: /spec/rules/0/timeouts
+      value:
+        request: 0s
+        backendRequest: 0s

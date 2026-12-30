@@ -20,6 +20,8 @@ spec:
         annotations:
           reloader.stakater.com/auto: "true"
         replicas: 3
+        podDisruptionBudget:
+          minAvailable: 2
         containers:
           app:
             image:
@@ -58,6 +60,10 @@ spec:
                 memory: 2Gi
         pod:
           priorityClassName: system-cluster-critical
+          topologySpreadConstraints:
+          - maxSkew: 1
+            topologyKey: kubernetes.io/hostname
+            whenUnsatisfiable: DoNotSchedule
           affinity:
             nodeAffinity:
               requiredDuringSchedulingIgnoredDuringExecution:
@@ -120,6 +126,12 @@ spec:
               readOnlyRootFilesystem: true
               capabilities:
                 drop: ["ALL"]
+            resources:
+              requests:
+                cpu: 10m
+                memory: 64Mi
+              limits:
+                memory: 128Mi
         pod:
           securityContext:
             runAsNonRoot: true

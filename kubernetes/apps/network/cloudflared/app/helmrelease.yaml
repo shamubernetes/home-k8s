@@ -22,6 +22,8 @@ spec:
         strategy: RollingUpdate
         annotations:
           reloader.stakater.com/auto: "true"
+        podDisruptionBudget:
+          minAvailable: 1
         containers:
           app:
             image:
@@ -65,8 +67,15 @@ spec:
             resources:
               requests:
                 cpu: 10m
+                memory: 64Mi
               limits:
                 memory: 256Mi
+        pod:
+          priorityClassName: system-cluster-critical
+          topologySpreadConstraints:
+          - maxSkew: 1
+            topologyKey: kubernetes.io/hostname
+            whenUnsatisfiable: DoNotSchedule
     defaultPodOptions:
       securityContext:
         runAsNonRoot: true

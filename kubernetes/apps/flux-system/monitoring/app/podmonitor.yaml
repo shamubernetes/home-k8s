@@ -20,8 +20,6 @@ spec:
       - source-controller
       - kustomize-controller
       - notification-controller
-      - image-automation-controller
-      - image-reflector-controller
   podMetricsEndpoints:
   - port: http-prom
     relabelings:

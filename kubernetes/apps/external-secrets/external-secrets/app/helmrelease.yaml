@@ -19,6 +19,29 @@ spec:
     keepHistory: false
   values:
     installCRDs: true
+    priorityClassName: system-cluster-critical
+    resources:
+      requests:
+        cpu: 25m
+        memory: 128Mi
+      limits:
+        memory: 512Mi
+    webhook:
+      priorityClassName: system-cluster-critical
+      resources:
+        requests:
+          cpu: 10m
+          memory: 64Mi
+        limits:
+          memory: 256Mi
+    certController:
+      priorityClassName: system-cluster-critical
+      resources:
+        requests:
+          cpu: 10m
+          memory: 128Mi
+        limits:
+          memory: 256Mi
     serviceMonitor:
       enabled: true
       interval: 1m

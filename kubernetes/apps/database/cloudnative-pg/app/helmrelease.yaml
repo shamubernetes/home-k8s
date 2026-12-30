@@ -15,6 +15,13 @@ spec:
         # renovate: datasource=docker depName=ghcr.io/cloudnative-pg/cloudnative-pg
         newTag: 1.31.0@sha256:6ed63fb1eabc68487e1abdc5ca70973ccb8caced885f887a8953f0260ca9293e
   values:
+    priorityClassName: system-cluster-critical
+    resources:
+      requests:
+        cpu: 50m
+        memory: 128Mi
+      limits:
+        memory: 512Mi
     crds:
       create: true
     monitoring:

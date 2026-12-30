@@ -8,8 +8,6 @@ instance:
   - kustomize-controller
   - helm-controller
   - notification-controller
-  - image-reflector-controller
-  - image-automation-controller
   cluster:
     type: kubernetes
     multitenant: false
@@ -41,17 +39,16 @@ instance:
           - --log-level=info
           - --log-encoding=json
           - --enable-leader-election
-          - --concurrent=4
+          - --concurrent=10
           - --kube-api-qps=100
           - --kube-api-burst=200
-          - --requeue-dependency=15s
+          - --requeue-dependency=5s
           - --feature-gates=OOMWatch=true
           - --oom-watch-memory-threshold=95
           - --oom-watch-interval=500ms
         - op: replace
           path: /spec/template/spec/containers/0/resources/limits
           value:
-            cpu: 2000m
             memory: 2Gi
     - target:
         kind: Deployment
@@ -65,14 +62,13 @@ instance:
           - --log-level=info
           - --log-encoding=json
           - --enable-leader-election
-          - --concurrent=4
+          - --concurrent=10
           - --kube-api-qps=100
           - --kube-api-burst=200
-          - --requeue-dependency=15s
+          - --requeue-dependency=5s
         - op: replace
           path: /spec/template/spec/containers/0/resources/limits
           value:
-            cpu: 2000m
             memory: 2Gi
     - target:
         kind: Deployment
@@ -88,39 +84,14 @@ instance:
           - --enable-leader-election
           - --storage-path=/data
           - --storage-adv-addr=source-controller.$(RUNTIME_NAMESPACE).svc.cluster.local.
-          - --concurrent=4
+          - --concurrent=10
           - --kube-api-qps=100
           - --kube-api-burst=200
-          - --requeue-dependency=15s
+          - --requeue-dependency=5s
         - op: replace
           path: /spec/template/spec/containers/0/resources/limits
           value:
-            cpu: 2000m
             memory: 2Gi
-    - target:
-        kind: Deployment
-        name: image-automation-controller
-      patch: |
-        - op: replace
-          path: /spec/template/spec/containers/0/args
-          value:
-          - --events-addr=http://notification-controller.$(RUNTIME_NAMESPACE).svc.cluster.local./
-          - --watch-all-namespaces=true
-          - --log-level=info
-          - --log-encoding=json
-          - --enable-leader-election
-    - target:
-        kind: Deployment
-        name: image-reflector-controller
-      patch: |
-        - op: replace
-          path: /spec/template/spec/containers/0/args
-          value:
-          - --events-addr=http://notification-controller.$(RUNTIME_NAMESPACE).svc.cluster.local./
-          - --watch-all-namespaces=true
-          - --log-level=info
-          - --log-encoding=json
-          - --enable-leader-election
     - target:
         kind: Deployment
         name: notification-controller

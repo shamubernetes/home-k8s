@@ -24,6 +24,22 @@ spec:
         newTag: 1.8.5@sha256:3e4210b2fd11871782d4aaf9c46c132787c97456f2c857986b38dd0465527020
   values:
     connect:
+      priorityClassName: system-cluster-critical
+      api:
+        resources:
+          requests:
+            cpu: 200m
+            memory: 64Mi
+          limits:
+            memory: 128Mi
+      # Sync idles near 15Mi but has peaked near 200Mi.
+      sync:
+        resources:
+          requests:
+            cpu: 25m
+            memory: 64Mi
+          limits:
+            memory: 512Mi
       podAnnotations:
         descheduler.alpha.kubernetes.io/prefer-no-eviction: "true"
       pdb:

@@ -11,8 +11,34 @@ spec:
     crds: CreateReplace
   upgrade:
     crds: CreateReplace
+  # The chart exposes no topologySpreadConstraints value.
+  postRenderers:
+  - kustomize:
+      patches:
+      - target:
+          group: apps
+          version: v1
+          kind: Deployment
+          name: tuppr
+        patch: |-
+          - op: add
+            path: /spec/template/spec/topologySpreadConstraints
+            value:
+            - maxSkew: 1
+              topologyKey: kubernetes.io/hostname
+              whenUnsatisfiable: DoNotSchedule
+              labelSelector:
+                matchLabels:
+                  app.kubernetes.io/name: tuppr
+                  app.kubernetes.io/instance: tuppr
   values:
     replicaCount: 2
+    resources:
+      requests:
+        cpu: 25m
+        memory: 128Mi
+      limits:
+        memory: 512Mi
     podAnnotations:
       maintenance.home.arpa/rollback-restart: "2026-08-03T14:18:25Z"
     monitoring:

@@ -44,6 +44,23 @@ spec:
     monitoring:
       serviceMonitor:
         enabled: true
+      prometheusRule:
+        enabled: true
+        # Prometheus does not inject an alertgroup label by default; stamp it
+        # so TalosUpgrade's `alertgroup !~ tuppr.*` silence matcher never masks
+        # Tuppr's own upgrade failure or stuck alerts.
+        additionalRuleLabels:
+          alertgroup: tuppr
+      dashboards:
+        enabled: true
+        # grafana-sc-dashboard watches ConfigMaps labeled grafana_dashboard=1
+        # across all namespaces and organizes them by grafana_folder.
+        annotations:
+          grafana_folder: Infrastructure
+    silences:
+      enabled: true
+      alertmanager:
+        address: http://alertmanager-operated.observability.svc.cluster.local.:9093
     controller:
       extraArgs:
       - --cleanup-legacy-plans=true

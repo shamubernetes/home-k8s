@@ -6,12 +6,33 @@ metadata:
 spec:
   parallelism: 1
   talos:
-    # renovate: datasource=github-releases depName=siderolabs/talos
+    # renovate: datasource=custom.talos-factory depName=siderolabs/talos
     version: v1.14.9
   policy:
     placement: hard
     rebootMode: powercycle
     waitForVolumeDetach: true
+  silences:
+  - matchers:
+    - name: alertname
+      value: .+
+      matchType: "=~"
+    - name: alertname
+      value: Watchdog
+      matchType: "!="
+    - name: alertname
+      value: InfoInhibitor
+      matchType: "!="
+    - name: alertgroup
+      value: tuppr.*
+      matchType: "!~"
+    - name: alertname
+      value: Kopiur.+|KubeJobFailed|KubeJobNotCompleted
+      matchType: "!~"
+    - name: application_name
+      value: barman_cloud_backup
+      matchType: "!~"
+    maxDuration: 4h
   healthChecks:
   # VolSync is retired. Guard all active Kopiur data operations, including
   # hook Jobs whose Snapshot has not entered its running phase yet.
@@ -31,6 +52,17 @@ spec:
        object.metadata.ownerReferences.exists(o, o.kind in ['Repository', 'ClusterRepository']) &&
        (!has(object.spec.template.spec.volumes) ||
         object.spec.template.spec.volumes.all(v, !has(v.persistentVolumeClaim) && !has(v.hostPath))))
+  - apiVersion: kopiur.home-operations.com/v1alpha1
+    kind: Restore
+    description: No Kopiur restore operation in progress
+    expr: |-
+      has(status.phase) && !(status.phase in ['Resolving', 'Restoring'])
+  - apiVersion: postgresql.cnpg.io/v1
+    kind: Cluster
+    description: All CloudNativePG clusters are Ready with full instance count
+    expr: |-
+      has(status.readyInstances) && status.readyInstances == object.spec.instances &&
+      has(status.conditions) && status.conditions.exists(e, e.type == 'Ready' && e.status == 'True')
   - apiVersion: apps/v1
     kind: StatefulSet
     name: alertmanager-kube-prometheus-stack

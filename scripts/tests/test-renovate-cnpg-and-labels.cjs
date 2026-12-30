@@ -9,6 +9,7 @@ const { loadRenovate } = require("./lib/renovate_loader.cjs");
 async function main() {
   const { load, repo, parseJson5 } = await loadRenovate();
   const rootConfig = parseJson5(".github/renovate.json5");
+  const customDatasourcesConfig = parseJson5(".github/renovate/customDatasources.json5");
   const customManagersConfig = parseJson5(".github/renovate/customManagers.json5");
   const noPinConfig = parseJson5(".github/renovate/noPin.json5");
   const commitMessagesConfig = parseJson5(".github/renovate/commitmessages.json5");
@@ -28,6 +29,9 @@ async function main() {
   const { applyPackageRules } = await load("util/package-rules/index.js");
   const { filterVersions } = await load("workers/repository/process/lookup/filter.js");
   const { api: redhatVersioning } = await load("modules/versioning/redhat/index.js");
+  const { api: semverVersioning } = await load("modules/versioning/semver/index.js");
+  const { getExpression } = await load("util/jsonata.js");
+  const { ReleaseResultZod } = await load("modules/datasource/custom/schema.js");
   const { prepareLabels } = await load("workers/repository/update/pr/labels.js");
   const { matchRegexOrGlobList } = await load("util/string-match.js");
 
@@ -295,6 +299,76 @@ async function main() {
       "flux",
     );
     assert.equal(ordinaryOci.pinDigests, false, "non-core OCIRepository sources must keep pinDigests: false");
+  });
+
+  // 8. siderolabs/talos tracks Talos Image Factory via custom.talos-factory with preserved group and non-stalling age
+  await check("Talos Factory custom datasource extracts, transforms, and groups siderolabs/talos", async () => {
+    const talosFactory = customDatasourcesConfig.customDatasources?.["talos-factory"];
+    assert.ok(talosFactory, "customDatasources.json5 must define talos-factory");
+    assert.equal(talosFactory.defaultRegistryUrlTemplate, "https://factory.talos.dev/versions");
+    assert.equal(talosFactory.format, "json");
+    assert.ok(Array.isArray(talosFactory.transformTemplates) && talosFactory.transformTemplates.length > 0);
+
+    let transformed = ["v1.14.8", "v1.14.9", "v1.15.0"];
+    for (const template of talosFactory.transformTemplates) {
+      const expr = getExpression(template);
+      assert.equal(expr instanceof Error, false, `invalid JSONata template: ${expr.message}`);
+      transformed = await expr.evaluate(transformed);
+    }
+    const parsed = ReleaseResultZod.parse(transformed);
+    assert.deepEqual(
+      parsed.releases.map((r) => r.version),
+      ["v1.14.8", "v1.14.9", "v1.15.0"],
+    );
+    assert.equal(parsed.sourceUrl, "https://github.com/siderolabs/talos");
+
+    const annotatedManager = customManagersConfig.customManagers.find((m) =>
+      String(m.description ?? "").includes("annotated dependencies"),
+    );
+    assert.ok(annotatedManager, "annotated dependencies custom manager must exist");
+
+    for (const file of [
+      "talos/cluster.yaml",
+      "kubernetes/apps/system-upgrade/tuppr/upgrades/talosupgrade.yaml",
+    ]) {
+      const content = fs.readFileSync(path.join(repo, file), "utf8");
+      const extracted = extractPackageFile(content, file, annotatedManager);
+      const talosDep = extracted?.deps.find((d) => d.depName === "siderolabs/talos");
+      assert.ok(talosDep, `${file} must extract siderolabs/talos`);
+      assert.equal(talosDep.datasource, "custom.talos-factory", `${file} must use custom.talos-factory`);
+
+      const resolved = await applyPackageRules({
+        packageFile: file,
+        depName: talosDep.depName,
+        packageName: talosDep.depName,
+        datasource: talosDep.datasource,
+        manager: "custom.regex",
+        minimumReleaseAge: rootConfig.minimumReleaseAge,
+        packageRules: combinedPackageRules,
+      });
+      assert.equal(resolved.groupName, "Talos", `${file}: siderolabs/talos must stay in Talos group`);
+      assert.equal(resolved.semanticCommitScope, "group", `${file}: Talos group must keep group scope`);
+      assert.equal(resolved.separateMinorPatch, true, `${file}: Talos group must keep separateMinorPatch`);
+      assert.equal(resolved.automerge, false, `${file}: siderolabs/talos must never automerge`);
+      assert.equal(
+        resolved.minimumReleaseAge,
+        "0 days",
+        `${file}: custom.talos-factory has no timestamps and must not stall under minimumReleaseAge`,
+      );
+
+      const filtered = filterVersions(
+        { ...resolved, ignoreUnstable: false, respectLatest: false },
+        "v1.14.8",
+        undefined,
+        parsed.releases,
+        semverVersioning,
+      );
+      assert.deepEqual(
+        filtered.map((r) => r.version),
+        ["v1.14.9", "v1.15.0"],
+        `${file}: filterVersions must accept newer Talos Factory releases without timestamp stalls`,
+      );
+    }
   });
 
   if (failures.length > 0) {

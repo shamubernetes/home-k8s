@@ -155,6 +155,7 @@ jobs:
         python scripts/tests/test-yaml-schema-headers.py
         python scripts/tests/test-flux-target-namespaces.py
         python scripts/tests/test-postgres-superuser-secret-isolation.py
+        python scripts/tests/test-database-client-wiring.py
         scripts/check-dragonfly-db-indices
         python scripts/tests/test-dragonfly-db-indices.py
         python scripts/tests/test_backup_cadence.py

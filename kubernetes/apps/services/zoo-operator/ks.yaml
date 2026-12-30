@@ -12,9 +12,12 @@ spec:
   dependsOn:
   - name: cloudnative-pg-cluster
   - name: dragonfly-cluster
+  - name: elasticsearch
   - name: envoy-gateway
   - name: envoy-gateway-config
   - name: external-secrets-secret-store
+  - name: rabbitmq-cluster
+  - name: rook-ceph-cluster
   path: ./kubernetes/apps/services/zoo-operator/app
   prune: true
   sourceRef:

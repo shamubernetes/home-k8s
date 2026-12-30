@@ -10,6 +10,7 @@ spec:
     labels:
       app.kubernetes.io/name: *app
   dependsOn:
+  - name: cloudnative-pg-cluster
   - name: external-secrets-secret-store
   - name: multus
   path: ./kubernetes/apps/home-assistant/home-assistant/app

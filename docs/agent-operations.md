@@ -40,14 +40,47 @@ rollout.
 
 | Tier | Paths / Conditions | Unattended Merge? | Maintenance & Rollout Verification |
 | --- | --- | --- | --- |
-| **Non-live** | `docs/`, `scripts/`, `.github/`, `.taskfiles/`, `AGENTS.md`, `CLAUDE.md`, `.sops.yaml`, or `talos/`-only Git patches (Flux does not apply `talos/`) | Yes (pre-authorized) | None (no Flux rollout; `talos/` changes print a reminder for separate `task talos:apply`) |
+| **Non-live** | `docs/`, `scripts/`, `.github/`, `.taskfiles/`, `AGENTS.md`, `CLAUDE.md`, `.sops.yaml`, or `talos/`-only Git patches (Flux does not apply `talos/`) | Yes (pre-authorized) | None (no Flux rollout; apply merged `talos/` changes with [the Talos rule](#talos-config-without-a-reboot)) |
 | **Workload (namespace-scoped)** | `kubernetes/apps/{arrs,games,home-assistant,iot,media,services,tools}/<app>/...` with no destructive storage/backup/pruning removal | Yes (pre-authorized), via `scripts/pr-deliver <pr> --merge` | Automatic 30m **namespace-scoped** silence (`--scope-file`) + exact-SHA `scripts/verify-rollout` + Alertmanager closure |
 | **Platform / shared (cluster-wide)** | Platform categories (`database`, `network`, `rook-ceph`, `security`, `flux-system`, `kube-system`, `observability`, `cert-manager`, `external-secrets`, `kopiur-system`, `volsync-system`, `system-upgrade`, `actions-runner-system`, `kyverno`, `adguard-home`, `op`, `openebs-system`, `renovate`), `kubernetes/bootstrap/`, `kubernetes/flux/`, `kubernetes/components/`, `kubernetes/templates/`, `kubernetes/apps/kustomization.yaml`, `namespace.yaml` (without destructive removals) | Yes (pre-authorized), via `scripts/pr-deliver <pr> --merge` | Automatic 30m **cluster-wide** silence + exact-SHA `scripts/verify-rollout` + Alertmanager closure |
-| **Destructive / host-mutating (owner approval required)** | Any diff removing `kustomize.toolkit.fluxcd.io/prune: disabled` or stateful/backup kinds (`PersistentVolumeClaim`, `ObjectBucketClaim`, `ReplicationSource`, `BackupPolicy`, `Database`, `MariaDB`), retiring incumbent backups/volumes before restore proof, or live host mutations (`task talos:apply`, `talosctl apply-config`, node reboots) | **No** — `scripts/pr-deliver` fails closed until owner explicitly approves and `--approve-destructive` is passed | Cluster-wide (or scoped) maintenance + exact-SHA `scripts/verify-rollout` (plus `task talos:diff` / `apply` / `health` for node applies) |
+| **Destructive / host-mutating (owner approval required)** | Any diff removing `kustomize.toolkit.fluxcd.io/prune: disabled` or stateful/backup kinds (`PersistentVolumeClaim`, `ObjectBucketClaim`, `ReplicationSource`, `BackupPolicy`, `Database`, `MariaDB`), retiring incumbent backups/volumes before restore proof, or live host mutations other than [a Talos apply without a reboot](#talos-config-without-a-reboot) | **No** — `scripts/pr-deliver` fails closed until owner explicitly approves and `--approve-destructive` is passed | Cluster-wide (or scoped) maintenance + exact-SHA `scripts/verify-rollout` (plus `task talos:diff` / `apply` / `health` for node applies) |
 
-Pause in `awaiting-human` **only** when a ticket hits the destructive/host-mutating
-tier above (or an unresolved product/scope conflict), never for ordinary
-non-destructive workload or platform PRs.
+### Decide these yourself
+
+The owner has approved these actions for every assigned ticket. Take them and
+record what you did in the ticket.
+
+| Situation | Action |
+| --- | --- |
+| Another maintenance window is open | Read its PR number from the reason in `scripts/cluster-maintenance status --id <id>` and compare the Flux Kustomizations. If your PR is platform or shared, the two share no Kustomization, and neither touches Ceph, Cilium, CloudNativePG or Flux, rerun with `--independent-silence <id>` for each open window. Otherwise wait until `status` reports the window expired, then rerun. A workload PR always waits for a cluster-wide window. |
+| An alert your PR did not cause blocks `begin` | Find its open ticket, or file one. Then rerun with `--allow-active-alert` and the alert's exact labels. |
+| An alert your PR did not cause blocks `end` | Find or file its ticket and stop renewing. Once `status` reports the window expired, run `scripts/cluster-maintenance repair --id <id> --allow-active-alert <labels>` with the window's `MAINTENANCE_STATE_FILE`. If your rollout and functional check passed, the ticket is done. |
+| Your PR caused a regression | Fix it or revert it in a new PR now. The PR that caused a regression owns the fix. |
+| Another PR's regression blocks you | Look for an open fix PR or ticket and wait for it. If there is none, file the ticket and deliver the fix. |
+| Your ticket needs a small change first | Open it as its own PR, deliver it, then continue. |
+| An app your rollout affected hangs | Restart that workload inside your maintenance window and verify that it recovers. |
+
+An alert is yours when it names a workload, Pod, claim or node your PR changed,
+or something that depends on one. When you cannot tell, treat it as yours.
+
+### Talos config without a reboot
+
+Apply merged Talos config without asking when `task talos:diff` reports that the
+node needs no reboot:
+
+1. Open a cluster-wide maintenance window with `scripts/cluster-maintenance begin`.
+2. Run `task talos:diff` for one node. If it reports a reboot, stop and ask.
+3. Run `task --yes talos:apply` for that node with the default `no-reboot` mode.
+   It ends with `task talos:health`. Continue only when that passes.
+4. Repeat steps 2 and 3 for the next node, then end the window.
+
+### Ask the owner
+
+Use `awaiting-human` only for:
+
+- data loss: anything in the destructive tier above
+- node reboots, and any other node change, including `staged` and `try` applies
+- a product or scope choice that the ticket, the code and this document leave open
 
 ## 3. Mandatory Unattended Delivery and Post-Merge Monitoring
 
@@ -101,7 +134,8 @@ live verification and maintenance closure succeed.
      redirection, not application health.
 5. **Failure and rollback behavior:**
    - If `scripts/verify-rollout` fails or times out, or if
-     `scripts/cluster-maintenance end` refuses because an alert fired:
+     `scripts/cluster-maintenance end` refuses because of an alert your PR
+     caused ([other alerts](#decide-these-yourself) do not hold the ticket):
      - **Do not** force-delete the silence, edit the state file, or mark the
        ticket done.
      - Keep the bounded 30-minute silence active only while executing a

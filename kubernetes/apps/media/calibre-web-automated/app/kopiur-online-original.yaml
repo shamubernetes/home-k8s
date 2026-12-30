@@ -98,9 +98,9 @@ spec:
     name: calibre-web-automated
   schedule:
     suspend: false
-    cron: 16 21 * * *
-    timezone: America/New_York
-    jitter: 0s
+    cron: 12 4 * * *
+    timezone: UTC
+    jitter: 5m
     runOnCreate: false
     concurrencyPolicy: Forbid
     startingDeadlineSeconds: 3600
@@ -134,9 +134,9 @@ spec:
     parallel: 8
     policies: none
   schedule:
-    cron: 15 22 * * *
-    timezone: America/New_York
-    jitter: 0s
+    cron: 42 6 * * *
+    timezone: UTC
+    jitter: 5m
   selection:
     identities:
       include:

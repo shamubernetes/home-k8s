@@ -7,9 +7,9 @@ spec:
     name: pocket-id-native
   schedule:
     suspend: false
-    cron: 20 19 * * *
-    timezone: America/New_York
-    jitter: 0s
+    cron: 40 22 * * *
+    timezone: UTC
+    jitter: 5m
     runOnCreate: false
     concurrencyPolicy: Forbid
     startingDeadlineSeconds: 3600

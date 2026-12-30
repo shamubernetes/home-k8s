@@ -8,8 +8,8 @@ spec:
     name: sonarr
   schedule:
     suspend: false
-    cron: 45 1 * * *
-    timezone: America/New_York
+    cron: 30 4 * * *
+    timezone: UTC
     jitter: 10m
     runOnCreate: false
     concurrencyPolicy: Forbid

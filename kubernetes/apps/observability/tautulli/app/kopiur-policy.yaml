@@ -100,7 +100,7 @@ metadata:
   name: ${APP}-daily
 spec:
   schedule:
-    cron: 30 1 * * *
+    cron: 55 2 * * *
     startingDeadlineSeconds: 3600
   failedJobsHistoryLimit: 3
 ---
@@ -111,7 +111,7 @@ metadata:
   name: ${APP}-nas-to-r2
 spec:
   schedule:
-    cron: 15 7 * * *
+    cron: 5 7 * * *
   pruning:
     retention:
       keepDaily: 7

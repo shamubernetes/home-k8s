@@ -6,7 +6,7 @@ spec:
   policyRef:
     name: kopiur-canary
   schedule:
-    cron: "0 2 * * *"
+    cron: "52 3 * * *"
     jitter: 30m
     runOnCreate: false
     concurrencyPolicy: Forbid

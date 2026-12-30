@@ -12,9 +12,9 @@ spec:
     kind: Repository
     name: tubearchivist-r2
   schedule:
-    cron: 10 21 * * *
+    cron: 58 3 * * *
     jitter: 10m
-    timezone: America/New_York
+    timezone: UTC
   selection:
     identities:
       include:

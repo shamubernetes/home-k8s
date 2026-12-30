@@ -9,9 +9,9 @@ spec:
   failedJobsHistoryLimit: 3
   schedule:
     suspend: false
-    cron: "46 1 * * *"
-    timezone: America/New_York
-    jitter: 0s
+    cron: "10 5 * * *"
+    timezone: UTC
+    jitter: 5m
     runOnCreate: false
     concurrencyPolicy: Forbid
     startingDeadlineSeconds: 3600

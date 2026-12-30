@@ -6,11 +6,11 @@ spec:
   policyRef:
     name: tubearchivist-native
   schedule:
-    cron: 10 20 * * *
+    cron: 30 23 * * *
     jitter: 10m
     runOnCreate: false
     concurrencyPolicy: Forbid
     startingDeadlineSeconds: 3600
     suspend: false
-    timezone: America/New_York
+    timezone: UTC
   failedJobsHistoryLimit: 3

@@ -9,6 +9,7 @@ spec:
   schedule:
     cron: 45 16 * * *
     timezone: UTC
+    jitter: 5m
     runOnCreate: false
     concurrencyPolicy: Forbid
     suspend: false

@@ -228,15 +228,15 @@ explicit owner instruction may change this capacity requirement.
 ## Unattended Ticket Delivery & Safety Contract
 
 Read `docs/agent-operations.md` before executing unattended or live-affecting tickets.
-All non-destructive GitOps changes for an assigned ticket or Forge run are **pre-authorized for unattended delivery** through `scripts/pr-deliver <pr> --merge` — do not pause to ask the owner for merge permission on non-destructive workload or platform PRs.
+All non-destructive GitOps changes for an assigned ticket or Forge run are **pre-authorized for unattended delivery** through `scripts/pr-deliver <pr> --merge` — do not pause to ask the owner for merge permission on non-destructive workload or platform PRs. When another window, an unrelated alert, a regression or a hung app is in the way, act on the table in `docs/agent-operations.md` under "Decide these yourself" instead of asking.
 
 - **Maintenance scoping & approval gates (`scripts/lib/rollout_scope.py`):**
   - Non-live changes (`docs/`, `scripts/`, `.github/`, `.taskfiles/`, `AGENTS.md`, or `talos/`-only Git patches not applied by Flux) need no Flux maintenance window or rollout wait.
   - Ordinary workload apps (`kubernetes/apps/{arrs,games,home-assistant,iot,media,services,tools}/<app>/...`) automatically run under a bounded 30-minute **namespace-scoped** maintenance window (`--scope-file`).
   - Platform and shared GitOps changes (`database`, `network`, `rook-ceph`, `security`, `flux-system`, `kube-system`, `observability`, `external-secrets`, `actions-runner-system`, `kubernetes/flux/`, `kubernetes/templates/`, `kubernetes/components/`, `namespace.yaml`, etc.) are pre-authorized and automatically run under a bounded 30-minute **cluster-wide** maintenance window.
-  - **Only destructive data-loss or host-mutating operations require explicit owner approval:** diffs removing `kustomize.toolkit.fluxcd.io/prune: disabled` or stateful/backup resource kinds (`PersistentVolumeClaim`, `ObjectBucketClaim`, `ReplicationSource`, `BackupPolicy`, `Database`, `MariaDB`) fail closed in `scripts/pr-deliver` until the owner approves and `--approve-destructive` is passed; live `task talos:apply` / `talosctl apply-config` / node reboots also require explicit owner approval.
+  - **Only destructive data-loss or host-mutating operations require explicit owner approval:** diffs removing `kustomize.toolkit.fluxcd.io/prune: disabled` or stateful/backup resource kinds (`PersistentVolumeClaim`, `ObjectBucketClaim`, `ReplicationSource`, `BackupPolicy`, `Database`, `MariaDB`) fail closed in `scripts/pr-deliver` until the owner approves and `--approve-destructive` is passed; node reboots and other live node changes also require explicit owner approval. A `task talos:apply` whose dry run shows no reboot does not: apply it one node at a time as `docs/agent-operations.md` describes.
 - **No async auto-merge on live PRs:** Never use `gh pr merge --auto` or `scripts/pr-deliver --auto` for PRs touching `kubernetes/`.
-- **Merging is not completion:** Do not close a tracker ticket or end the merge turn until `scripts/pr-deliver <pr> --merge` (or `scripts/verify-rollout --commit <merge-sha>` plus `scripts/cluster-maintenance end`) proves exact-revision Flux convergence, healthy child workloads, clean Alertmanager state, and any required functional check.
+- **Merging is not completion:** Do not close a tracker ticket or end the merge turn until `scripts/pr-deliver <pr> --merge` (or `scripts/verify-rollout --commit <merge-sha>` plus `scripts/cluster-maintenance end`) proves exact-revision Flux convergence, healthy child workloads, no alert caused by the PR, and any required functional check.
 
 ## Cluster Maintenance Windows
 

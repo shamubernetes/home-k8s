@@ -70,6 +70,12 @@ spec:
               allowPrivilegeEscalation: false
               readOnlyRootFilesystem: true
               capabilities: {drop: ["ALL"]}
+            resources:
+              requests:
+                cpu: 10m
+                memory: 32Mi
+              limits:
+                memory: 128Mi
         containers:
           app:
             image:
@@ -118,6 +124,7 @@ spec:
             resources:
               requests:
                 cpu: 100m
+                memory: 2Gi
               limits:
                 memory: 16Gi
     defaultPodOptions:
@@ -181,12 +188,15 @@ spec:
           subPath: .plex-previews
       logs:
         type: emptyDir
+        sizeLimit: 512Mi
         globalMounts:
         - path: /config/Library/Application Support/Plex Media Server/Logs
       tmp:
         type: emptyDir
+        sizeLimit: 512Mi
       transcode:
         type: emptyDir
+        sizeLimit: 8Gi
       media:
         type: nfs
         server: "${IPAM_IP_NFS}"

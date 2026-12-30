@@ -54,6 +54,7 @@ spec:
             resources:
               requests:
                 cpu: 100m
+                memory: 512Mi
               limits:
                 memory: 8Gi
     defaultPodOptions:
@@ -93,10 +94,12 @@ spec:
         existingClaim: sabnzbd
       logs:
         type: emptyDir
+        sizeLimit: 512Mi
         globalMounts:
         - path: /config/logs
       tmp:
         type: emptyDir
+        sizeLimit: 2Gi
       media:
         type: nfs
         server: "${IPAM_IP_NFS}"

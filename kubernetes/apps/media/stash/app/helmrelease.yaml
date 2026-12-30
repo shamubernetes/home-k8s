@@ -49,6 +49,12 @@ spec:
               readOnlyRootFilesystem: true
               capabilities: {drop: ["ALL"]}
             workingDir: /config
+            resources:
+              requests:
+                cpu: 200m
+                memory: 512Mi
+              limits:
+                memory: 4Gi
     defaultPodOptions:
       annotations:
         descheduler.alpha.kubernetes.io/prefer-no-eviction: "true"
@@ -69,6 +75,7 @@ spec:
     persistence:
       cache:
         type: emptyDir
+        sizeLimit: 2Gi
       config:
         existingClaim: *app
       data:

@@ -87,3 +87,4 @@ spec:
       - name: work
         emptyDir:
           medium: Memory
+          sizeLimit: 64Mi

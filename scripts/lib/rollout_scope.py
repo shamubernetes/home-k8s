@@ -7,10 +7,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
-from typing import Any, Iterable
+from typing import Any, Iterable, Mapping
 
 # Ordinary workload categories whose updates are namespace-confined unless they
 # touch destructive storage/backup/pruning contracts. Matches fast-update-runner.cjs.
@@ -104,6 +105,31 @@ def normalize_rel_path(path: str) -> str:
     while value.startswith("./"):
         value = value[2:]
     return value.rstrip("/")
+
+
+def resolve_kubeconfig(env: Mapping[str, str] | None = None) -> str | None:
+    """Resolve an explicit single-file kubeconfig path from the environment.
+
+    Prefers MAINTENANCE_KUBECONFIG (which Mise does not overwrite in linked
+    worktrees), then falls back to a single-file KUBECONFIG when it points to
+    an existing regular file.
+    """
+    source = os.environ if env is None else env
+    maint_kc = (source.get("MAINTENANCE_KUBECONFIG") or "").strip()
+    if maint_kc and os.pathsep not in maint_kc:
+        return str(Path(maint_kc).expanduser())
+    raw_kc = (source.get("KUBECONFIG") or "").strip()
+    if raw_kc and os.pathsep not in raw_kc:
+        expanded = Path(raw_kc).expanduser()
+        if expanded.is_file():
+            return str(expanded)
+    return None
+
+
+def kubectl_kubeconfig_args(env: Mapping[str, str] | None = None) -> list[str]:
+    """Return ['--kubeconfig', path] when an explicit single-file kubeconfig is available."""
+    kubeconfig = resolve_kubeconfig(env)
+    return ["--kubeconfig", kubeconfig] if kubeconfig else []
 
 
 def extract_git_sha(revision: str | None) -> str | None:

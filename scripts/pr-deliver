@@ -23,6 +23,8 @@ from lib.rollout_scope import (  # noqa: E402
     build_maintenance_scope,
     classify_changed_files,
     discover_kustomization_targets,
+    kubectl_kubeconfig_args,
+    resolve_kubeconfig,
 )
 
 GH_TIMEOUT_SECONDS = float(os.environ.get("GH_TIMEOUT", "120"))
@@ -184,16 +186,14 @@ def resolve_repo_root() -> Path:
 def resolve_maintenance_env(state_file: Path) -> dict[str, str]:
     env = dict(os.environ)
     env["MAINTENANCE_STATE_FILE"] = str(state_file)
-    if not env.get("MAINTENANCE_KUBECONFIG"):
-        kubeconfig = env.get("KUBECONFIG", "")
-        if kubeconfig and ":" not in kubeconfig and Path(kubeconfig).is_file():
-            env["MAINTENANCE_KUBECONFIG"] = kubeconfig
-        else:
-            default_kc = Path.home() / ".kube" / "config"
-            if default_kc.is_file():
-                env["MAINTENANCE_KUBECONFIG"] = str(default_kc)
-    if env.get("MAINTENANCE_KUBECONFIG") and not env.get("KUBECONFIG"):
-        env["KUBECONFIG"] = env["MAINTENANCE_KUBECONFIG"]
+    kubeconfig = resolve_kubeconfig(env)
+    if not kubeconfig:
+        default_kc = Path.home() / ".kube" / "config"
+        if default_kc.is_file():
+            kubeconfig = str(default_kc)
+    if kubeconfig:
+        env["MAINTENANCE_KUBECONFIG"] = kubeconfig
+        env["KUBECONFIG"] = kubeconfig
     return env
 
 
@@ -266,7 +266,15 @@ def begin_maintenance(
             raise ScopeError(f"could not derive Flux Kustomization targets for PR #{pr_number}")
         ks_proc = run(
             kubectl_bin,
-            ["-n", "flux-system", "get", "kustomizations.kustomize.toolkit.fluxcd.io", "-o", "json"],
+            [
+                *kubectl_kubeconfig_args(env),
+                "-n",
+                "flux-system",
+                "get",
+                "kustomizations.kustomize.toolkit.fluxcd.io",
+                "-o",
+                "json",
+            ],
             capture=True,
             env=env,
         )

@@ -23,7 +23,9 @@ from lib.rollout_scope import (  # noqa: E402
     classify_changed_files,
     discover_kustomization_targets,
     extract_git_sha,
+    kubectl_kubeconfig_args,
     parse_inventory_id,
+    resolve_kubeconfig,
 )
 
 _SHA40_RE = re.compile(r"^[0-9a-f]{40}$")
@@ -159,7 +161,7 @@ def kubectl_get_json(
     selector: str | None = None,
     stage: str,
 ) -> dict[str, Any]:
-    cmd = [kubectl_bin]
+    cmd = [kubectl_bin, *kubectl_kubeconfig_args()]
     if namespace:
         cmd.extend(["-n", namespace])
     cmd.extend(["get", kind])
@@ -412,6 +414,7 @@ def verify_httproute(namespace: str, obj: dict[str, Any]) -> str:
 
 def verify_job(namespace: str, obj: dict[str, Any]) -> str:
     meta = obj.get("metadata") or {}
+    spec = obj.get("spec") or {}
     status = obj.get("status") or {}
     name = meta.get("name") or "<unknown>"
     stage = f"job:{namespace}/{name}"
@@ -423,6 +426,16 @@ def verify_job(namespace: str, obj: dict[str, Any]) -> str:
             raise RolloutCheckPending(stage, f"Job failed: {cond.get('reason') or cond.get('message') or 'Failed'}")
         if cond.get("type") == "Complete" and cond.get("status") == "True":
             return f"Job/{namespace}/{name} (Complete)"
+    if spec.get("suspend") is True or (
+        spec.get("suspend") is not False
+        and any(
+            isinstance(cond, dict)
+            and cond.get("type") == "Suspended"
+            and cond.get("status") == "True"
+            for cond in conditions
+        )
+    ):
+        return f"Job/{namespace}/{name} (Suspended)"
     raise RolloutCheckPending(stage, "waiting for Job Complete=True")
 
 
@@ -646,6 +659,10 @@ def maybe_renew_maintenance(
     env = dict(os.environ)
     if state_file:
         env["MAINTENANCE_STATE_FILE"] = state_file
+    if not env.get("MAINTENANCE_KUBECONFIG"):
+        kubeconfig = resolve_kubeconfig(env)
+        if kubeconfig:
+            env["MAINTENANCE_KUBECONFIG"] = kubeconfig
     result = run_cmd(
         [maintenance_bin, "renew", "--id", maintenance_id, "--duration", duration],
         env=env,

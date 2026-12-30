@@ -1044,7 +1044,10 @@ raise SystemExit(2)
             kubectl = self.executable(
                 temp / "kubectl",
                 """#!/usr/bin/env python3
-import json
+import json, os, sys
+from pathlib import Path
+with Path(os.environ['ORDER_LOG']).open('a') as stream:
+    stream.write(json.dumps({'step': 'kubectl', 'args': sys.argv[1:]}) + '\\n')
 print(json.dumps({
     'items': [
         {
@@ -1120,12 +1123,13 @@ raise SystemExit(int(os.environ.get('VERIFY_EXIT', '0')))
             )
             self.assertEqual(ok.returncode, 0, ok.stderr)
             events = [json.loads(line) for line in order_log.read_text().splitlines()]
-            self.assertEqual([e["step"] for e in events], ["maint-begin", "merge", "verify", "maint-end"])
-            self.assertEqual(events[0]["stateFile"], str(state_file))
-            self.assertIn("--duration", events[0]["args"])
-            self.assertIn("30m", events[0]["args"])
-            self.assertIn("d" * 40, events[2]["args"])
-            self.assertIn("sil-789", events[2]["args"])
+            self.assertEqual([e["step"] for e in events], ["kubectl", "maint-begin", "merge", "verify", "maint-end"])
+            self.assertEqual(events[0]["args"][:2], ["--kubeconfig", str(kubeconfig)])
+            self.assertEqual(events[1]["stateFile"], str(state_file))
+            self.assertIn("--duration", events[1]["args"])
+            self.assertIn("30m", events[1]["args"])
+            self.assertIn("d" * 40, events[3]["args"])
+            self.assertIn("sil-789", events[3]["args"])
             scope = json.loads(scope_capture.read_text())
             self.assertEqual(scope["namespaces"], ["default", "flux-system", "kube-system", "tools"])
             self.assertEqual(scope["unrelatedNamespaces"], ["media"])
@@ -1149,7 +1153,7 @@ raise SystemExit(int(os.environ.get('VERIFY_EXIT', '0')))
             )
             self.assertNotEqual(merge_fail.returncode, 0)
             events = [json.loads(line) for line in order_log.read_text().splitlines()]
-            self.assertEqual([e["step"] for e in events], ["maint-begin", "merge", "maint-end"])
+            self.assertEqual([e["step"] for e in events], ["kubectl", "maint-begin", "merge", "maint-end"])
 
             # Post-merge verify failure: keeps bounded silence active for rollback/expiry
             order_log.unlink()
@@ -1170,7 +1174,7 @@ raise SystemExit(int(os.environ.get('VERIFY_EXIT', '0')))
             )
             self.assertNotEqual(verify_fail.returncode, 0)
             events = [json.loads(line) for line in order_log.read_text().splitlines()]
-            self.assertEqual([e["step"] for e in events], ["maint-begin", "merge", "verify"])
+            self.assertEqual([e["step"] for e in events], ["kubectl", "maint-begin", "merge", "verify"])
             self.assertIn("left bounded", verify_fail.stderr)
 
     def test_kubernetes_apply_ks_resolves_single_cluster_path_and_dry_run_spacing(self) -> None:

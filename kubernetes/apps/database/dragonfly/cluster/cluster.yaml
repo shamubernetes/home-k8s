@@ -17,6 +17,15 @@ spec:
   - --default_lua_flags=allow-undeclared-keys
   resources:
     requests:
-      cpu: 100m
+      cpu: 250m
+      memory: 512Mi
     limits:
-      memory: 768Mi
+      memory: 1Gi
+  topologySpreadConstraints:
+  - maxSkew: 1
+    topologyKey: kubernetes.io/hostname
+    whenUnsatisfiable: DoNotSchedule
+    labelSelector:
+      matchLabels:
+        app: dragonfly
+        app.kubernetes.io/name: dragonfly

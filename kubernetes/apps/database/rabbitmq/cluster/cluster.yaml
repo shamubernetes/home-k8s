@@ -16,6 +16,6 @@ spec:
     storage: 5Gi
   rabbitmq:
     additionalConfig: |
-      cluster_partition_handling = pause_minority
       collect_statistics_interval = 10000
       disk_free_limit.absolute = 1GB
+      vm_memory_high_watermark.relative = 0.6

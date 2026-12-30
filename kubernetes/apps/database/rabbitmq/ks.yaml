@@ -29,6 +29,7 @@ metadata:
   namespace: "${KS_NAMESPACE}"
 spec:
   dependsOn:
+  - name: cert-manager
   - name: rabbitmq-cluster-operator
   path: ./kubernetes/apps/database/rabbitmq/operator/topology
   prune: true
@@ -58,9 +59,11 @@ spec:
     labels:
       app.kubernetes.io/name: rabbitmq
   dependsOn:
+  - name: external-secrets-secret-store
+  - name: prometheus-operator-crds
   - name: rabbitmq-cluster-operator
   - name: rabbitmq-topology-operator
-  - name: external-secrets-secret-store
+  - name: rook-ceph-cluster
   path: ./kubernetes/apps/database/rabbitmq/cluster
   prune: true
   sourceRef:

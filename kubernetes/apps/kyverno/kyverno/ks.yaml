@@ -14,7 +14,7 @@ spec:
   sourceRef:
     kind: GitRepository
     name: "${KS_GIT_REPO_NAME}"
-  wait: false
+  wait: true
   interval: "${KS_INTERVAL}"
   retryInterval: "${KS_RETRY_INTERVAL}"
   timeout: "${KS_TIMEOUT}"
@@ -36,6 +36,8 @@ spec:
   commonMetadata:
     labels:
       app.kubernetes.io/name: *app
+  dependsOn:
+  - name: kyverno
   path: ./kubernetes/apps/kyverno/kyverno/policies
   # Needed to roll out changes to Kyverno generate rules (Kyverno treats parts of
   # generate rules as immutable and its validating webhook will deny patching).

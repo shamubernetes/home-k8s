@@ -14,9 +14,6 @@ spec:
         newName: ghcr.io/cloudnative-pg/cloudnative-pg
         # renovate: datasource=docker depName=ghcr.io/cloudnative-pg/cloudnative-pg
         newTag: 1.31.0@sha256:6ed63fb1eabc68487e1abdc5ca70973ccb8caced885f887a8953f0260ca9293e
-  dependsOn:
-  - name: openebs
-    namespace: openebs-system
   values:
     crds:
       create: true

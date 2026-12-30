@@ -11,8 +11,12 @@ spec:
       app.kubernetes.io/name: *app
   dependsOn:
   - name: external-secrets-secret-store
+  - name: kopiur
   - name: kube-prometheus-stack
   - name: rook-ceph-cluster
+  - name: snapshot-controller
+  - name: victoria-metrics-ha
+  - name: victoria-traces-kopiur-backends
   path: ./kubernetes/apps/observability/victoria-traces/app
   prune: true
   sourceRef:

@@ -132,11 +132,10 @@ spec:
     cephClusterSpec:
       security:
         cephx:
-          # Keep legacy aes allowed during Stage 1 while existing kernel-RBD mounts
-          # transition from csi-rbd-node.3 to the new AES256K csi-rbd-node.4 key.
+          # All Ceph daemons, RGW, and CSI identities use AES256K across
+          # Talos nodes with kernel-RBD AES256K support.
           allowedCiphers:
           - aes256k
-          - aes
           daemon:
             keyRotationPolicy: KeyGeneration
             keyGeneration: 5
@@ -148,7 +147,7 @@ spec:
             keyRotationPolicy: KeyGeneration
             keyGeneration: 4
             keyType: aes256k
-            keepPriorKeyCountMax: 1
+            keepPriorKeyCountMax: 0
       cephConfig:
         global:
           bdev_enable_discard: "true"
@@ -170,17 +169,6 @@ spec:
           osd_deep_scrub_randomize_ratio: "0.50"
           osd_scrub_interval_randomize_ratio: "0.50"
       healthCheck:
-        # These checks are expected while Talos' kernel RBD client still requires
-        # the legacy AES cipher. Keep all unrelated Ceph health warnings visible.
-        muteHealthWarning:
-          AUTH_EMERGENCY_CIPHERS_SET:
-            policy: mute
-          AUTH_INSECURE_CLIENT_KEY_TYPE:
-            policy: mute
-          AUTH_INSECURE_KEYS_ALLOWED:
-            policy: mute
-          AUTH_INSECURE_KEYS_CREATABLE:
-            policy: mute
         livenessProbe:
           mon:
             probe:

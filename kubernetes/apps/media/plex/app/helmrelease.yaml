@@ -180,7 +180,7 @@ spec:
         controller: plex
         type: LoadBalancer
         annotations:
-          io.cilium/lb-ipam-ips: "${IPAM_IP_PLEX}"
+          lbipam.cilium.io/ips: "${IPAM_IP_PLEX}"
         ports:
           http:
             port: *plexPort

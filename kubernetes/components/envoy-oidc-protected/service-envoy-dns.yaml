@@ -4,8 +4,8 @@ kind: Service
 metadata:
   name: "${APP}-envoy-dns"
   annotations:
-    external-dns.alpha.kubernetes.io/hostname: "${ENVOY_SUBDOMAIN:-${APP}}.${HOME_DOMAIN}"
-    external-dns.alpha.kubernetes.io/target: "${IPAM_IP_ENVOY_INTERNAL}"
+    external-dns.kubernetes.io/hostname: "${ENVOY_SUBDOMAIN:-${APP}}.${HOME_DOMAIN}"
+    external-dns.kubernetes.io/target: "${IPAM_IP_ENVOY_INTERNAL}"
 spec:
   type: ExternalName
   externalName: envoy-internal.network.svc.cluster.local

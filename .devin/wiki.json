@@ -125,7 +125,7 @@
       "parent": "Networking",
       "page_notes": [
         {
-          "content": "Cilium in kube-system/cilium/: app/ (helmrelease, helm-values), config/ (l2announcementpolicy, loadbalancerippool, localredirectpolicy, peeringpolicy). CNI mode: none in Talos (Cilium takes over). CiliumLoadBalancerIPPool defines 10.100.47.200-250. Services request IPs via io.cilium/lb-ipam-ips annotation. Hubble UI for observability. Kyverno policies for pod security in kubernetes/apps/kyverno/kyverno/policies/."
+          "content": "Cilium in kube-system/cilium/: app/ (helmrelease, helm-values), config/ (l2announcementpolicy, loadbalancerippool, localredirectpolicy, peeringpolicy). CNI mode: none in Talos (Cilium takes over). CiliumLoadBalancerIPPool defines 10.100.47.200-250. Services request IPs via lbipam.cilium.io/ips annotation. Hubble UI for observability. Kyverno policies for pod security in kubernetes/apps/kyverno/kyverno/policies/."
         }
       ]
     },

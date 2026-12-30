@@ -474,5 +474,13 @@ grep -Fq 'forward ${HOME_DOMAIN} ${IPAM_IP_GATEWAY}' <<< "$coredns_flux_corefile
   echo 'FAIL CoreDNS Flux Corefile lost split-horizon forward override' >&2
   exit 1
 }
+coredns_flux_priority=$(yq -r 'select(.kind == "Deployment" and .metadata.name == "coredns") | .spec.template.spec.priorityClassName // ""' "${tmpdir}/coredns-flux.yaml")
+assert_eq 'system-cluster-critical' "$coredns_flux_priority" 'CoreDNS Deployment must keep priorityClassName: system-cluster-critical'
+for expected_directive in 'pods verified' 'autopath @kubernetes' 'prefetch 20' 'serve_stale' 'servfail 0'; do
+  grep -Fq "$expected_directive" <<< "$coredns_flux_corefile" || {
+    printf 'FAIL CoreDNS Flux Corefile missing required directive: %s\n' "$expected_directive" >&2
+    exit 1
+  }
+done
 
 printf 'ok: validation fixtures passed\n'

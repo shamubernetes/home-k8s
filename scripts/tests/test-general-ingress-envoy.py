@@ -251,6 +251,78 @@ def validate_envoy_trust_boundaries() -> None:
         raise AssertionError(
             f"ClientTrafficPolicy/envoy-external must scope xForwardedFor.trustedCIDRs to CLUSTER_INTERNAL_CIDR, got {ext_xff}"
         )
+    expected_keepalive = {"idleTime": "60s", "interval": "10s", "probes": 3}
+    for name, doc in ctps.items():
+        spec = doc.get("spec") or {}
+        if spec.get("http3") != {}:
+            raise AssertionError(f"ClientTrafficPolicy/{name} must enable http3: {{}}, got {spec.get('http3')!r}")
+        if (spec.get("http2") or {}).get("onInvalidMessage") != "TerminateStream":
+            raise AssertionError(
+                f"ClientTrafficPolicy/{name} must set http2.onInvalidMessage=TerminateStream, got {spec.get('http2')!r}"
+            )
+        if spec.get("tcpKeepalive") != expected_keepalive:
+            raise AssertionError(
+                f"ClientTrafficPolicy/{name} must set explicit tcpKeepalive={expected_keepalive}, got {spec.get('tcpKeepalive')!r}"
+            )
+        if ((spec.get("timeout") or {}).get("http") or {}).get("idleTimeout") != "600s":
+            raise AssertionError(
+                f"ClientTrafficPolicy/{name} must set timeout.http.idleTimeout=600s, got {spec.get('timeout')!r}"
+            )
+
+    btp = next(
+        (
+            doc
+            for doc in envoy_docs
+            if doc.get("kind") == "BackendTrafficPolicy" and doc.get("metadata", {}).get("name") == "envoy"
+        ),
+        None,
+    )
+    if btp is None:
+        raise AssertionError("envoy-gateway/config must define BackendTrafficPolicy/envoy")
+    btp_spec = btp.get("spec") or {}
+    triggers = ((btp_spec.get("retry") or {}).get("retryOn") or {}).get("triggers")
+    if triggers != ["reset-before-request"]:
+        raise AssertionError(
+            f"BackendTrafficPolicy/envoy must retry only on reset-before-request, got {triggers!r}"
+        )
+    if btp_spec.get("tcpKeepalive") != expected_keepalive:
+        raise AssertionError(
+            f"BackendTrafficPolicy/envoy must set explicit tcpKeepalive={expected_keepalive}, got {btp_spec.get('tcpKeepalive')!r}"
+        )
+    btp_http_timeout = (btp_spec.get("timeout") or {}).get("http") or {}
+    if btp_http_timeout.get("connectionIdleTimeout") != "4s" or btp_http_timeout.get("requestTimeout") != "120s":
+        raise AssertionError(
+            f"BackendTrafficPolicy/envoy must set connectionIdleTimeout=4s and requestTimeout=120s, got {btp_http_timeout!r}"
+        )
+    compressor_types = [entry.get("type") for entry in (btp_spec.get("compressor") or [])]
+    if compressor_types != ["Zstd", "Brotli", "Gzip"]:
+        raise AssertionError(
+            f"BackendTrafficPolicy/envoy must configure Zstd/Brotli/Gzip compressors, got {compressor_types!r}"
+        )
+
+    envoy_proxy = next(
+        (
+            doc
+            for doc in envoy_docs
+            if doc.get("kind") == "EnvoyProxy" and doc.get("metadata", {}).get("name") == "envoy"
+        ),
+        None,
+    )
+    if envoy_proxy is None:
+        raise AssertionError("envoy-gateway/config must define EnvoyProxy/envoy")
+    proxy_spec = envoy_proxy.get("spec") or {}
+    envoy_service = (((proxy_spec.get("provider") or {}).get("kubernetes") or {}).get("envoyService")) or {}
+    if envoy_service.get("allocateLoadBalancerNodePorts") is not False:
+        raise AssertionError(
+            f"EnvoyProxy/envoy must disable allocateLoadBalancerNodePorts, got {envoy_service!r}"
+        )
+    prom_compression = (((proxy_spec.get("telemetry") or {}).get("metrics") or {}).get("prometheus") or {}).get(
+        "compression"
+    ) or {}
+    if prom_compression.get("type") != "Zstd":
+        raise AssertionError(
+            f"EnvoyProxy/envoy must enable Zstd compression for Prometheus metrics, got {prom_compression!r}"
+        )
 
     envoy_ext_nps = [
         doc

@@ -20,11 +20,11 @@ spec:
       metrics:
         enabled:
         - dns:query
-        - drop
-        - tcp
-        - flow
+        - drop:labelsContext=source_namespace,destination_namespace;sourceContext=app|reserved-identity;destinationContext=app|reserved-identity
+        - tcp:labelsContext=source_namespace,destination_namespace;sourceContext=app|reserved-identity;destinationContext=app|reserved-identity
+        - flow:labelsContext=source_namespace,destination_namespace;sourceContext=app|reserved-identity;destinationContext=app|reserved-identity
         - port-distribution
-        - icmp
+        - icmp:labelsContext=source_namespace,destination_namespace;sourceContext=app|reserved-identity;destinationContext=app|reserved-identity
         - http
         serviceMonitor:
           enabled: true

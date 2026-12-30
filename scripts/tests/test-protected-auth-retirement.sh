@@ -25,7 +25,7 @@ for manifest in "${protected_helmreleases[@]}"; do
   if yq -e '.spec.values.ingress != null' "$manifest" >/dev/null 2>&1; then
     ((rollback_count += 1))
     yq -e '
-      .spec.values.ingress.app.annotations."external-dns.alpha.kubernetes.io/controller" == "ignore" and
+      .spec.values.ingress.app.annotations."external-dns.kubernetes.io/controller" == "ignore" and
       .spec.values.ingress.app.annotations."nginx.ingress.kubernetes.io/auth-url" == "http://oauth2-proxy.arrs.svc.cluster.local:4180/oauth2/auth"
     ' "$manifest" >/dev/null
   fi

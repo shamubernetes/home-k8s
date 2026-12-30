@@ -136,6 +136,18 @@ spec:
             env:
               NEXT_PUBLIC_DEPLOYMENT_URL: https://convex-api.${HOME_DOMAIN}
               NEXT_PUBLIC_LOAD_MONACO_INTERNALLY: "true"
+            probes:
+              liveness: &dashboardProbes
+                enabled: true
+                custom: true
+                spec:
+                  httpGet:
+                    path: /
+                    port: &dashboardPort 6791
+                  periodSeconds: 10
+                  timeoutSeconds: 5
+                  failureThreshold: 5
+              readiness: *dashboardProbes
             securityContext:
               allowPrivilegeEscalation: false
               readOnlyRootFilesystem: true
@@ -164,7 +176,7 @@ spec:
         controller: dashboard
         ports:
           http:
-            port: 6791
+            port: *dashboardPort
     persistence:
       data:
         type: persistentVolumeClaim

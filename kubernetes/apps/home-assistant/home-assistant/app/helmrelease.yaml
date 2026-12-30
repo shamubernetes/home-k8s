@@ -4,7 +4,8 @@ kind: HelmRelease
 metadata:
   name: &app home-assistant
 spec:
-  timeout: 10m
+  # Covers the 5m termination grace, the init containers and the 10m startup budget.
+  timeout: 20m
   chartRef:
     kind: OCIRepository
     name: home-assistant
@@ -201,6 +202,34 @@ spec:
             envFrom:
             - secretRef:
                 name: home-assistant-secret
+            probes:
+              # Slow to fail: a restart takes the house offline.
+              liveness:
+                enabled: true
+                custom: true
+                spec:
+                  httpGet: &healthCheck
+                    path: /manifest.json
+                    port: &port 8123
+                  periodSeconds: 30
+                  timeoutSeconds: 10
+                  failureThreshold: 5
+              readiness:
+                enabled: true
+                custom: true
+                spec:
+                  httpGet: *healthCheck
+                  periodSeconds: 10
+                  timeoutSeconds: 5
+                  failureThreshold: 3
+              startup:
+                enabled: true
+                custom: true
+                spec:
+                  httpGet: *healthCheck
+                  periodSeconds: 5
+                  timeoutSeconds: 5
+                  failureThreshold: 120
             securityContext:
               allowPrivilegeEscalation: false
               readOnlyRootFilesystem: true
@@ -257,7 +286,7 @@ spec:
         controller: home-assistant
         ports:
           http:
-            port: 8123
+            port: *port
     persistence:
       config:
         existingClaim: home-assistant

@@ -95,7 +95,16 @@ def load_script_module(name: str, path: Path | str) -> types.ModuleType:
     if spec is None or spec.loader is None:
         raise RuntimeError(f"Unable to load Python module {name!r} from {script_path}")
     module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    previous = sys.modules.get(name)
+    sys.modules[name] = module
+    try:
+        spec.loader.exec_module(module)
+    except BaseException:
+        if previous is None:
+            sys.modules.pop(name, None)
+        else:
+            sys.modules[name] = previous
+        raise
     return module
 
 

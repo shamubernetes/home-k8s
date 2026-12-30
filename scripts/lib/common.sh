@@ -27,6 +27,19 @@ bounded_kubectl() {
   run_with_timeout "${KUBECTL_TIMEOUT:-120s}" kubectl "$@"
 }
 
+# Block until fewer than LIMIT background jobs of this shell are running. Bash
+# before 4.3 has no wait -n and drains the whole batch instead.
+wait_for_job_slot() {
+  local limit=$1
+  while (( $(jobs -rp | wc -l) >= limit )); do
+    if (( BASH_VERSINFO[0] > 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] >= 3) )); then
+      wait -n || true
+    else
+      wait
+    fi
+  done
+}
+
 _RETRY_ATOMIC_TMP=""
 _cleanup_retry_atomic_tmp() {
   if [[ -n ${_RETRY_ATOMIC_TMP:-} ]]; then
@@ -163,7 +176,7 @@ discover_helmrelease_app_dirs() {
   local output=$2
   local work_root=${3:-}
   local own_tmpdir=false
-  local tmpdir yaml_files apps_unsorted names file grep_rc
+  local tmpdir yaml_files matches grep_rc
 
   need git yq
   if [[ -n $work_root ]]; then
@@ -174,9 +187,7 @@ discover_helmrelease_app_dirs() {
   fi
 
   yaml_files="${tmpdir}/yaml-files"
-  apps_unsorted="${tmpdir}/apps-unsorted"
-  names="${tmpdir}/names"
-  : > "$apps_unsorted"
+  matches="${tmpdir}/matches"
 
   if (cd "$repo_root" && git grep -l -E \
     '^[[:space:]]*kind:[[:space:]]*HelmRelease[[:space:]]*(#.*)?$' -- \
@@ -199,23 +210,14 @@ discover_helmrelease_app_dirs() {
   # Prefilter by an exact kind line so Helm template source containing unrelated
   # templating is not parsed as Kubernetes YAML. Candidate resources themselves
   # are then parsed by kind, independent of their filename.
-  while IFS= read -r file; do
-    if ! yq '.' "${repo_root}/${file}" >/dev/null; then
-      printf 'failed to parse tracked Kubernetes YAML while discovering HelmReleases: %s\n' "$file" >&2
-      [[ $own_tmpdir == true ]] && rm -rf "$tmpdir"
-      return 1
-    fi
-    if ! yq -r -N 'select(.kind == "HelmRelease") | .metadata.name' "${repo_root}/${file}" > "$names"; then
-      printf 'failed to inspect HelmRelease metadata while discovering HelmReleases: %s\n' "$file" >&2
-      [[ $own_tmpdir == true ]] && rm -rf "$tmpdir"
-      return 1
-    fi
-    if [[ -s $names ]]; then
-      dirname "$file" >> "$apps_unsorted"
-    fi
-  done < "$yaml_files"
+  if ! (cd "$repo_root" && tr '\n' '\0' < "$yaml_files" \
+    | xargs -0 yq -r -N 'select(.kind == "HelmRelease") | filename') > "$matches"; then
+    [[ $own_tmpdir == true ]] && rm -rf "$tmpdir"
+    echo 'failed to parse tracked Kubernetes YAML while discovering HelmReleases' >&2
+    return 1
+  fi
 
-  sort -u "$apps_unsorted" | sed 's#^kubernetes/apps/##' > "$output"
+  sed -e 's#^kubernetes/apps/##' -e 's#/[^/]*$##' "$matches" | sort -u > "$output"
   [[ $own_tmpdir == true ]] && rm -rf "$tmpdir"
   if [[ ! -s $output ]]; then
     echo 'no tracked HelmRelease resources found' >&2

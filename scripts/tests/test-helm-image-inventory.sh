@@ -5,7 +5,8 @@ repo_root=$(git rev-parse --show-toplevel)
 tmpdir=$(mktemp -d)
 trap 'rm -rf "$tmpdir"' EXIT
 repo="${tmpdir}/repo"
-mkdir -p "${repo}/scripts" "${repo}/kubernetes/apps/test/alt/app"
+mkdir -p "${repo}/scripts" "${repo}/kubernetes/apps/test/alt/app" \
+  "${repo}/kubernetes/flux/repositories/helm"
 cp "${repo_root}/scripts/check-helmrelease-images" "${repo}/scripts/check-helmrelease-images"
 cp -R "${repo_root}/scripts/lib" "${repo}/scripts/lib"
 
@@ -14,6 +15,18 @@ apiVersion: helm.toolkit.fluxcd.io/v2
 kind: HelmRelease
 metadata:
   name: alternate-filename
+YAML
+cat > "${repo}/kubernetes/flux/repositories/helm/kustomization.yaml" <<'YAML'
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+- example.yaml
+YAML
+cat > "${repo}/kubernetes/flux/repositories/helm/example.yaml" <<'YAML'
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: HelmRepository
+metadata:
+  name: example
 YAML
 cat > "${repo}/scripts/helm-image-pin-baseline.txt" <<'TXT'
 # app-directory<TAB>rendered-image
@@ -26,6 +39,7 @@ cat > "${repo}/scripts/validate-app" <<'SH'
 #!/usr/bin/env bash
 set -euo pipefail
 printf '%s\n' "${2:-}" >> "${VALIDATE_CALLS}"
+grep -Fqx 'kind: HelmRepository' "${HELM_SOURCES_FILE:?no pre-rendered HelmRepositories}"
 case "${VALIDATE_MODE}" in
   expected)
     echo 'expected external value is unavailable' >&2
@@ -44,15 +58,16 @@ case "${VALIDATE_MODE}" in
   success)
     exit 0
     ;;
-  concurrent)
-    marker=${2//\//_}
-    touch "${VALIDATE_SYNC}/${marker}"
-    for _ in {1..100}; do
-      markers=("${VALIDATE_SYNC}"/*)
-      (( ${#markers[@]} >= 2 )) && exit 0
+  slow-first)
+    # The first app holds its worker until the last one starts, which a batch
+    # that waits for every worker never does.
+    touch "${VALIDATE_SYNC}/${2//\//_}"
+    [[ $2 == test/alt/app ]] || exit 0
+    for _ in {1..500}; do
+      [[ -e ${VALIDATE_SYNC}/test_third_app ]] && exit 0
       sleep 0.02
     done
-    echo 'validators did not overlap' >&2
+    echo 'the last validator never started beside the first' >&2
     exit 1
     ;;
   *)
@@ -131,9 +146,12 @@ cat > "${repo}/scripts/helm-image-validation-skips.txt" <<'TXT'
 # app-directory<TAB>expected diagnostic substring<TAB>reason
 TXT
 
-mkdir -p "${repo}/kubernetes/apps/test/second/app" "${repo}/kubernetes/apps/test/non-hr/app" "${tmpdir}/sync"
-cp "${repo}/kubernetes/apps/test/alt/app/custom-release.yaml" \
-  "${repo}/kubernetes/apps/test/second/app/custom-release.yaml"
+mkdir -p "${repo}/kubernetes/apps/test/non-hr/app" "${tmpdir}/sync"
+for name in second third; do
+  mkdir -p "${repo}/kubernetes/apps/test/${name}/app"
+  cp "${repo}/kubernetes/apps/test/alt/app/custom-release.yaml" \
+    "${repo}/kubernetes/apps/test/${name}/app/custom-release.yaml"
+done
 # A ConfigMap containing a literal "kind: HelmRelease" line inside data must not
 # be counted as a HelmRelease app by either check-helmrelease-images or plan-helm-image-shards.
 cat > "${repo}/kubernetes/apps/test/non-hr/app/configmap.yaml" <<'YAML'
@@ -145,10 +163,10 @@ data:
   sample.yaml: |
     kind: HelmRelease
 YAML
-git -C "$repo" add kubernetes/apps/test/second/app/custom-release.yaml kubernetes/apps/test/non-hr/app/configmap.yaml
+git -C "$repo" add kubernetes/apps/test
 (
   cd "$repo"
-  HELM_IMAGE_JOBS=2 VALIDATE_CALLS="$calls" VALIDATE_MODE=concurrent \
+  HELM_IMAGE_JOBS=2 VALIDATE_CALLS="$calls" VALIDATE_MODE=slow-first \
     VALIDATE_SYNC="${tmpdir}/sync" scripts/check-helmrelease-images >/dev/null
 )
 
@@ -183,9 +201,9 @@ discovered_matrix=$(
   cd "$repo"
   "${repo_root}/scripts/plan-helm-image-shards"
 )
-if ! jq -e '.include | length == 1 and .[0].size == 2' \
+if ! jq -e '.include | length == 1 and .[0].size == 3' \
   <<< "$discovered_matrix" >/dev/null; then
-  echo 'discovery mode did not count the two fixture applications' >&2
+  echo 'discovery mode did not count the three fixture applications' >&2
   exit 1
 fi
 
@@ -235,8 +253,39 @@ for shard in 0 1; do
   )
 done
 sort -u "$calls" > "${tmpdir}/sharded-calls"
-printf '%s\n' test/alt/app test/second/app > "${tmpdir}/expected-sharded-calls"
+printf '%s\n' test/alt/app test/second/app test/third/app > "${tmpdir}/expected-sharded-calls"
 diff -u "${tmpdir}/expected-sharded-calls" "${tmpdir}/sharded-calls"
+
+# Changed-app lists select HelmReleases at or below each path from both inputs
+# and skip paths without one.
+printf '%s\n' kubernetes/apps/test/third/ test/sec test/non-hr > "${tmpdir}/changed-apps"
+: > "$calls"
+(
+  cd "$repo"
+  HELM_IMAGE_APPS_FILE="${tmpdir}/changed-apps" VALIDATE_CALLS="$calls" VALIDATE_MODE=success \
+    scripts/check-helmrelease-images test/alt/app >/dev/null
+)
+sort "$calls" > "${tmpdir}/filtered-calls"
+printf '%s\n' test/alt/app test/third/app > "${tmpdir}/expected-filtered-calls"
+diff -u "${tmpdir}/expected-filtered-calls" "${tmpdir}/filtered-calls"
+
+: > "$calls"
+(
+  cd "$repo"
+  VALIDATE_CALLS="$calls" VALIDATE_MODE=unrelated scripts/check-helmrelease-images test/non-hr >/dev/null
+)
+[[ ! -s $calls ]] || {
+  echo 'an app list without a HelmRelease still rendered applications' >&2
+  exit 1
+}
+if (
+  cd "$repo"
+  HELM_IMAGE_APPS_FILE="${tmpdir}/absent" VALIDATE_CALLS="$calls" VALIDATE_MODE=success \
+    scripts/check-helmrelease-images >/dev/null 2>&1
+); then
+  echo 'a missing HELM_IMAGE_APPS_FILE was accepted' >&2
+  exit 1
+fi
 
 override_err="${tmpdir}/override.err"
 assert_override_rejected() {

@@ -1,11 +1,44 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+usage() {
+  cat <<'USAGE'
+Usage: scripts/check-helmrelease-images [app ...]
+
+Renders every tracked HelmRelease directory offline and compares its unpinned
+images with scripts/helm-image-pin-baseline.txt.
+
+Apps limit the run to HelmReleases at or below those paths, for example
+"media/plex" or "kubernetes/apps/media/plex/app". HELM_IMAGE_APPS_FILE names a
+file with one such path per line. Paths without a HelmRelease are ignored, so a
+list of changed apps can be passed as is.
+
+HELM_IMAGE_JOBS bounds concurrent renders. HELM_IMAGE_SHARD_COUNT and
+HELM_IMAGE_SHARD_INDEX split the selected apps.
+USAGE
+}
+
+if [[ ${1:-} == '-h' || ${1:-} == '--help' ]]; then
+  usage
+  exit 0
+fi
+
 script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 # shellcheck source=scripts/lib/common.sh
 source "${script_dir}/lib/common.sh"
 
-need git python3 yq
+need git kubectl python3 timeout yq
+
+app_filter=("$@")
+if [[ -n ${HELM_IMAGE_APPS_FILE:-} ]]; then
+  [[ -r $HELM_IMAGE_APPS_FILE ]] || {
+    printf 'HELM_IMAGE_APPS_FILE is not readable: %s\n' "$HELM_IMAGE_APPS_FILE" >&2
+    exit 1
+  }
+  while IFS= read -r app || [[ -n $app ]]; do
+    [[ -n $app ]] && app_filter+=("$app")
+  done < "$HELM_IMAGE_APPS_FILE"
+fi
 
 repo_root=$(git rev-parse --show-toplevel)
 cd "$repo_root"
@@ -22,12 +55,33 @@ done
 tmpdir=$(mktemp -d)
 trap 'rm -rf "$tmpdir"' EXIT
 all_apps="${tmpdir}/all-apps"
+selected_apps="${tmpdir}/selected-apps"
 apps="${tmpdir}/apps"
 actual="${tmpdir}/actual"
 expected="${tmpdir}/expected"
 : > "$actual"
 
 discover_helmrelease_app_dirs "$repo_root" "$all_apps" "$tmpdir"
+
+if (( $# > 0 )) || [[ -n ${HELM_IMAGE_APPS_FILE:-} ]]; then
+  while IFS= read -r app; do
+    for wanted in ${app_filter[@]+"${app_filter[@]}"}; do
+      wanted=${wanted#./}
+      wanted=${wanted#kubernetes/apps/}
+      wanted=${wanted%/}
+      if [[ $app == "$wanted" || $app == "$wanted"/* ]]; then
+        printf '%s\n' "$app"
+        break
+      fi
+    done
+  done < "$all_apps" > "$selected_apps"
+  if [[ ! -s $selected_apps ]]; then
+    printf 'ok: none of the requested apps contain a HelmRelease\n'
+    exit 0
+  fi
+else
+  selected_apps=$all_apps
+fi
 
 shard_count=${HELM_IMAGE_SHARD_COUNT:-1}
 shard_index=${HELM_IMAGE_SHARD_INDEX:-0}
@@ -39,13 +93,13 @@ shard_index=${HELM_IMAGE_SHARD_INDEX:-0}
   printf 'HELM_IMAGE_SHARD_INDEX %s is outside shard count %s\n' "$shard_index" "$shard_count" >&2
   exit 1
 }
-app_count=$(awk 'END { print NR }' "$all_apps")
+app_count=$(awk 'END { print NR }' "$selected_apps")
 (( shard_count <= app_count )) || {
   printf 'HELM_IMAGE_SHARD_COUNT %s exceeds discovered application count %s\n' "$shard_count" "$app_count" >&2
   exit 1
 }
 awk -v count="$shard_count" -v shard="$shard_index" \
-  '((NR - 1) % count) == shard' "$all_apps" > "$apps"
+  '((NR - 1) % count) == shard' "$selected_apps" > "$apps"
 
 python3 "${script_dir}/lib/check_helmrelease_image_overrides.py" \
   --repo-root "$repo_root" --apps-file "$apps"
@@ -92,6 +146,11 @@ workers=${HELM_IMAGE_JOBS:-12}
   exit 1
 }
 
+if [[ -z ${HELM_SOURCES_FILE:-} ]]; then
+  export HELM_SOURCES_FILE="${tmpdir}/helm-sources.yaml"
+  render_flux_helm_repos "$repo_root" "$HELM_SOURCES_FILE"
+fi
+
 run_validation() {
   local app=$1 index=$2 rc
   if scripts/validate-app --offline "$app" > "${tmpdir}/validate-${index}.log" 2>&1; then
@@ -105,11 +164,9 @@ run_validation() {
 index=0
 while IFS= read -r app; do
   [[ -n $app ]] || continue
+  wait_for_job_slot "$workers"
   run_validation "$app" "$index" &
   index=$((index + 1))
-  if (( index % workers == 0 )); then
-    wait
-  fi
 done < "$apps"
 wait
 

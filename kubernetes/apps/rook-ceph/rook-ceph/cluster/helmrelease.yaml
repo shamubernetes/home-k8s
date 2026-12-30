@@ -25,7 +25,7 @@ spec:
             template:
               metadata:
                 annotations:
-                  rook.home.arpa/cephx-key-generation: "2"
+                  rook.home.arpa/cephx-key-generation: "5"
   dependsOn:
   - name: rook-ceph-operator
     namespace: rook-ceph
@@ -132,23 +132,22 @@ spec:
     cephClusterSpec:
       security:
         cephx:
-          # Kernel RBD clients still require AES keys. Keep only CSI identities on
-          # AES while service daemons and the userspace mirror use AES256K.
+          # Keep legacy aes allowed during Stage 1 while existing kernel-RBD mounts
+          # transition from csi-rbd-node.3 to the new AES256K csi-rbd-node.4 key.
           allowedCiphers:
           - aes256k
           - aes
           daemon:
             keyRotationPolicy: KeyGeneration
-            keyGeneration: 4
-            keyType: aes256k
+            keyGeneration: 5
           rbdMirrorPeer:
             keyRotationPolicy: KeyGeneration
             keyGeneration: 4
             keyType: aes256k
           csi:
             keyRotationPolicy: KeyGeneration
-            keyGeneration: 3
-            keyType: aes
+            keyGeneration: 4
+            keyType: aes256k
             keepPriorKeyCountMax: 1
       cephConfig:
         global:

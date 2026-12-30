@@ -1,0 +1,18 @@
+# Known persistent hardware baseline: SATA interface speed on k8s-rhea sda
+# negotiates below reported max link speed. Scoped strictly to this exact
+# alert, node, and device.
+apiVersion: observability.giantswarm.io/v1alpha2
+kind: Silence
+metadata:
+  name: smart-device-interface-slow-k8s-rhea-sda
+spec:
+  matchers:
+  - name: alertname
+    value: SmartDeviceInterfaceSlow
+    matchType: "="
+  - name: kubernetes_node
+    value: k8s-rhea
+    matchType: "="
+  - name: device
+    value: sda
+    matchType: "="

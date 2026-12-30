@@ -75,6 +75,7 @@ spec:
     persistence:
       cache:
         type: emptyDir
+        sizeLimit: 2Gi
       config:
         existingClaim: *app
       data:

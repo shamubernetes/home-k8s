@@ -166,6 +166,7 @@ spec:
       tmp:
         type: emptyDir
         medium: Memory
+        sizeLimit: 64Mi
         advancedMounts:
           mosquitto:
             initialize-dynamic-security:

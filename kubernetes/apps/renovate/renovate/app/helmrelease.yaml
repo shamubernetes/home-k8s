@@ -97,3 +97,4 @@ spec:
       tmp:
         enabled: true
         type: emptyDir
+        sizeLimit: 2Gi

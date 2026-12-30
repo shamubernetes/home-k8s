@@ -188,12 +188,15 @@ spec:
           subPath: .plex-previews
       logs:
         type: emptyDir
+        sizeLimit: 512Mi
         globalMounts:
         - path: /config/Library/Application Support/Plex Media Server/Logs
       tmp:
         type: emptyDir
+        sizeLimit: 512Mi
       transcode:
         type: emptyDir
+        sizeLimit: 8Gi
       media:
         type: nfs
         server: "${IPAM_IP_NFS}"

@@ -9,5 +9,13 @@
         "{\"releases\": [items.{\"version\": $string(revision)}]}"
       ],
     },
+    "talos-factory": {
+      "description": "Talos Image Factory",
+      "defaultRegistryUrlTemplate": "https://factory.talos.dev/versions",
+      "format": "json",
+      "transformTemplates": [
+        "{\"releases\": [$.{\"version\": $}], \"sourceUrl\": \"https://github.com/siderolabs/talos\"}"
+      ],
+    },
   },
 }

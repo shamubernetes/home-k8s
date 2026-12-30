@@ -80,7 +80,7 @@
       "addLabels": ["renovate/helm"]
     },
     {
-      "matchDatasources": ["github-releases", "github-tags"],
+      "matchDatasources": ["github-releases", "github-tags", "custom.talos-factory"],
       "addLabels": ["renovate/gh-r"]
     },
     {

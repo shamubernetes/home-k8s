@@ -1873,6 +1873,83 @@ sys.exit(int(os.environ["FAKE_TAUTULLI_EXIT"]))
                 self.assertIn("has(status.phase)", restore_expr)
                 self.assertIn("!(status.phase in ['Resolving', 'Restoring'])", restore_expr)
 
+    def test_tuppr_observability_and_native_silences_contract(self) -> None:
+        hr = load_yaml(self.repo / "kubernetes/apps/system-upgrade/tuppr/app/helmrelease.yaml")
+        values = hr["spec"]["values"]
+        monitoring = values.get("monitoring") or {}
+        prom_rule = monitoring.get("prometheusRule") or {}
+        dashboards = monitoring.get("dashboards") or {}
+        silences_cfg = values.get("silences") or {}
+
+        self.assertIs(prom_rule.get("enabled"), True, "tuppr PrometheusRule must be enabled")
+        self.assertEqual(
+            (prom_rule.get("additionalRuleLabels") or {}).get("alertgroup"),
+            "tuppr",
+            "tuppr PrometheusRule alerts must carry alertgroup=tuppr so native silences exclude them",
+        )
+        self.assertIs(dashboards.get("enabled"), True, "tuppr Grafana dashboard must be enabled")
+        self.assertIs(silences_cfg.get("enabled"), True, "tuppr native Alertmanager silences must be enabled")
+        self.assertEqual(
+            (silences_cfg.get("alertmanager") or {}).get("address"),
+            "http://alertmanager-operated.observability.svc.cluster.local.:9093",
+            "tuppr Alertmanager address must target alertmanager-operated in observability",
+        )
+
+        talos_upgrade = load_yaml(self.repo / "kubernetes/apps/system-upgrade/tuppr/upgrades/talosupgrade.yaml")
+        k8s_upgrade = load_yaml(self.repo / "kubernetes/apps/system-upgrade/tuppr/upgrades/kubernetesupgrade.yaml")
+        self.assertNotIn("silences", k8s_upgrade["spec"], "KubernetesUpgrade CRD does not define spec.silences")
+
+        silences = talos_upgrade["spec"].get("silences") or []
+        self.assertGreaterEqual(len(silences), 1, "TalosUpgrade must define spec.silences")
+
+        def alert_silenced(labels: dict[str, str]) -> bool:
+            for silence in silences:
+                matchers = silence.get("matchers") or []
+                if not matchers:
+                    continue
+                matched = True
+                for matcher in matchers:
+                    actual = labels.get(matcher["name"], "")
+                    op = matcher.get("matchType", "=")
+                    pattern = matcher["value"]
+                    if op == "=":
+                        ok = actual == pattern
+                    elif op == "!=":
+                        ok = actual != pattern
+                    elif op == "=~":
+                        ok = re.fullmatch(pattern, actual) is not None
+                    elif op == "!~":
+                        ok = re.fullmatch(pattern, actual) is None
+                    else:
+                        self.fail(f"unsupported matchType {op!r}")
+                    if not ok:
+                        matched = False
+                        break
+                if matched:
+                    return True
+            return False
+
+        for labels in (
+            {"alertname": "KubeNodeUnreachable", "severity": "warning"},
+            {"alertname": "CephMonDown", "severity": "critical"},
+        ):
+            with self.subTest(silenced=labels["alertname"]):
+                self.assertTrue(alert_silenced(labels), f"{labels} must be silenced during Talos upgrades")
+
+        for labels in (
+            {"alertname": "Watchdog", "severity": "none"},
+            {"alertname": "InfoInhibitor", "severity": "info"},
+            {"alertname": "TalosUpgradeFailed", "alertgroup": "tuppr", "severity": "critical"},
+            {"alertname": "TupprUpgradeBlocked", "alertgroup": "tuppr.blocked", "severity": "warning"},
+            {"alertname": "KopiurSnapshotFailed", "severity": "warning"},
+            {"alertname": "KopiurRestoreFailed", "severity": "critical"},
+            {"alertname": "KubeJobFailed", "severity": "warning"},
+            {"alertname": "KubeJobNotCompleted", "severity": "warning"},
+            {"alertname": "LongRunningTransaction", "application_name": "barman_cloud_backup", "severity": "warning"},
+        ):
+            with self.subTest(preserved=labels["alertname"]):
+                self.assertFalse(alert_silenced(labels), f"{labels} must remain unsilenced during Talos upgrades")
+
     def test_meta_flux_diff_uses_random_github_output_delimiter(self) -> None:
         workflow_path = self.repo / ".github/workflows/meta-flux-diff.yaml"
         workflow = json.loads(

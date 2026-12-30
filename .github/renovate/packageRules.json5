@@ -394,7 +394,7 @@
         "siderolabs/talos",
         "ghcr.io/siderolabs/talosctl"
       ],
-      "matchDatasources": ["docker", "github-releases"],
+      "matchDatasources": ["docker", "github-releases", "custom.talos-factory"],
       "semanticCommitScope": "group",
       "group": {
         "commitMessageTopic": "{{{groupName}}}"

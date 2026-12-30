@@ -6,12 +6,33 @@ metadata:
 spec:
   parallelism: 1
   talos:
-    # renovate: datasource=github-releases depName=siderolabs/talos
+    # renovate: datasource=custom.talos-factory depName=siderolabs/talos
     version: v1.14.9
   policy:
     placement: hard
     rebootMode: powercycle
     waitForVolumeDetach: true
+  silences:
+  - matchers:
+    - name: alertname
+      value: .+
+      matchType: "=~"
+    - name: alertname
+      value: Watchdog
+      matchType: "!="
+    - name: alertname
+      value: InfoInhibitor
+      matchType: "!="
+    - name: alertgroup
+      value: tuppr.*
+      matchType: "!~"
+    - name: alertname
+      value: Kopiur.+|KubeJobFailed|KubeJobNotCompleted
+      matchType: "!~"
+    - name: application_name
+      value: barman_cloud_backup
+      matchType: "!~"
+    maxDuration: 4h
   healthChecks:
   # VolSync is retired. Guard all active Kopiur data operations, including
   # hook Jobs whose Snapshot has not entered its running phase yet.

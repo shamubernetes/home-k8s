@@ -25,6 +25,10 @@ machine:
           - rshared
           - rw
     extraConfig:
+      crashLoopBackOff:
+        maxContainerRestartPeriod: 60s
+      maxParallelImagePulls: 3
+      serializeImagePulls: false
       imageGCHighThresholdPercent: 55
       imageGCLowThresholdPercent: 50
       imageMinimumGCAge: 2m
@@ -74,9 +78,6 @@ machine:
     vm.max_map_count: "262144" # Elasticsearch
   features:
     diskQuotaSupport: true
-    kubePrism:
-      enabled: true
-      port: 7445
   nodeLabels:
     topology.kubernetes.io/region: main
     topology.kubernetes.io/zone: b
@@ -107,6 +108,21 @@ hostDNS:
 apiVersion: v1alpha1
 kind: FilesystemTrimConfig
 interval: 168h0m0s
+---
+apiVersion: v1alpha1
+kind: FilesystemScrubConfig
+interval: 168h0m0s
+---
+# Verified /dev/watchdog0 (iTCO_wdt) on all 5 cluster nodes.
+apiVersion: v1alpha1
+kind: WatchdogTimerConfig
+device: /dev/watchdog0
+timeout: 5m
+---
+# Enable readinessCheck: true after upgrading Talos past v1.14.9 (field added in v1.15).
+apiVersion: v1alpha1
+kind: KubePrismConfig
+port: 7445
 ---
 apiVersion: v1alpha1
 kind: KubeNetworkConfig

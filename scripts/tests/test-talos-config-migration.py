@@ -653,6 +653,63 @@ class RepositoryRenderTests(unittest.TestCase):
         cilium_values = load_yaml(ROOT / "kubernetes/apps/kube-system/cilium/app/helm-values.yaml")
         self.assertIs(cilium_values["loadBalancer"]["serviceTopology"], True)
 
+    def test_nodes_carry_watchdog_trim_scrub_kubeprism_auth_and_kubelet_hardening(self):
+        for node in self.nodes:
+            with self.subTest(node=node):
+                watchdogs = self.documents(node, "WatchdogTimerConfig")
+                self.assertEqual(len(watchdogs), 1)
+                self.assertEqual(watchdogs[0]["device"], "/dev/watchdog0")
+                self.assertIn(watchdogs[0]["timeout"], ("5m", "5m0s"))
+
+                trims = self.documents(node, "FilesystemTrimConfig")
+                self.assertEqual(len(trims), 1)
+                self.assertEqual(trims[0]["interval"], "168h0m0s")
+
+                scrubs = self.documents(node, "FilesystemScrubConfig")
+                self.assertEqual(len(scrubs), 1)
+                self.assertEqual(scrubs[0]["interval"], "168h0m0s")
+
+                kubeprisms = self.documents(node, "KubePrismConfig")
+                self.assertEqual(len(kubeprisms), 1)
+                self.assertEqual(kubeprisms[0]["port"], 7445)
+                self.assertNotIn("kubePrism", self.machine(node).get("features", {}))
+
+                kubelet = self.machine(node)["kubelet"]
+                self.assertIs(kubelet["defaultRuntimeSeccompProfileEnabled"], True)
+                extra = kubelet["extraConfig"]
+                self.assertEqual(extra["crashLoopBackOff"], {"maxContainerRestartPeriod": "60s"})
+                self.assertEqual(extra["maxParallelImagePulls"], 3)
+                self.assertIs(extra["serializeImagePulls"], False)
+                self.assertEqual(extra["imageGCHighThresholdPercent"], 55)
+                self.assertEqual(extra["imageGCLowThresholdPercent"], 50)
+                self.assertEqual(extra["imageMinimumGCAge"], "2m")
+                self.assertEqual(
+                    extra["kubeReserved"],
+                    {"cpu": "250m", "memory": "512Mi", "ephemeral-storage": "1Gi"},
+                )
+                self.assertEqual(
+                    extra["systemReserved"],
+                    {"cpu": "250m", "memory": "512Mi", "ephemeral-storage": "1Gi", "pid": "100"},
+                )
+
+        for cp_node in ("k8s-oceanus", "k8s-tethys", "k8s-coeus"):
+            with self.subTest(controlplane=cp_node):
+                (auth,) = self.documents(cp_node, "KubeAuthenticationConfig")
+                self.assertEqual(
+                    auth["configuration"],
+                    {
+                        "anonymous": {
+                            "conditions": [
+                                {"path": "/livez"},
+                                {"path": "/readyz"},
+                                {"path": "/healthz"},
+                            ],
+                            "enabled": True,
+                        },
+                        "jwt": [],
+                    },
+                )
+
     def test_unknown_cluster_key_fails_before_rendering(self):
         cluster_file = self.talos_dir / "cluster.yaml"
         original = cluster_file.read_text(encoding="utf-8")

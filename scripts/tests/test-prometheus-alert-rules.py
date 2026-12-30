@@ -295,6 +295,105 @@ class PrometheusAlertRuleTests(unittest.TestCase):
         result = run_promtool_suite(groups, tests)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_cnpg_postgres_backup_too_old(self) -> None:
+        groups = load_yaml(CNPG_RULES, expression=".spec.groups")
+        expected_alert = {
+            "exp_labels": {
+                "severity": "warning",
+                "namespace": "database",
+                "job": "database/postgres17",
+            },
+            "exp_annotations": {
+                "description": (
+                    "PostgreSQL cluster database/postgres17 in namespace database "
+                    "has not completed a Barman base backup in the last 36 hours "
+                    "(or no backup timestamp metric is reported)."
+                ),
+                "summary": "PostgreSQL Barman base backup is missing or older than 36 hours.",
+            },
+        }
+        tests = [
+            {
+                "name": "fires once per cluster after 36h stale backup and ignores fresh cluster",
+                "interval": "5m",
+                "input_series": [
+                    {
+                        "series": 'barman_cloud_cloudnative_pg_io_last_available_backup_timestamp{namespace="database",job="database/postgres17",pod="postgres17-1",container="postgres",endpoint="metrics"}',
+                        "values": "3600+0x460",
+                    },
+                    {
+                        "series": 'barman_cloud_cloudnative_pg_io_last_available_backup_timestamp{namespace="database",job="database/postgres17",pod="postgres17-2",container="postgres",endpoint="metrics"}',
+                        "values": "3600+0x460",
+                    },
+                    {
+                        "series": 'barman_cloud_cloudnative_pg_io_last_available_backup_timestamp{namespace="database",job="database/timescaledb18",pod="timescaledb18-1",container="postgres",endpoint="metrics"}',
+                        "values": "108000+0x460",
+                    },
+                ],
+                "alert_rule_test": [
+                    {
+                        "eval_time": "37h10m",
+                        "alertname": "PostgresBackupTooOld",
+                        "exp_alerts": [],
+                    },
+                    {
+                        "eval_time": "37h20m",
+                        "alertname": "PostgresBackupTooOld",
+                        "exp_alerts": [expected_alert],
+                    },
+                ],
+            },
+            {
+                "name": "fires when cnpg_collector_up is 1 with no backup timestamp and ignores collector down",
+                "interval": "1m",
+                "input_series": [
+                    {
+                        "series": 'cnpg_collector_up{cluster="postgres17",namespace="database",job="database/postgres17",pod="postgres17-1"}',
+                        "values": "1+0x25",
+                    },
+                    {
+                        "series": 'cnpg_collector_up{cluster="postgres17",namespace="database",job="database/postgres17",pod="postgres17-2"}',
+                        "values": "1+0x25",
+                    },
+                    {
+                        "series": 'cnpg_collector_up{cluster="timescaledb18",namespace="database",job="database/timescaledb18",pod="timescaledb18-1"}',
+                        "values": "0+0x25",
+                    },
+                ],
+                "alert_rule_test": [
+                    {
+                        "eval_time": "10m",
+                        "alertname": "PostgresBackupTooOld",
+                        "exp_alerts": [],
+                    },
+                    {
+                        "eval_time": "16m",
+                        "alertname": "PostgresBackupTooOld",
+                        "exp_alerts": [expected_alert],
+                    },
+                ],
+            },
+            {
+                "name": "fires when backup timestamp is zero",
+                "interval": "1m",
+                "input_series": [
+                    {
+                        "series": 'barman_cloud_cloudnative_pg_io_last_available_backup_timestamp{namespace="database",job="database/postgres17",pod="postgres17-1"}',
+                        "values": "0+0x20",
+                    },
+                ],
+                "alert_rule_test": [
+                    {
+                        "eval_time": "16m",
+                        "alertname": "PostgresBackupTooOld",
+                        "exp_alerts": [expected_alert],
+                    },
+                ],
+            },
+        ]
+        result = run_promtool_suite(groups, tests)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

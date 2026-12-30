@@ -31,6 +31,13 @@ spec:
       labels:
         app.kubernetes.io/name: postgres17-pooler-session
     spec:
+      topologySpreadConstraints:
+      - maxSkew: 1
+        topologyKey: kubernetes.io/hostname
+        whenUnsatisfiable: DoNotSchedule
+        labelSelector:
+          matchLabels:
+            cnpg.io/poolerName: postgres17-pooler-session # The operator overwrites app.kubernetes.io/name
       containers:
       - name: pgbouncer
         resources:

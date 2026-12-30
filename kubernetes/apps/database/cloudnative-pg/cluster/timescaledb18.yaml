@@ -38,7 +38,7 @@ spec:
       max_connections: "100"
       max_wal_size: 4GB
       min_wal_size: 1GB
-      shared_buffers: 128MB
+      shared_buffers: 512MB
       wal_compression: "on"
     shared_preload_libraries:
     - timescaledb

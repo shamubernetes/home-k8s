@@ -1,0 +1,352 @@
+#!/usr/bin/env python3
+"""Verify that no two applications under kubernetes/apps/ share a Dragonfly DB index.
+
+Checks both URL-based references (redis[s]://dragonfly.database.../N, ?db=N,
+or implicit DB 0) and split host + DB-index declarations (e.g. REDIS_HOST +
+REDIS_DB) per <category>/<app> directory. Standard-library only.
+"""
+from __future__ import annotations
+
+import argparse
+from collections import defaultdict
+from dataclasses import dataclass
+from pathlib import Path
+import re
+import sys
+from urllib.parse import parse_qs
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+DEFAULT_APPS_ROOT = REPO_ROOT / "kubernetes" / "apps"
+DEFAULT_MAX_DATABASES = 16
+
+_TEXT_EXTENSIONS: frozenset[str] = frozenset({
+    ".cfg",
+    ".conf",
+    ".env",
+    ".ini",
+    ".js",
+    ".json",
+    ".properties",
+    ".py",
+    ".sh",
+    ".toml",
+    ".ts",
+    ".yaml",
+    ".yml",
+})
+
+_DRAGONFLY_HOST_PATTERN = r"dragonfly\.database(?:\.svc(?:\.cluster\.local)?)?"
+_DRAGONFLY_HOST_RE = re.compile(rf"(?i)\b{_DRAGONFLY_HOST_PATTERN}\b")
+_DRAGONFLY_URL_RE = re.compile(
+    rf"(?i)\brediss?://(?:(?:[^\s\"'`,;/@{{}}]|\{{\{{[^}}\r\n]+\}}\}})+@)?({_DRAGONFLY_HOST_PATTERN})\.?(?::\d+)?"
+    r"(?:/([^\s\"'`,;?#/\}\]\)]*))?(?:\?([^\s\"'`,;#\}\]\)]*))?"
+)
+_REDIS_DB_KEY_PATTERN = (
+    r"[A-Za-z0-9_.-]*(?:REDIS[_-]?DB|REDIS[_-]?DATABASE|DRAGONFLY[_-]?DB)"
+    r"(?:[_-]?(?:INDEX|NUM|NUMBER))?"
+)
+_SPLIT_REDIS_DB_RE = re.compile(
+    rf"""(?i)^\s*(?:-\s+)?({_REDIS_DB_KEY_PATTERN})\s*[:=]\s*["']?([^"'\s#\}}\]\)]+)["']?(?:\s|[,\}}\]]|$)"""
+)
+_K8S_ENV_NAME_RE = re.compile(
+    rf"""(?i)^\s*-\s*name\s*:\s*["']?({_REDIS_DB_KEY_PATTERN})["']?\s*$"""
+)
+_K8S_ENV_VALUE_RE = re.compile(
+    r"""(?i)^\s*value\s*:\s*["']?([^"'\s#]+)["']?\s*$"""
+)
+_CLUSTER_DATABASES_ARG_RE = re.compile(r"--databases(?:=|\s+)(\d+)")
+
+
+@dataclass(frozen=True)
+class DbReference:
+    app: str
+    db_index: int
+    rel_path: str
+    line_no: int
+    source: str
+
+
+def strip_yaml_comment(line: str) -> str:
+    """Strip an unquoted YAML/shell inline comment starting with '#'."""
+    in_single = False
+    in_double = False
+    escaped = False
+    for idx, ch in enumerate(line):
+        if escaped:
+            escaped = False
+            continue
+        if in_double and ch == "\\":
+            escaped = True
+            continue
+        if ch == "'" and not in_double:
+            in_single = not in_single
+        elif ch == '"' and not in_single:
+            in_double = not in_double
+        elif ch == "#" and not in_single and not in_double:
+            if idx == 0 or line[idx - 1].isspace():
+                return line[:idx]
+    return line
+
+
+def detect_max_databases(apps_root: Path) -> int:
+    """Read --databases from database/dragonfly/cluster/cluster.yaml if configured."""
+    cluster_yaml = apps_root / "database" / "dragonfly" / "cluster" / "cluster.yaml"
+    if not cluster_yaml.is_file():
+        return DEFAULT_MAX_DATABASES
+    try:
+        text = cluster_yaml.read_text(encoding="utf-8")
+    except OSError:
+        return DEFAULT_MAX_DATABASES
+    for raw_line in text.splitlines():
+        line = strip_yaml_comment(raw_line)
+        match = _CLUSTER_DATABASES_ARG_RE.search(line)
+        if match:
+            return int(match.group(1))
+    return DEFAULT_MAX_DATABASES
+
+
+def _app_id_for_file(file_path: Path, apps_root: Path) -> str | None:
+    rel = file_path.relative_to(apps_root)
+    if len(rel.parts) < 3:
+        return None
+    app_id = f"{rel.parts[0]}/{rel.parts[1]}"
+    if app_id == "database/dragonfly":
+        return None
+    return app_id
+
+
+def _should_scan_file(file_path: Path) -> bool:
+    name = file_path.name
+    if name.endswith((".sops.yaml", ".sops.yml")):
+        return False
+    return file_path.suffix.lower() in _TEXT_EXTENSIONS
+
+
+def _parse_url_db_index(
+    path_segment: str | None,
+    query: str | None,
+) -> tuple[int | None, str | None]:
+    """Return (db_index, error_message) for a Dragonfly redis[s]?:// URL match."""
+    if path_segment:
+        if path_segment.isdigit():
+            return int(path_segment), None
+        return None, f"non-numeric Dragonfly DB path segment {path_segment!r}"
+    if query:
+        params = parse_qs(query, keep_blank_values=True)
+        for key in ("db", "database"):
+            if key in params and params[key]:
+                val = params[key][-1]
+                if val.isdigit():
+                    return int(val), None
+                return None, f"non-numeric Dragonfly DB query parameter {key}={val!r}"
+    return 0, None
+
+
+def collect_dragonfly_references(
+    apps_root: Path = DEFAULT_APPS_ROOT,
+) -> tuple[list[DbReference], list[str]]:
+    """Scan apps_root and return (references, parse_errors)."""
+    refs: list[DbReference] = []
+    errors: list[str] = []
+
+    if not apps_root.is_dir():
+        return refs, [f"apps root directory does not exist: {apps_root}"]
+
+    app_files: dict[str, list[Path]] = defaultdict(list)
+    for file_path in sorted(apps_root.rglob("*")):
+        if not file_path.is_file() or not _should_scan_file(file_path):
+            continue
+        app_id = _app_id_for_file(file_path, apps_root)
+        if app_id is not None:
+            app_files[app_id].append(file_path)
+
+    for app_id in sorted(app_files):
+        app_url_refs: list[DbReference] = []
+        non_url_host_hits: list[tuple[str, int, str]] = []
+        split_db_hits: list[tuple[str, int, str, str]] = []
+
+        for file_path in app_files[app_id]:
+            rel_path = file_path.relative_to(apps_root).as_posix()
+            try:
+                content = file_path.read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError):
+                continue
+
+            pending_env_key: str | None = None
+            for line_no, raw_line in enumerate(content.splitlines(), start=1):
+                line = strip_yaml_comment(raw_line)
+                if not line.strip():
+                    continue
+
+                lower_line = line.lower()
+                if pending_env_key is not None:
+                    val_match = _K8S_ENV_VALUE_RE.match(line)
+                    if val_match:
+                        split_db_hits.append(
+                            (rel_path, line_no, pending_env_key, val_match.group(1))
+                        )
+                        pending_env_key = None
+                        continue
+                    if re.match(r"^\s*-", line):
+                        pending_env_key = None
+
+                if "db" in lower_line or "database" in lower_line:
+                    env_name_match = _K8S_ENV_NAME_RE.match(line)
+                    if env_name_match:
+                        pending_env_key = env_name_match.group(1)
+                        continue
+
+                url_spans: list[tuple[int, int]] = []
+                if "dragonfly" in lower_line:
+                    for match in _DRAGONFLY_URL_RE.finditer(line):
+                        url_spans.append(match.span())
+                        db_idx, err = _parse_url_db_index(match.group(2), match.group(3))
+                        if err is not None:
+                            errors.append(
+                                f"{app_id} ({rel_path}:{line_no}): {err} in {match.group(0)!r}"
+                            )
+                        elif db_idx is not None:
+                            app_url_refs.append(
+                                DbReference(
+                                    app=app_id,
+                                    db_index=db_idx,
+                                    rel_path=rel_path,
+                                    line_no=line_no,
+                                    source=match.group(0),
+                                )
+                            )
+
+                    remainder = line
+                    for start, end in reversed(url_spans):
+                        remainder = remainder[:start] + " " + remainder[end:]
+
+                    if _DRAGONFLY_HOST_RE.search(remainder):
+                        non_url_host_hits.append((rel_path, line_no, remainder.strip()))
+
+                if "db" in lower_line or "database" in lower_line:
+                    split_match = _SPLIT_REDIS_DB_RE.match(line)
+                    if split_match:
+                        split_db_hits.append(
+                            (rel_path, line_no, split_match.group(1), split_match.group(2))
+                        )
+
+        refs.extend(app_url_refs)
+
+        if non_url_host_hits:
+            has_any_split_db = False
+            for rel_path, line_no, key_name, raw_val in split_db_hits:
+                has_any_split_db = True
+                if raw_val.isdigit():
+                    refs.append(
+                        DbReference(
+                            app=app_id,
+                            db_index=int(raw_val),
+                            rel_path=rel_path,
+                            line_no=line_no,
+                            source=f"{key_name}={raw_val}",
+                        )
+                    )
+                elif not (raw_val.startswith(("{{", "${")) or "{{" in raw_val):
+                    errors.append(
+                        f"{app_id} ({rel_path}:{line_no}): non-numeric {key_name}={raw_val!r}"
+                    )
+
+            if not has_any_split_db and not app_url_refs:
+                rel_path, line_no, snippet = non_url_host_hits[0]
+                refs.append(
+                    DbReference(
+                        app=app_id,
+                        db_index=0,
+                        rel_path=rel_path,
+                        line_no=line_no,
+                        source=f"implicit DB 0 ({snippet})",
+                    )
+                )
+
+    return refs, errors
+
+
+def check_dragonfly_db_indices(
+    apps_root: Path = DEFAULT_APPS_ROOT,
+    *,
+    max_databases: int | None = None,
+) -> tuple[list[DbReference], list[str]]:
+    """Validate uniqueness and range of all Dragonfly DB index allocations."""
+    refs, errors = collect_dragonfly_references(apps_root)
+    limit = detect_max_databases(apps_root) if max_databases is None else max_databases
+
+    by_db: dict[int, dict[str, list[DbReference]]] = defaultdict(lambda: defaultdict(list))
+    for ref in refs:
+        if ref.db_index < 0 or ref.db_index >= limit:
+            errors.append(
+                f"Dragonfly DB /{ref.db_index} out of configured range 0..{limit - 1}: "
+                f"{ref.app} ({ref.rel_path}:{ref.line_no}: {ref.source})"
+            )
+        by_db[ref.db_index][ref.app].append(ref)
+
+    for db_index in sorted(by_db):
+        owners = by_db[db_index]
+        if len(owners) > 1:
+            details = "; ".join(
+                f"{app} ({', '.join(f'{r.rel_path}:{r.line_no}' for r in app_refs)})"
+                for app, app_refs in sorted(owners.items())
+            )
+            errors.append(
+                f"Dragonfly DB /{db_index} collision across {len(owners)} apps: {details}"
+            )
+
+    return refs, errors
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description="Verify that distinct apps under kubernetes/apps/ do not share Dragonfly DB indices."
+    )
+    parser.add_argument(
+        "apps_root",
+        nargs="?",
+        type=Path,
+        default=DEFAULT_APPS_ROOT,
+        help="path to kubernetes/apps directory (default: repo kubernetes/apps)",
+    )
+    parser.add_argument(
+        "--max-databases",
+        type=int,
+        default=None,
+        help="override maximum Dragonfly logical database count",
+    )
+    parser.add_argument(
+        "--verbose",
+        action="store_true",
+        help="print the full DB index allocation table on success",
+    )
+    args = parser.parse_args(argv)
+
+    refs, errors = check_dragonfly_db_indices(
+        args.apps_root.resolve(),
+        max_databases=args.max_databases,
+    )
+    if errors:
+        for err in errors:
+            print(f"error: {err}", file=sys.stderr)
+        return 1
+
+    owners_by_db: dict[int, set[str]] = defaultdict(set)
+    apps: set[str] = set()
+    for ref in refs:
+        owners_by_db[ref.db_index].add(ref.app)
+        apps.add(ref.app)
+
+    if args.verbose:
+        for db_index in sorted(owners_by_db):
+            app = next(iter(owners_by_db[db_index]))
+            print(f"  /{db_index}: {app}")
+
+    print(
+        f"ok: {len(owners_by_db)} unique Dragonfly DB index allocations across {len(apps)} apps"
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

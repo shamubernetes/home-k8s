@@ -1,0 +1,51 @@
+#!/usr/bin/env python3
+"""List images a `flate diff all --output github` report adds, as a JSON array.
+
+The report already comes from rendering both trees, so reading it here avoids the
+second render of each tree that `flate diff images` needs. An image counts when an
+added line names it and no removed line does. Unlike `flate diff images`, that
+includes an image the change starts using while an unchanged resource already does.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import sys
+
+HUNK = re.compile(r"^@@ (.*) @@$")
+ENTRY = re.compile(r"^(?:- +)*(?:([A-Za-z0-9_.-]+): +)?(.+)$")
+IMAGE_FIELD = re.compile(r"(?:^|\.)(?:image|imageName|\w*Image)$")
+REFERENCE = re.compile(
+    r"(?:[A-Za-z0-9.-]+(?::[0-9]+)?/)?[a-z0-9]+(?:[._-]+[a-z0-9]+)*"
+    r"(?:/[a-z0-9]+(?:[._-]+[a-z0-9]+)*)*"
+    r"(?P<tag>:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?(?P<digest>@sha256:[0-9a-f]{64})?"
+)
+
+
+def image_in(line: str, field: str) -> str | None:
+    """Return the image reference on one changed line, using Flate's own rules."""
+    entry = ENTRY.match(line.strip())
+    if entry is None:
+        return None
+    key, value = entry.group(1) or field, entry.group(2).strip("\"'")
+    reference = REFERENCE.fullmatch(value)
+    if reference is None:
+        return None
+    pinned = "/" in value and (reference["tag"] or reference["digest"])
+    return value if pinned or IMAGE_FIELD.search(key) else None
+
+
+def added_images(report: str) -> list[str]:
+    images: dict[str, set[str]] = {"+": set(), "-": set()}
+    field = ""
+    for line in report.splitlines():
+        if hunk := HUNK.match(line):
+            field = hunk.group(1)
+        elif line[:2] in ("+ ", "- ") and (image := image_in(line[2:], field)):
+            images[line[0]].add(image)
+    return sorted(images["+"] - images["-"])
+
+
+if __name__ == "__main__":
+    print(json.dumps(added_images(sys.stdin.read()), indent=2))

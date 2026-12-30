@@ -278,6 +278,57 @@ diff -u "${tmpdir}/expected-filtered-calls" "${tmpdir}/filtered-calls"
   echo 'an app list without a HelmRelease still rendered applications' >&2
   exit 1
 }
+
+# A pull request that deletes an app selects nothing to render, and must still
+# report the policy entry the app leaves behind.
+printf '%s\n' $'test/removed/app\tdocker.io/example/removed:1.0' \
+  >> "${repo}/scripts/helm-image-pin-baseline.txt"
+if (
+  cd "$repo"
+  VALIDATE_CALLS="$calls" VALIDATE_MODE=success scripts/check-helmrelease-images test/removed >/dev/null 2>&1
+); then
+  echo 'a stale baseline entry was accepted because no app was selected' >&2
+  exit 1
+fi
+printf '# app-directory<TAB>rendered-image\n' > "${repo}/scripts/helm-image-pin-baseline.txt"
+
+# The shard plan covers the selected apps, and one empty shard when there are none.
+for scope in 'test/alt test/third=2' 'test/non-hr=0'; do
+  tr ' ' '\n' <<< "${scope%=*}" > "${tmpdir}/changed-apps"
+  planned=$(
+    cd "$repo"
+    HELM_IMAGE_APPS_FILE="${tmpdir}/changed-apps" "${repo_root}/scripts/plan-helm-image-shards"
+  )
+  if ! jq -e --argjson size "${scope#*=}" '.include | length == 1 and .[0].size == $size' \
+    <<< "$planned" >/dev/null; then
+    printf 'wrong shard plan for %s: %s\n' "$scope" "$planned" >&2
+    exit 1
+  fi
+done
+
+# Only changes inside single apps narrow the check. Any other path means all apps.
+assert_scope() {
+  local expected=$1 actual
+  shift
+  actual=$(printf '%s\n' "$@" | "${repo_root}/scripts/helm-image-app-scope" | paste -sd ' ' -)
+  if [[ $actual != "$expected" ]]; then
+    printf 'app scope of %s: expected %s, got %s\n' "$*" "${expected:-all apps}" "${actual:-all apps}" >&2
+    exit 1
+  fi
+}
+app_file=kubernetes/apps/media/plex/app/helmrelease.yaml
+assert_scope 'media/plex tools/searxng' \
+  "$app_file" kubernetes/apps/media/plex/ks.yaml kubernetes/apps/tools/searxng/app/helmrelease.yaml
+for shared in \
+  kubernetes/apps/media/kustomization.yaml \
+  kubernetes/flux/vars/cluster-settings.yaml \
+  kubernetes/templates/example.yaml \
+  scripts/validate-app \
+  .mise.toml \
+  .github/workflows/meta-static-analysis.yaml; do
+  assert_scope '' "$app_file" "$shared"
+done
+
 if (
   cd "$repo"
   HELM_IMAGE_APPS_FILE="${tmpdir}/absent" VALIDATE_CALLS="$calls" VALIDATE_MODE=success \

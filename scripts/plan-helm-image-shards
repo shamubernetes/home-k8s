@@ -7,6 +7,8 @@ source "${script_dir}/lib/common.sh"
 
 usage() {
   echo "Usage: $0 [APPLICATION_COUNT]" >&2
+  echo "Without a count, plans the HelmReleases that scripts/check-helmrelease-images" >&2
+  echo "selects, including a HELM_IMAGE_APPS_FILE limit." >&2
 }
 
 max_per_shard=${HELM_IMAGE_APPS_PER_SHARD:-20}
@@ -22,21 +24,23 @@ fi
 
 if (( $# == 1 )); then
   app_count=$1
+  [[ $app_count =~ ^[1-9][0-9]*$ ]] || {
+    printf 'application count must be a positive integer: %s\n' "$app_count" >&2
+    exit 1
+  }
 else
   repo_root=$(git rev-parse --show-toplevel)
   tmpdir=$(mktemp -d)
   trap 'rm -rf "$tmpdir"' EXIT
   apps="${tmpdir}/apps"
   discover_helmrelease_app_dirs "$repo_root" "$apps" "$tmpdir"
-  app_count=$(awk 'END { print NR }' "$apps")
+  select_helmrelease_apps "$apps" > "${tmpdir}/selected"
+  app_count=$(awk 'END { print NR }' "${tmpdir}/selected")
 fi
 
-[[ $app_count =~ ^[1-9][0-9]*$ ]] || {
-  printf 'application count must be a positive integer: %s\n' "$app_count" >&2
-  exit 1
-}
-
-shard_count=$(( (app_count + max_per_shard - 1) / max_per_shard ))
+# One empty shard still checks the policy files when no selected app has a
+# HelmRelease.
+shard_count=$(( app_count == 0 ? 1 : (app_count + max_per_shard - 1) / max_per_shard ))
 base_size=$(( app_count / shard_count ))
 remainder=$(( app_count % shard_count ))
 

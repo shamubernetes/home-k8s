@@ -68,4 +68,45 @@ if [[ ${status} != 2 ]] || ! grep -Fq 'Flate timed out after 1s' "${tmp}/hang.er
   exit 1
 fi
 
-echo 'ok: Flate exception baseline fails closed'
+# Images are read from added lines in every form the report uses: a changed
+# value, a list entry and a whole document. Images that only move between
+# resources, and values that merely look like references, are left out.
+digest=$(printf 'a%.0s' {1..64})
+cat > "${tmp}/rendered.diff" <<DIFF
+@@ spec.template.spec.containers.app.image @@
+# apps/v1/Deployment/tools/changed
+! ± value change
+- ghcr.io/example/changed:1.0.0@sha256:${digest}
++ ghcr.io/example/changed:1.1.0@sha256:${digest}
+
+@@ spec.template.spec.containers @@
+# apps/v1/Deployment/tools/sidecar
+! + one list entry added:
++ - name: proxy
++   image: "registry.example:5000/proxy:2"
++   url: https://example.test/path:8080
++   mountPath: /data:ro
+
+@@ (root level) @@
+# apps/v1/Deployment/tools/moved-from
+! - one document removed:
+- spec:
+-   containers:
+-   - image: ghcr.io/example/moved:1
+
+@@ (root level) @@
+# apps/v1/Deployment/tools/moved-to
+! + one document added:
++ spec:
++   containers:
++   - image: ghcr.io/example/moved:1
++   - image: busybox
+DIFF
+added=$("${repo_root}/scripts/flate-diff-images" < "${tmp}/rendered.diff" | jq -c .)
+expected="[\"busybox\",\"ghcr.io/example/changed:1.1.0@sha256:${digest}\",\"registry.example:5000/proxy:2\"]"
+if [[ ${added} != "${expected}" ]]; then
+  printf 'wrong image inventory from the rendered diff:\n%s\n%s\n' "${expected}" "${added}" >&2
+  exit 1
+fi
+
+echo 'ok: Flate exception baseline fails closed and rendered diffs list their added images'

@@ -34,6 +34,7 @@ jobs:
   generated-files:
     name: Generated File Guard
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
     - name: Checkout
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -46,6 +47,7 @@ jobs:
   lint:
     name: ${{ matrix.name }}
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
@@ -118,6 +120,7 @@ jobs:
   validation-fixtures:
     name: Validation Fixtures
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
     - name: Checkout
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -138,16 +141,29 @@ jobs:
         username: ${{ vars.GHCR_READ_USERNAME }}
         token: ${{ secrets.GHCR_READ_TOKEN }}
 
-    - name: Test Prometheus alerting rules with promtool
+    - name: Cache promtool
+      id: promtool-cache
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/promtool
+        key: promtool-v3.13.2-0e8c4d46101bd025ea8265e377d2caabc57f488fc1be1c367f37db69ea41be6f
+
+    - name: Download promtool
+      if: ${{ steps.promtool-cache.outputs.cache-hit != 'true' }}
       run: |
         archive=prometheus-3.13.2.linux-amd64.tar.gz
         curl --fail --silent --show-error --location --retry 2 \
           -o "$RUNNER_TEMP/$archive" "https://github.com/prometheus/prometheus/releases/download/v3.13.2/$archive"
         printf '%s  %s\n' 0e8c4d46101bd025ea8265e377d2caabc57f488fc1be1c367f37db69ea41be6f "$RUNNER_TEMP/$archive" | sha256sum -c -
-        tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP" prometheus-3.13.2.linux-amd64/promtool
-        PROMTOOL="$RUNNER_TEMP/prometheus-3.13.2.linux-amd64/promtool" python scripts/tests/test-tuppr-osd-alerts.py
-        PROMTOOL="$RUNNER_TEMP/prometheus-3.13.2.linux-amd64/promtool" python scripts/tests/test-kopiur-prometheusrule.py
-        PROMTOOL="$RUNNER_TEMP/prometheus-3.13.2.linux-amd64/promtool" python scripts/tests/test-prometheus-alert-rules.py
+        tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP" --strip-components=1 prometheus-3.13.2.linux-amd64/promtool
+
+    - name: Test Prometheus alerting rules with promtool
+      env:
+        PROMTOOL: ${{ runner.temp }}/promtool
+      run: |
+        python scripts/tests/test-tuppr-osd-alerts.py
+        python scripts/tests/test-kopiur-prometheusrule.py
+        python scripts/tests/test-prometheus-alert-rules.py
 
     - name: Run validation fixtures
       run: |
@@ -244,6 +260,7 @@ jobs:
   raw-image-pins:
     name: Raw Image Pins
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
     - name: Checkout
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -263,12 +280,15 @@ jobs:
   image-plan:
     name: Helm Image Shard Plan
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     outputs:
+      apps: ${{ steps.plan.outputs.apps }}
       matrix: ${{ steps.plan.outputs.matrix }}
     steps:
     - name: Checkout
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
+        fetch-depth: 2
         persist-credentials: false
 
     - name: Setup YAML parser
@@ -283,13 +303,26 @@ jobs:
       env:
         HELM_IMAGE_APPS_PER_SHARD: "20"
       run: |
+        set -euo pipefail
+        apps=
+        if [[ $GITHUB_EVENT_NAME == pull_request ]]; then
+          # The checked-out merge commit's first parent is the base branch.
+          git diff --name-only --no-renames HEAD^1 HEAD > "$RUNNER_TEMP/changed-files"
+          scripts/helm-image-app-scope < "$RUNNER_TEMP/changed-files" > "$RUNNER_TEMP/changed-apps"
+          if [[ -s $RUNNER_TEMP/changed-apps ]]; then
+            export HELM_IMAGE_APPS_FILE="$RUNNER_TEMP/changed-apps"
+            apps=$(paste -sd ' ' "$HELM_IMAGE_APPS_FILE")
+          fi
+        fi
         matrix=$(scripts/plan-helm-image-shards)
-        printf 'matrix=%s\n' "$matrix" >> "$GITHUB_OUTPUT"
+        printf 'Apps to render: %s\n' "${apps:-all}"
+        printf 'apps=%s\nmatrix=%s\n' "$apps" "$matrix" >> "$GITHUB_OUTPUT"
 
   image-pins:
     name: Rendered Image Pins (${{ matrix.name }})
     needs: image-plan
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.image-plan.outputs.matrix) }}
@@ -312,12 +345,25 @@ jobs:
         username: ${{ vars.GHCR_READ_USERNAME }}
         token: ${{ secrets.GHCR_READ_TOKEN }}
 
+    # Only pull requests start from an older cache, so main's never collects
+    # charts that are no longer used.
+    - name: Cache Helm charts
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/helm
+        key: helm-charts-${{ matrix.index }}-${{ hashFiles('kubernetes/apps/**/helmrelease.yaml', 'kubernetes/apps/**/ocirepository.yaml') }}
+        restore-keys: ${{ github.event_name == 'pull_request' && format('helm-charts-{0}-', matrix.index) || '' }}
+
     - name: Check rendered workload images
       env:
-        HELM_IMAGE_JOBS: ${{ matrix.size }}
+        # Space-separated <category>/<app> names, or empty to check every app.
+        APPS: ${{ needs.image-plan.outputs.apps }}
+        HELM_IMAGE_JOBS: "4"
         HELM_IMAGE_SHARD_COUNT: ${{ matrix.count }}
         HELM_IMAGE_SHARD_INDEX: ${{ matrix.index }}
-      run: scripts/check-helmrelease-images
+      run: |
+        read -ra apps <<< "$APPS"
+        scripts/check-helmrelease-images "${apps[@]}"
 
   openviking-native-upgrade:
     name: OpenViking native backup compatibility
@@ -394,6 +440,7 @@ jobs:
     - raw-image-pins
     - validation-fixtures
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
     - name: Check required jobs
       env:

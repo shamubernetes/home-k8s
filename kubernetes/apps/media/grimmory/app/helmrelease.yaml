@@ -61,7 +61,7 @@ spec:
                 spec:
                   exec:
                     command: ["/bin/sh", "/backup-contract/fence.sh", "liveness"]
-                  initialDelaySeconds: 30
+                  initialDelaySeconds: 0
                   periodSeconds: 10
                   timeoutSeconds: 5
                   failureThreshold: 5
@@ -72,7 +72,7 @@ spec:
                   httpGet:
                     path: /api/v1/healthcheck
                     port: *port
-                  initialDelaySeconds: 30
+                  initialDelaySeconds: 0
                   periodSeconds: 10
                   timeoutSeconds: 5
                   failureThreshold: 5
@@ -125,7 +125,7 @@ spec:
                     - ping
                     - -h
                     - localhost
-                  initialDelaySeconds: 30
+                  initialDelaySeconds: 0
                   periodSeconds: 10
                   timeoutSeconds: 5
                   failureThreshold: 5

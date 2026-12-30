@@ -116,7 +116,7 @@ spec:
                   httpGet:
                     path: /up
                     port: &port 80
-                  initialDelaySeconds: 15
+                  initialDelaySeconds: 0
                   periodSeconds: 30
                   timeoutSeconds: 5
                   failureThreshold: 5

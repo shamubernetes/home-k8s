@@ -66,7 +66,7 @@ spec:
                   httpGet:
                     path: /health
                     port: &port 1933
-                  initialDelaySeconds: 10
+                  initialDelaySeconds: 0
                   periodSeconds: 30
                   timeoutSeconds: 5
                   failureThreshold: 5
@@ -77,7 +77,7 @@ spec:
                   httpGet:
                     path: /ready
                     port: *port
-                  initialDelaySeconds: 10
+                  initialDelaySeconds: 0
                   periodSeconds: 15
                   timeoutSeconds: 10
                   failureThreshold: 12

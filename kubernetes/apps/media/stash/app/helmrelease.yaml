@@ -85,6 +85,9 @@ spec:
       cache:
         type: emptyDir
         sizeLimit: 2Gi
+      tmp:
+        type: emptyDir
+        sizeLimit: 1Gi
       config:
         existingClaim: *app
       data:

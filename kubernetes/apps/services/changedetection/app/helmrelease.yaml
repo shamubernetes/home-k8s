@@ -90,8 +90,13 @@ spec:
                   timeoutSeconds: 3
                   failureThreshold: 3
             securityContext:
+              # The image names its user (chrome), which runAsNonRoot can only verify by UID.
+              runAsNonRoot: true
+              runAsUser: 1000
+              runAsGroup: 1000
               allowPrivilegeEscalation: false
               capabilities: {drop: ["ALL"]}
+              seccompProfile: {type: RuntimeDefault}
             resources:
               requests:
                 cpu: 50m

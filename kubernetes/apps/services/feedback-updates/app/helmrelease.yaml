@@ -156,3 +156,4 @@ spec:
             checkout: &tmpMount
             - {path: /tmp}
             evidence: *tmpMount
+            publisher: *tmpMount

@@ -28,7 +28,7 @@ spec:
           app:
             image:
               repository: ghcr.io/mend/renovate-ce
-              tag: '16.1.0-full@sha256:f588b1d6325d97974ffe97ab33855dd2dcefb62c73a52e90a1aba88dc6a1a9e5'
+              tag: '16.2.0-full@sha256:e882a775f4c8956d2b8930f1bb9aaac78fae839b7aeaea8d569380bbb6c0640c'
             envFrom:
             - secretRef:
                 name: renovate-secret

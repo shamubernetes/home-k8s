@@ -26,37 +26,57 @@ spec:
             - -c
             - |
               #!/bin/sh
-              set -e
+              # No set -e: a failed update must never stop Plex from starting.
               PLEX_CONFIG="/config/Library/Application Support/Plex Media Server"
+
+              fetch() {
+                curl -fsSL --connect-timeout 10 --max-time 30 "$@"
+              }
 
               install_or_update() {
                 NAME="$1"
                 REPO="$2"
                 TARGET_DIR="$3"
+                COMMIT_FILE="$TARGET_DIR/.commit"
+                # On the config volume, so moving a plugin in or out is a rename.
+                STAGING="$PLEX_CONFIG/.staging-$NAME"
 
                 echo "--- Checking $NAME ---"
 
-                LATEST_COMMIT=$(curl -s "https://api.github.com/repos/$REPO/commits/master" \
+                # An earlier run was killed between the two renames below.
+                if [ ! -e "$TARGET_DIR" ] && [ -d "$STAGING/previous" ]; then
+                  mv "$STAGING/previous" "$TARGET_DIR"
+                fi
+
+                LATEST_COMMIT=$(fetch "https://api.github.com/repos/$REPO/commits/master" \
                   | grep '"sha"' | head -n 1 | cut -d '"' -f 4)
 
-                COMMIT_FILE="$TARGET_DIR/.commit"
+                if ! echo "$LATEST_COMMIT" | grep -Eqx '[0-9a-f]{40}'; then
+                  echo "WARNING: GitHub returned no commit for $NAME, keeping the installed version." >&2
+                  return
+                fi
 
-                if [ ! -f "$COMMIT_FILE" ] || [ "$(cat "$COMMIT_FILE")" != "$LATEST_COMMIT" ]; then
-                  echo "Updating $NAME to commit $LATEST_COMMIT ..."
-                  rm -rf "$TARGET_DIR" /tmp/tmpdir
-                  mkdir -p "$TARGET_DIR" /tmp/tmpdir
+                if [ -f "$COMMIT_FILE" ] && [ "$(cat "$COMMIT_FILE")" = "$LATEST_COMMIT" ]; then
+                  echo "$NAME is already up-to-date (commit $LATEST_COMMIT)."
+                  return
+                fi
 
-                  ZIP_URL="https://github.com/$REPO/archive/refs/heads/master.zip"
-                  curl -sL "$ZIP_URL" -o /tmp/plugin.zip
-
-                  unzip -qo /tmp/plugin.zip -d /tmp/tmpdir
-                  mv /tmp/tmpdir/*/* "$TARGET_DIR" || mv /tmp/tmpdir/* "$TARGET_DIR"
-
-                  echo "$LATEST_COMMIT" > "$COMMIT_FILE"
+                echo "Updating $NAME to commit $LATEST_COMMIT ..."
+                # The archive holds one top-level directory; the first mv fails on anything else.
+                if rm -rf "$STAGING" \
+                  && mkdir -p "$STAGING/unpacked" "$(dirname "$TARGET_DIR")" \
+                  && fetch -o "$STAGING/master.zip" "https://github.com/$REPO/archive/refs/heads/master.zip" \
+                  && unzip -qo "$STAGING/master.zip" -d "$STAGING/unpacked" \
+                  && mv "$STAGING/unpacked"/* "$STAGING/new" \
+                  && echo "$LATEST_COMMIT" > "$STAGING/new/.commit" \
+                  && { [ ! -e "$TARGET_DIR" ] || mv "$TARGET_DIR" "$STAGING/previous"; } \
+                  && mv "$STAGING/new" "$TARGET_DIR"; then
                   echo "$NAME updated."
                 else
-                  echo "$NAME is already up-to-date (commit $LATEST_COMMIT)."
+                  echo "WARNING: updating $NAME failed, keeping the installed version." >&2
+                  [ ! -d "$STAGING/previous" ] || mv "$STAGING/previous" "$TARGET_DIR" || return
                 fi
+                rm -rf "$STAGING"
               }
 
               install_or_update "HAMA" "ZeroQI/Hama.bundle" \

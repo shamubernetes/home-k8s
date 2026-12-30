@@ -55,6 +55,7 @@ def iter_backup_kustomizations():
         'kind: SnapshotReplication',
         'kind: ScheduledBackup',
         'kopiur-policy-base',
+        'kopiur-repositories',
         'backup-native',
         'backup-candidate',
         'kopiur-nas',
@@ -305,6 +306,39 @@ class CadenceTests(unittest.TestCase):
         self.assertIsNotNone(capture_match, capture_storage)
         self.assertIsNotNone(deep_match, deep_capacity)
         self.assertGreaterEqual(int(deep_match[1]), int(capture_match[1]))
+
+    def test_live_repositories_probe_their_backend(self):
+        # Tunarr is frozen; its repositories only hold the retained rollback original.
+        frozen = {'tunarr-nas-smb', 'tunarr-r2'}
+        probe = {'enabled': True, 'interval': '5m', 'failureThreshold': 3, 'onFailure': 'Degrade'}
+        repositories = {}
+        for ks_path, target in iter_backup_kustomizations():
+            for doc in render_kustomize_docs(target, ks_path=ks_path):
+                if isinstance(doc, dict) and doc.get('kind') == 'Repository':
+                    repositories[doc['metadata']['name']] = doc['spec']
+        self.assertLessEqual(frozen | {'romm-r2', 'plex-nas-smb'}, set(repositories))
+        for name, spec in sorted(repositories.items()):
+            if name in frozen or spec.get('suspend') or spec.get('mode') == 'ReadOnly':
+                continue
+            with self.subTest(repo=name):
+                self.assertEqual((spec.get('health') or {}).get('probe'), probe)
+
+    def test_homarr_retirement_holds_kopiur_work(self):
+        app = ROOT / 'kubernetes/apps/services/homarr'
+        docs = render_kustomize_docs(app / 'app', ks_path=app / 'ks.yaml')
+        specs = {(d['kind'], d['metadata']['name']): d['spec'] for d in docs if 'spec' in d}
+        held = {('Repository', 'homarr-nas-smb'), ('Repository', 'homarr-r2')}
+        for key in sorted(held):
+            with self.subTest(repo=key[1]):
+                self.assertIs(specs[key].get('suspend'), True)
+                self.assertIs(specs[key]['health']['probe']['enabled'], False)
+                self.assertIs(specs[key]['maintenance']['enabled'], False)
+        self.assertNotIn('verification', specs['SnapshotPolicy', 'homarr'])
+        # Kopiur reports a suspended Repository, and a policy on one, as Ready=False,
+        # so a Flux health check on either would never pass.
+        flux, = load_yaml_docs(app / 'ks.yaml')
+        checked = {(c['kind'], c['name']) for c in flux['spec']['healthChecks']}
+        self.assertEqual(checked & (held | {('SnapshotPolicy', 'homarr')}), set())
 
     def test_active_backup_schedules_are_staggered_with_jitter(self):
         active_jobs = []

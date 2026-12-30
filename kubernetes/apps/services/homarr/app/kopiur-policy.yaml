@@ -65,14 +65,8 @@ spec:
             - rm -f /appdata/kopiur/homarr-online.sqlite /appdata/kopiur/homarr-online.sqlite-journal /appdata/kopiur/homarr-online.sqlite-wal /appdata/kopiur/homarr-online.sqlite-shm
           timeout: 30s
           continueOnFailure: true
-  verification:
-    quick:
-      schedule:
-        cron: 30 4 * * *
-    deep:
-      schedule:
-        cron: 30 5 * * 0
-      capacity: 1Gi
+  # Retired: drop the shared policy's verification tiers. No verification runs without them.
+  verification: null
 ---
 # yaml-language-server: $schema=https://k8s-schemas.pages.dev/kopiur.home-operations.com/snapshotschedule_v1alpha1.json
 apiVersion: kopiur.home-operations.com/v1alpha1

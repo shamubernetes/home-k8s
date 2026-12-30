@@ -5,3 +5,12 @@ components:
   - ../../../../components/kopiur-secrets
   - ../../../../components/kopiur-repositories
   - ../../../../components/kopiur-repositories-prepared
+patches:
+  # Tunarr is frozen: its repositories only hold the retained rollback original.
+  - target:
+      kind: Repository
+    patch: |-
+      - op: replace
+        path: /spec/health/probe
+        value:
+          enabled: false

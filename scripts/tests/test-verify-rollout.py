@@ -1019,6 +1019,278 @@ raise SystemExit(2)
                 for call in calls:
                     self.assertNotIn("--kubeconfig", call)
 
+    def _run_job_rollout_check(
+        self,
+        *,
+        job_response: dict | None,
+        job_stderr: str = 'Error from server (NotFound): jobs.batch "init-db" not found\n',
+        events: list[dict] | None = None,
+        json_output: bool = True,
+        timeout: int = 1,
+    ) -> tuple[subprocess.CompletedProcess[str], list[list[str]]]:
+        with tempfile.TemporaryDirectory() as raw:
+            temp = _make_app_repo(Path(raw))
+            bin_dir = temp / "bin"
+            bin_dir.mkdir()
+            sha = "5" * 40
+            fixture_file = temp / "job-fixture.json"
+            calls_log = temp / "kubectl-calls.jsonl"
+            fixture_file.write_text(
+                json.dumps({
+                    "sha": sha,
+                    "job": job_response,
+                    "job_stderr": job_stderr,
+                    "events": events or [],
+                }),
+                encoding="utf-8",
+            )
+            write_executable(
+                bin_dir / "kubectl",
+                """#!/usr/bin/env python3
+import json, os, sys
+from pathlib import Path
+
+args = sys.argv[1:]
+with Path(os.environ["FAKE_CALLS"]).open("a", encoding="utf-8") as fh:
+    fh.write(json.dumps(args) + "\\n")
+
+fixture = json.loads(Path(os.environ["FAKE_FIXTURE"]).read_text(encoding="utf-8"))
+sha = fixture["sha"]
+
+if "gitrepository.source.toolkit.fluxcd.io" in args:
+    print(json.dumps({
+        "metadata": {"name": "home-kubernetes", "generation": 1},
+        "status": {
+            "observedGeneration": 1,
+            "artifact": {"revision": f"main@sha1:{sha}"},
+            "conditions": [{"type": "Ready", "status": "True", "observedGeneration": 1}],
+        },
+    }))
+    raise SystemExit(0)
+
+if "kustomization.kustomize.toolkit.fluxcd.io" in args:
+    print(json.dumps({
+        "metadata": {"name": "demo", "generation": 1},
+        "spec": {"targetNamespace": "tools"},
+        "status": {
+            "observedGeneration": 1,
+            "lastAppliedRevision": f"main@sha1:{sha}",
+            "conditions": [{"type": "Ready", "status": "True", "observedGeneration": 1}],
+            "inventory": {"entries": [{"id": "tools_init-db_batch_Job"}]},
+        },
+    }))
+    raise SystemExit(0)
+
+if "job" in args:
+    if fixture["job"] is not None:
+        print(json.dumps(fixture["job"]))
+        raise SystemExit(0)
+    sys.stderr.write(fixture["job_stderr"])
+    raise SystemExit(1)
+
+if "events" in args:
+    if "--field-selector" not in args:
+        sys.stderr.write("missing --field-selector\\n")
+        raise SystemExit(2)
+    selector = args[args.index("--field-selector") + 1]
+    filters = dict(part.split("=", 1) for part in selector.split(",") if "=" in part)
+    matched = []
+    for item in fixture["events"]:
+        involved = item.get("involvedObject") or {}
+        if filters.get("involvedObject.kind") and involved.get("kind") != filters["involvedObject.kind"]:
+            continue
+        if filters.get("involvedObject.name") and involved.get("name") != filters["involvedObject.name"]:
+            continue
+        matched.append(item)
+    print(json.dumps({"apiVersion": "v1", "kind": "EventList", "items": matched}))
+    raise SystemExit(0)
+
+raise SystemExit(2)
+""",
+            )
+            cmd = [
+                str(VERIFY_SCRIPT),
+                "--commit",
+                sha,
+                "--changed-file",
+                "kubernetes/apps/tools/demo/ks.yaml",
+                "--interval",
+                "1",
+                "--timeout",
+                str(timeout),
+            ]
+            if json_output:
+                cmd.append("--json")
+            result = subprocess.run(
+                cmd,
+                cwd=temp,
+                env=clean_subprocess_env(
+                    bin_dir,
+                    {
+                        "FAKE_FIXTURE": str(fixture_file),
+                        "FAKE_CALLS": str(calls_log),
+                    },
+                ),
+                text=True,
+                capture_output=True,
+            )
+            calls = (
+                [json.loads(line) for line in calls_log.read_text(encoding="utf-8").splitlines() if line.strip()]
+                if calls_log.exists()
+                else []
+            )
+            return result, calls
+
+    @staticmethod
+    def _job_event(
+        reason: str,
+        *,
+        event_type: str = "Normal",
+        name: str = "init-db",
+        namespace: str = "tools",
+        kind: str = "Job",
+        uid: str = "job-uid-1",
+        last_timestamp: str | None = None,
+        event_time: str | None = None,
+    ) -> dict:
+        event: dict = {
+            "involvedObject": {
+                "apiVersion": "batch/v1",
+                "kind": kind,
+                "name": name,
+                "namespace": namespace,
+                "uid": uid,
+            },
+            "reason": reason,
+            "type": event_type,
+        }
+        if last_timestamp is not None:
+            event["lastTimestamp"] = last_timestamp
+        if event_time is not None:
+            event["eventTime"] = event_time
+        return event
+
+    def test_accepts_ttl_removed_job_with_completed_event_newer_than_create(self) -> None:
+        base = datetime(2026, 12, 30, 14, 0, 0, tzinfo=timezone.utc)
+
+        def ts(secs: int) -> str:
+            return (base + timedelta(seconds=secs)).isoformat().replace("+00:00", "Z")
+
+        with self.subTest("legacy lastTimestamp and JSON output"):
+            result, calls = self._run_job_rollout_check(
+                job_response=None,
+                events=[
+                    self._job_event("SuccessfulCreate", last_timestamp=ts(0)),
+                    self._job_event("Completed", last_timestamp=ts(15)),
+                ],
+                json_output=True,
+                timeout=3,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            payload = json.loads(result.stdout)
+            self.assertEqual(
+                payload["kustomizations"][0]["verifiedResources"],
+                ["Job/tools/init-db (Complete, removed by TTL)"],
+            )
+            self.assertTrue(any("events" in call for call in calls))
+
+        with self.subTest("microsecond eventTime, SuccessfulDelete after Completed, and text output"):
+            result, _ = self._run_job_rollout_check(
+                job_response=None,
+                events=[
+                    self._job_event("SuccessfulCreate", event_time="2026-12-30T14:00:00.100000Z"),
+                    self._job_event("Completed", event_time="2026-12-30T14:00:01.250000Z"),
+                    self._job_event("SuccessfulDelete", event_time="2026-12-30T14:10:01.250000Z"),
+                    self._job_event("BackoffLimitExceeded", event_type="Warning", name="other-job", event_time="2026-12-30T14:11:00.000000Z"),
+                ],
+                json_output=False,
+                timeout=3,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("Job/tools/init-db (Complete, removed by TTL)", result.stdout)
+
+    def test_keeps_not_found_job_pending_without_newer_completed_event(self) -> None:
+        base = datetime(2026, 12, 30, 14, 0, 0, tzinfo=timezone.utc)
+
+        def ts(secs: int) -> str:
+            return (base + timedelta(seconds=secs)).isoformat().replace("+00:00", "Z")
+
+        cases = [
+            ("no_events", [], "no Completed event found"),
+            (
+                "failed_job_only",
+                [
+                    self._job_event("SuccessfulCreate", last_timestamp=ts(0)),
+                    self._job_event("BackoffLimitExceeded", event_type="Warning", last_timestamp=ts(30)),
+                ],
+                "BackoffLimitExceeded",
+            ),
+            (
+                "stale_completed_older_than_recreate",
+                [
+                    self._job_event("SuccessfulCreate", uid="job-uid-1", last_timestamp=ts(0)),
+                    self._job_event("Completed", uid="job-uid-1", last_timestamp=ts(10)),
+                    self._job_event("SuccessfulCreate", uid="job-uid-2", last_timestamp=ts(60)),
+                    self._job_event("BackoffLimitExceeded", event_type="Warning", uid="job-uid-2", last_timestamp=ts(90)),
+                ],
+                "not newer than latest SuccessfulCreate",
+            ),
+            (
+                "failure_after_completed",
+                [
+                    self._job_event("SuccessfulCreate", uid="job-uid-1", last_timestamp=ts(0)),
+                    self._job_event("Completed", uid="job-uid-1", last_timestamp=ts(10)),
+                    self._job_event("FailedCreate", event_type="Warning", uid="job-uid-2", last_timestamp=ts(60)),
+                ],
+                "FailedCreate",
+            ),
+        ]
+        for label, events, expected_detail in cases:
+            with self.subTest(label):
+                result, calls = self._run_job_rollout_check(
+                    job_response=None,
+                    events=events,
+                    timeout=1,
+                )
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn("timed out", result.stderr)
+                self.assertIn("job:tools/init-db", result.stderr)
+                self.assertIn(expected_detail, result.stderr)
+                self.assertTrue(any("events" in call for call in calls))
+
+    def test_checks_existing_jobs_without_querying_events(self) -> None:
+        with self.subTest("existing Complete Job"):
+            result, calls = self._run_job_rollout_check(
+                job_response={
+                    "metadata": {"name": "init-db"},
+                    "status": {"conditions": [{"type": "Complete", "status": "True"}]},
+                },
+                timeout=3,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            payload = json.loads(result.stdout)
+            self.assertEqual(
+                payload["kustomizations"][0]["verifiedResources"],
+                ["Job/tools/init-db (Complete)"],
+            )
+            self.assertFalse(any("events" in call for call in calls))
+
+        with self.subTest("existing Failed Job"):
+            result, calls = self._run_job_rollout_check(
+                job_response={
+                    "metadata": {"name": "init-db"},
+                    "status": {
+                        "conditions": [
+                            {"type": "Failed", "status": "True", "reason": "BackoffLimitExceeded"}
+                        ]
+                    },
+                },
+                timeout=1,
+            )
+            self.assertNotEqual(result.returncode, 0, result.stdout)
+            self.assertIn("Job failed: BackoffLimitExceeded", result.stderr)
+            self.assertFalse(any("events" in call for call in calls))
+
 
 if __name__ == "__main__":
     unittest.main()

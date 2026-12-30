@@ -32,8 +32,13 @@ spec:
             requiredDuringSchedulingIgnoredDuringExecution:
               nodeSelectorTerms:
                 - matchExpressions:
-                    - key: node-role.kubernetes.io/control-plane
-                      operator: DoesNotExist
+                    # Control planes are eligible: 8 runners need chronos, coeus,
+                    # oceanus, and tethys (2 per node). Rhea's degraded SATA link
+                    # saturates even with one runner.
+                    - key: kubernetes.io/hostname
+                      operator: NotIn
+                      values:
+                        - k8s-rhea
         topologySpreadConstraints:
           - maxSkew: 1
             topologyKey: kubernetes.io/hostname
@@ -76,6 +81,11 @@ spec:
                 mountPath: /var/run
               - name: dind-externals
                 mountPath: /home/runner/externals
+            # Explicit requests avoid Kyverno defaults while keeping CPU unthrottled.
+            resources:
+              requests:
+                cpu: 250m
+                memory: 512Mi
         containers:
           - name: runner
             image: *runnerImage
@@ -96,6 +106,12 @@ spec:
                 mountPath: /home/runner/_work
               - name: dind-sock
                 mountPath: /var/run
+            # Explicit requests avoid Kyverno's 100m/50Mi defaults and OOM-kill starvation.
+            # No CPU limit so CFS throttling does not stall build jobs.
+            resources:
+              requests:
+                cpu: 1000m
+                memory: 1Gi
         volumes:
           - name: dind-sock
             emptyDir: {}

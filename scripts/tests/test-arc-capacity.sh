@@ -35,6 +35,69 @@ check_runner_hardening() {
   ' "$1" >/dev/null
 }
 
+check_runner_scheduling() {
+  local runner_set_file=$1 set=$2
+  SET_NAME="ghar-set-${set}" yq -e '
+    (.spec.template.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms | length > 0) and
+    (.spec.template.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms | all_c(
+      ([.matchExpressions[]? |
+        select(.key == "kubernetes.io/hostname" and .operator == "NotIn" and (.values | contains(["k8s-rhea"])))] | length == 1) and
+      ([.matchExpressions[]? |
+        select(.key == "node-role.kubernetes.io/control-plane")] | length == 0)
+    )) and
+    ([.spec.template.spec.topologySpreadConstraints[]? |
+      select(
+        .maxSkew == 1 and
+        .topologyKey == "kubernetes.io/hostname" and
+        .whenUnsatisfiable == "DoNotSchedule" and
+        .labelSelector.matchLabels["actions.github.com/scale-set-name"] == strenv(SET_NAME)
+      )] | length == 1)
+  ' "$runner_set_file" >/dev/null
+}
+
+check_runner_resources() {
+  local runner_set_file=$1 set=$2
+  SET_KIND="$set" yq -e '
+    ([.spec.template.spec.containers[]? | select(.name == "runner")] | length == 1) and
+    ([.spec.template.spec.containers[]? | select(.name == "runner")][0] | (
+      ((.resources.requests.cpu | tag) == "!!str" and (.resources.requests.cpu | length > 0)) and
+      (.resources.limits.cpu == null) and
+      (
+        if strenv(SET_KIND) == "zoo" then
+          .resources.requests.cpu == "1000m" and
+          .resources.requests.memory == "1Gi"
+        else
+          true
+        end
+      )
+    )) and
+    (
+      if strenv(SET_KIND) == "zoo" then
+        ([.spec.template.spec.initContainers[]? | select(.name == "dind")][0] | (
+          .resources.requests.cpu == "250m" and
+          .resources.requests.memory == "512Mi" and
+          .resources.limits.cpu == null
+        ))
+      else
+        true
+      end
+    )
+  ' "$runner_set_file" >/dev/null
+}
+
+check_controller_resources() {
+  yq -e '
+    .spec.template.spec.priorityClassName == "system-cluster-critical" and
+    ([.spec.template.spec.containers[]? | select(.name == "manager")] | length == 1) and
+    ([.spec.template.spec.containers[]? | select(.name == "manager")][0] | (
+      .resources.requests.cpu == "50m" and
+      .resources.requests.memory == "128Mi" and
+      .resources.limits.memory == "512Mi" and
+      .resources.limits.cpu == null
+    ))
+  ' "$1" >/dev/null
+}
+
 check_network_policy() {
   local policy_file=$1 set=$2
   yq eval-all '. as $item ireduce ([]; . + $item)' "$policy_file" > "$tmpdir/policies.yaml"
@@ -131,6 +194,8 @@ check_network_policy() {
   ' "$tmpdir/policies.yaml" >/dev/null
 }
 
+failures=0
+
 for set in zoo maudecode; do
   app="kubernetes/apps/actions-runner-system/ghar-scale-set/arc-${set}"
   yq '.spec.values' "$app/helmrelease.yaml" > "$tmpdir/values.yaml"
@@ -149,6 +214,14 @@ for set in zoo maudecode; do
   if ! check_runner_hardening "$tmpdir/runner-set.yaml"; then
     printf 'ghar-set-%s must disable automountServiceAccountToken and digest-pin its dind sidecar\n' "$set" >&2
     exit 1
+  fi
+  if ! check_runner_scheduling "$tmpdir/runner-set.yaml" "$set"; then
+    printf 'ghar-set-%s must exclude k8s-rhea instead of control-plane nodes and keep maxSkew=1 topology spread\n' "$set" >&2
+    failures=1
+  fi
+  if ! check_runner_resources "$tmpdir/runner-set.yaml" "$set"; then
+    printf 'ghar-set-%s must set explicit runner/dind resource requests with no CPU limit\n' "$set" >&2
+    failures=1
   fi
   if ! check_network_policy "$app/networkpolicy.yaml" "$set"; then
     printf 'ghar-set-%s CiliumNetworkPolicy must restrict egress to DNS, non-RFC1918 internet, and explicit targets while retaining Talos deny\n' "$set" >&2
@@ -173,4 +246,22 @@ for set in zoo maudecode; do
   yq '.spec.maxRunners = 9' "$tmpdir/runner-set.yaml" > "$tmpdir/increased.yaml"
   check_capacity "$tmpdir/increased.yaml"
 done
-printf 'ok: Zoo and MaudeCode rendered capacity floors, dind/SA hardening, and egress NetworkPolicies validated\n'
+
+controller_app="kubernetes/apps/actions-runner-system/ghar-controller/app"
+yq '.spec.values' "$controller_app/helmrelease.yaml" > "$tmpdir/controller-values.yaml"
+controller_chart_url=$(yq -r '.spec.url' "$controller_app/ocirepository.yaml")
+controller_chart_version=$(yq -r '.spec.ref.tag' "$controller_app/ocirepository.yaml")
+scripts/helm-template-retry --output "$tmpdir/controller-rendered.yaml" -- \
+  template ghar-controller "$controller_chart_url" --version "$controller_chart_version" \
+  --namespace actions-runner-system -f "$tmpdir/controller-values.yaml"
+yq 'select(.kind == "Deployment" and .metadata.name == "ghar-controller")' \
+  "$tmpdir/controller-rendered.yaml" > "$tmpdir/controller-deployment.yaml"
+if ! check_controller_resources "$tmpdir/controller-deployment.yaml"; then
+  printf 'ghar-controller must declare system-cluster-critical priorityClassName and explicit manager resources\n' >&2
+  failures=1
+fi
+
+if [[ $failures -ne 0 ]]; then
+  exit 1
+fi
+printf 'ok: Zoo and MaudeCode rendered capacity floors, scheduling, resources, dind/SA hardening, egress NetworkPolicies, and controller resources validated\n'

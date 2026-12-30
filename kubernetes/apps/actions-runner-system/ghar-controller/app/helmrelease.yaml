@@ -18,3 +18,10 @@ spec:
       repository: ghcr.io/actions/gha-runner-scale-set-controller
       tag: 0.15.1@sha256:4b51a20db717b194e2f3fa96cfe2ddcb21602811f79053c75fd1a383517b9f90
     fullnameOverride: ghar-controller
+    priorityClassName: system-cluster-critical
+    resources:
+      requests:
+        cpu: 50m
+        memory: 128Mi
+      limits:
+        memory: 512Mi

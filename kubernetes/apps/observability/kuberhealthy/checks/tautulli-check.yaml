@@ -4,7 +4,7 @@ kind: KuberhealthyCheck
 metadata:
   name: plex-no-streams
 spec:
-  runInterval: 1m
+  runInterval: 5m
   timeout: 2m
   podSpec:
     containers:

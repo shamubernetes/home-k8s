@@ -98,6 +98,12 @@ spec:
               value: "true"
             - name: GF_INSTALL_PLUGINS_FORCE
               value: "true"
+            resources:
+              requests:
+                cpu: 100m
+                memory: 256Mi
+              limits:
+                memory: 1Gi
             securityContext:
               allowPrivilegeEscalation: false
               capabilities:
@@ -132,8 +138,10 @@ spec:
               value: /opt/grafana-sidecar/reload.py
             resources:
               requests:
-                cpu: 100m
-                memory: 50Mi
+                cpu: 50m
+                memory: 64Mi
+              limits:
+                memory: 256Mi
             securityContext:
               allowPrivilegeEscalation: false
               capabilities:

@@ -39,15 +39,23 @@ _BAD_WAITING_REASONS = frozenset({
     "RunContainerError",
 })
 _UMBRELLA_KUSTOMIZATIONS = frozenset({"cluster", "cluster-apps"})
+_JOB_FAILURE_EVENT_REASONS = frozenset({
+    "BackoffLimitExceeded",
+    "DeadlineExceeded",
+    "FailedCreate",
+    "FailureTarget",
+    "PodFailurePolicy",
+})
 
 
 class RolloutCheckPending(RuntimeError):
     """Raised when a live resource has not yet converged to the target state."""
 
-    def __init__(self, stage: str, detail: str) -> None:
+    def __init__(self, stage: str, detail: str, *, not_found: bool = False) -> None:
         super().__init__(detail)
         self.stage = stage
         self.detail = detail
+        self.not_found = not_found
 
 
 class RolloutFatalError(RuntimeError):
@@ -159,6 +167,7 @@ def kubectl_get_json(
     name: str | None = None,
     *,
     selector: str | None = None,
+    field_selector: str | None = None,
     stage: str,
 ) -> dict[str, Any]:
     cmd = [kubectl_bin, *kubectl_kubeconfig_args()]
@@ -169,11 +178,18 @@ def kubectl_get_json(
         cmd.append(name)
     if selector:
         cmd.extend(["-l", selector])
+    if field_selector:
+        cmd.extend(["--field-selector", field_selector])
     cmd.extend(["-o", "json"])
     result = run_cmd(cmd)
     if result.returncode != 0:
         detail = result.stderr.strip().splitlines()[0] if result.stderr.strip() else f"exit {result.returncode}"
-        raise RolloutCheckPending(stage, f"kubectl get {kind} {name or selector or ''} failed: {detail}")
+        target = name or selector or field_selector or ""
+        raise RolloutCheckPending(
+            stage,
+            f"kubectl get {kind} {target} failed: {detail}",
+            not_found="(NotFound)" in result.stderr,
+        )
     try:
         parsed = json.loads(result.stdout)
     except json.JSONDecodeError as exc:
@@ -439,6 +455,118 @@ def verify_job(namespace: str, obj: dict[str, Any]) -> str:
     raise RolloutCheckPending(stage, "waiting for Job Complete=True")
 
 
+def _event_timestamp(event: dict[str, Any]) -> datetime | None:
+    series = event.get("series")
+    candidates = (
+        series.get("lastObservedTime") if isinstance(series, dict) else None,
+        event.get("lastTimestamp"),
+        event.get("eventTime"),
+        event.get("firstTimestamp"),
+        (event.get("metadata") or {}).get("creationTimestamp"),
+    )
+    for raw in candidates:
+        if isinstance(raw, str) and raw.strip():
+            try:
+                return parse_iso_utc(raw)
+            except ValueError:
+                continue
+    return None
+
+
+def _job_events_confirm_ttl_completion(
+    namespace: str,
+    name: str,
+    items: list[dict[str, Any]],
+) -> tuple[bool, str | None]:
+    latest_completed: datetime | None = None
+    latest_completed_uid: str | None = None
+    latest_create: datetime | None = None
+    latest_create_uid: str | None = None
+    latest_failure: datetime | None = None
+    latest_failure_reason: str | None = None
+
+    for event in items:
+        if not isinstance(event, dict):
+            continue
+        involved = event.get("involvedObject") or event.get("regarding")
+        if isinstance(involved, dict) and involved:
+            if involved.get("kind") and involved.get("kind") != "Job":
+                continue
+            if involved.get("name") and involved.get("name") != name:
+                continue
+            if namespace and involved.get("namespace") and involved.get("namespace") != namespace:
+                continue
+        uid = (str(involved.get("uid") or "").strip() or None) if isinstance(involved, dict) else None
+        reason = str(event.get("reason") or "").strip()
+        event_type = str(event.get("type") or "").strip()
+        ts = _event_timestamp(event)
+
+        if reason == "Completed" and event_type != "Warning":
+            if ts is None:
+                continue
+            if latest_completed is None or ts > latest_completed:
+                latest_completed = ts
+                latest_completed_uid = uid
+            elif ts == latest_completed and uid != latest_completed_uid:
+                latest_completed_uid = None
+        elif reason == "SuccessfulCreate":
+            if ts is None:
+                return False, "Job SuccessfulCreate event is missing a timestamp"
+            if latest_create is None or ts > latest_create:
+                latest_create = ts
+                latest_create_uid = uid
+            elif ts == latest_create and uid != latest_create_uid:
+                latest_create_uid = None
+        elif event_type == "Warning" or reason in _JOB_FAILURE_EVENT_REASONS:
+            if ts is None:
+                return False, f"Job failure event ({reason or event_type}) is missing a timestamp"
+            if latest_failure is None or ts > latest_failure:
+                latest_failure = ts
+                latest_failure_reason = reason or event_type
+
+    if latest_completed is None:
+        if latest_failure_reason:
+            return False, f"latest Job failure event: {latest_failure_reason}"
+        return False, "no Completed event found"
+
+    if latest_create is not None:
+        same_job_same_second = (
+            latest_completed == latest_create
+            and latest_completed_uid is not None
+            and latest_completed_uid == latest_create_uid
+        )
+        if latest_completed <= latest_create and not same_job_same_second:
+            return False, "latest Completed event is not newer than latest SuccessfulCreate"
+
+    if latest_failure is not None and latest_failure >= latest_completed:
+        return False, f"Job failure event ({latest_failure_reason}) is not older than Completed"
+
+    return True, None
+
+
+def verify_job_resource(kubectl_bin: str, namespace: str, name: str) -> str:
+    stage = f"job:{namespace}/{name}"
+    try:
+        obj = kubectl_get_json(kubectl_bin, "job", namespace, name, stage=stage)
+    except RolloutCheckPending as exc:
+        if not exc.not_found:
+            raise
+        events = kubectl_get_json(
+            kubectl_bin,
+            "events",
+            namespace,
+            field_selector=f"involvedObject.kind=Job,involvedObject.name={name}",
+            stage=stage,
+        )
+        items = [i for i in (events.get("items") or []) if isinstance(i, dict)]
+        confirmed, reason = _job_events_confirm_ttl_completion(namespace, name, items)
+        if confirmed:
+            return f"Job/{namespace}/{name} (Complete, removed by TTL)"
+        detail = f"{exc.detail}; {reason}" if reason else exc.detail
+        raise RolloutCheckPending(stage, detail) from exc
+    return verify_job(namespace, obj)
+
+
 def verify_helmrelease_workloads(
     kubectl_bin: str,
     namespace: str,
@@ -614,10 +742,7 @@ def verify_once(
                         )
                         verified_children.append(verify_daemonset(kubectl_bin, eff_ns, obj))
                 elif res_kind == "Job" and res_group == "batch":
-                    obj = kubectl_get_json(
-                        kubectl_bin, "job", eff_ns, res_name, stage=f"job:{eff_ns}/{res_name}"
-                    )
-                    verified_children.append(verify_job(eff_ns, obj))
+                    verified_children.append(verify_job_resource(kubectl_bin, eff_ns, res_name))
                 elif res_kind == "HTTPRoute" and res_group == "gateway.networking.k8s.io":
                     obj = kubectl_get_json(
                         kubectl_bin,

@@ -4,17 +4,9 @@ kind: HelmRelease
 metadata:
   name: grafana-operator
 spec:
-  interval: 30m
   chartRef:
     kind: OCIRepository
     name: grafana-operator
-  install:
-    remediation:
-      retries: 3
-  upgrade:
-    cleanupOnFail: true
-    remediation:
-      retries: 3
   values:
     namespaceScope: true
     leaderElect: true

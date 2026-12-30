@@ -6,6 +6,8 @@ resources:
 - ./dnsendpoint.yaml
 - ./externalsecret.yaml
 - ./helmrelease.yaml
+components:
+- ../../../../components/helmrelease-defaults
 configMapGenerator:
 - name: cloudflared-configmap
   files:

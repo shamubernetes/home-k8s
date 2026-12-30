@@ -4,18 +4,9 @@ kind: HelmRelease
 metadata:
   name: victoria-logs-collector
 spec:
-  interval: 30m
   chartRef:
     kind: OCIRepository
     name: victoria-logs-collector
-  install:
-    remediation:
-      retries: -1
-  upgrade:
-    cleanupOnFail: true
-    remediation:
-      strategy: rollback
-      retries: 3
   dependsOn:
   - name: victoria-logs
     namespace: observability

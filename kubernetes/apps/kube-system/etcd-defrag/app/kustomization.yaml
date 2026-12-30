@@ -7,3 +7,5 @@ resources:
   - ./configmap.yaml
   - ./networkpolicy.yaml
   - ./helmrelease.yaml
+components:
+  - ../../../../components/helmrelease-defaults

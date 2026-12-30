@@ -4,17 +4,9 @@ kind: HelmRelease
 metadata:
   name: cert-manager
 spec:
-  interval: 10m
   chartRef:
     kind: OCIRepository
     name: cert-manager
-  install:
-    remediation:
-      retries: 3
-  upgrade:
-    cleanupOnFail: true
-    remediation:
-      retries: 3
   values:
     image:
       repository: quay.io/jetstack/cert-manager-controller

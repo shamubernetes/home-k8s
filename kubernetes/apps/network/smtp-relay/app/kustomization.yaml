@@ -5,6 +5,8 @@ resources:
 - ./ocirepository.yaml
 - ./externalsecret.yaml
 - ./helmrelease.yaml
+components:
+- ../../../../components/helmrelease-defaults
 configMapGenerator:
 - name: smtp-relay-configmap
   files:

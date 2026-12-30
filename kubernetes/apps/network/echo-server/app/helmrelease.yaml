@@ -4,17 +4,9 @@ kind: HelmRelease
 metadata:
   name: echo-server
 spec:
-  interval: 10m
   chartRef:
     kind: OCIRepository
     name: echo-server
-  install:
-    remediation:
-      retries: 3
-  upgrade:
-    cleanupOnFail: true
-    remediation:
-      retries: 3
   values:
     controllers:
       echo-server:

@@ -1,4 +1,6 @@
 # yaml-language-server: $schema=https://k8s-schemas.pages.dev/source.toolkit.fluxcd.io/helmrepository_v1.json
+# HTTP HelmRepository exception (AGENTS.md OCI Helm Chart Sources policy):
+# upstream open-telemetry/opentelemetry-helm-charts does not publish public OCI chart packages.
 apiVersion: source.toolkit.fluxcd.io/v1
 kind: HelmRepository
 metadata:

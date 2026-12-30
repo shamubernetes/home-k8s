@@ -54,8 +54,8 @@ metadata:
     kopiur.home-operations.com/run-requested: "2026-10-21T10:49:00Z"
 spec:
   schedule:
-    cron: 45 2 * * *
-    timezone: America/New_York
+    cron: 15 6 * * *
+    timezone: UTC
   selection:
     latestOnly: true
   pruning:

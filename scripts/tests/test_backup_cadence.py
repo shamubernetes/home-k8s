@@ -9,6 +9,77 @@ import unittest
 from lib.test_helpers import REPO_ROOT as ROOT, load_yaml_docs, render_kustomize_docs
 
 VARIABLE = re.compile(r'^\$\{([A-Z][A-Z0-9_]*)(?::-([^}]*))?\}$')
+DURATION_UNIT_SECONDS = {'s': 1, 'm': 60, 'h': 3600, 'd': 86400}
+DURATION_PART = re.compile(r'(\d+)([smhd])')
+HEAVY_KOPIUR_APPS = ('stash', 'plex', 'sonarr', 'victoria-traces', 'victoria-metrics-ha')
+
+
+def parse_duration_seconds(value):
+    if not isinstance(value, str) or not value:
+        return None
+    parts = DURATION_PART.findall(value)
+    if not parts or ''.join(num + unit for num, unit in parts) != value:
+        return None
+    return sum(int(num) * DURATION_UNIT_SECONDS[unit] for num, unit in parts)
+
+
+def daily_utc_minute(cron, timezone, ny_offset_hours):
+    fields = cron.split()
+    if len(fields) == 6:
+        # CNPG 6-field cron: second minute hour dom month dow
+        minute_field, hour_field = fields[1], fields[2]
+    elif len(fields) == 5:
+        minute_field, hour_field = fields[0], fields[1]
+    else:
+        return None
+    if not (minute_field.isdecimal() and hour_field.isdecimal()):
+        return None
+    minute, hour = int(minute_field), int(hour_field)
+    if timezone == 'America/New_York':
+        hour = (hour + ny_offset_hours) % 24
+    elif timezone not in ('UTC', '', None):
+        raise ValueError(f'Unsupported backup schedule timezone: {timezone}')
+    return hour * 60 + minute
+
+
+def circular_minute_gap(a, b):
+    diff = abs(a - b)
+    return min(diff, 1440 - diff)
+
+
+def iter_backup_kustomizations():
+    app_root = ROOT / 'kubernetes/apps'
+    ks_files = sorted(set(app_root.rglob('ks.yaml')) | set(app_root.rglob('*-ks.yaml')))
+    markers = (
+        'kind: SnapshotSchedule',
+        'kind: SnapshotReplication',
+        'kind: ScheduledBackup',
+        'kopiur-policy-base',
+        'backup-native',
+        'backup-candidate',
+        'kopiur-nas',
+        'kopiur-r2',
+        'kopiur-postgres',
+        'kopiur-api',
+        'kopiur-es',
+        'kopiur-native-auth',
+    )
+    for ks_path in ks_files:
+        for doc in load_yaml_docs(ks_path):
+            if not isinstance(doc, dict) or doc.get('kind') != 'Kustomization':
+                continue
+            spec = doc.get('spec') or {}
+            if spec.get('suspend', False):
+                continue
+            rel = str(spec.get('path') or '').lstrip('./').rstrip('/')
+            target = ROOT / rel
+            if not target.is_dir():
+                continue
+            if any(
+                any(marker in yml.read_text(encoding='utf-8') for marker in markers)
+                for yml in target.rglob('*.yaml')
+            ):
+                yield ks_path, target
 
 
 def resolve(value, variables):
@@ -235,6 +306,86 @@ class CadenceTests(unittest.TestCase):
         self.assertIsNotNone(deep_match, deep_capacity)
         self.assertGreaterEqual(int(deep_match[1]), int(capture_match[1]))
 
+    def test_active_backup_schedules_are_staggered_with_jitter(self):
+        active_jobs = []
+        missing_or_zero_jitter = []
+        for ks_path, target in iter_backup_kustomizations():
+            app_name = target.relative_to(ROOT / 'kubernetes/apps').parts[1]
+            for doc in render_kustomize_docs(target, ks_path=ks_path):
+                if not isinstance(doc, dict):
+                    continue
+                kind = doc.get('kind')
+                spec = doc.get('spec') or {}
+                if kind == 'ScheduledBackup':
+                    if spec.get('suspend', False):
+                        continue
+                    cron = str(spec.get('schedule') or '')
+                    if daily_utc_minute(cron, 'UTC', 5) is None:
+                        continue
+                    active_jobs.append((kind, app_name, doc['metadata']['name'], cron, 'UTC'))
+                elif kind in ('SnapshotSchedule', 'SnapshotReplication'):
+                    sched = spec.get('schedule') or {}
+                    if spec.get('suspend', False) or sched.get('suspend', False):
+                        continue
+                    cron = str(sched.get('cron') or '')
+                    tz = str(sched.get('timezone') or 'UTC')
+                    jitter = sched.get('jitter')
+                    jitter_seconds = parse_duration_seconds(jitter)
+                    if jitter_seconds is None or jitter_seconds <= 0:
+                        missing_or_zero_jitter.append(
+                            f"{app_name}/{kind}/{doc['metadata']['name']} (jitter={jitter!r})"
+                        )
+                    active_jobs.append((kind, app_name, doc['metadata']['name'], cron, tz))
+
+        failures = []
+        if missing_or_zero_jitter:
+            failures.append(f'missing/zero jitter: {missing_or_zero_jitter}')
+
+        for label, ny_offset in (('EST', 5), ('EDT', 4)):
+            by_minute = {}
+            heavy_by_kind = {'SnapshotSchedule': [], 'SnapshotReplication': []}
+            for kind, app_name, name, cron, tz in active_jobs:
+                minute = daily_utc_minute(cron, tz, ny_offset)
+                self.assertIsNotNone(minute, f'Expected daily cron for {app_name}/{kind}/{name}: {cron}')
+                by_minute.setdefault(minute, []).append(f'{kind}:{name}')
+                if app_name in HEAVY_KOPIUR_APPS and kind in heavy_by_kind:
+                    heavy_by_kind[kind].append((minute, app_name, name))
+
+            collisions = {
+                f'{m // 60:02d}:{m % 60:02d}Z': jobs
+                for m, jobs in sorted(by_minute.items())
+                if len(jobs) > 1
+            }
+            if collisions:
+                failures.append(f'collisions ({label}): {collisions}')
+
+            for kind, entries in heavy_by_kind.items():
+                entries.sort()
+                for i in range(len(entries)):
+                    for j in range(i + 1, len(entries)):
+                        gap = circular_minute_gap(entries[i][0], entries[j][0])
+                        if gap < 15:
+                            failures.append(
+                                f'heavy {kind} gap {gap}m < 15m ({label}): '
+                                f'{entries[i][2]} vs {entries[j][2]}'
+                            )
+        self.assertEqual(failures, [], '\n'.join(failures))
+
+    def test_kopiur_externalsecrets_use_hourly_refresh(self):
+        too_frequent = set()
+        for ks_path, target in iter_backup_kustomizations():
+            for doc in render_kustomize_docs(target, ks_path=ks_path):
+                if not isinstance(doc, dict) or doc.get('kind') != 'ExternalSecret':
+                    continue
+                name = (doc.get('metadata') or {}).get('name', '')
+                if 'kopiur' not in name:
+                    continue
+                interval = (doc.get('spec') or {}).get('refreshInterval')
+                seconds = parse_duration_seconds(interval)
+                if seconds is not None and seconds < 3600:
+                    too_frequent.add(f'{name}={interval}')
+        self.assertEqual(sorted(too_frequent), [],
+                         f'Kopiur ExternalSecrets should refresh at >= 1h: {sorted(too_frequent)}')
 
 if __name__ == '__main__':
     unittest.main()

@@ -124,19 +124,10 @@ spec:
             )
     toolbox:
       enabled: true
+    # Keep rook-config-override present (mounted non-optionally by Rook daemons)
+    # while managing OSD scrub settings exclusively via cephClusterSpec.cephConfig.
     configOverride: |
-      [osd]
-      osd_scrub_begin_hour = 0
-      osd_scrub_end_hour = 23
-      osd_scrub_sleep = 0.1
-      osd_scrub_priority = 1
-      osd_max_scrubs = 1
-      osd_scrub_load_threshold = 4.0
-      osd_scrub_during_recovery = false
-      osd_deep_scrub_interval = 604800
-      osd_deep_scrub_randomize_ratio = 0.50
-      osd_scrub_interval_randomize_ratio = 0.50
-      ; end
+      ; managed via cephClusterSpec.cephConfig
 
     cephClusterSpec:
       security:
@@ -169,8 +160,8 @@ spec:
           # Remove after the Tentacle fixes are included in a stable release.
           log_max_recent: "100"
         osd:
-          osd_scrub_begin_hour: "0"
-          osd_scrub_end_hour: "23"
+          osd_scrub_begin_hour: "9"
+          osd_scrub_end_hour: "17"
           osd_scrub_sleep: "0.1"
           osd_scrub_priority: "1"
           osd_max_scrubs: "1"
@@ -342,7 +333,7 @@ spec:
       isDefault: false
       deletionPolicy: Delete
     cephObjectStores:
-    - name: ceph-objectstore
+    - name: &cephObjectStoreName ceph-objectstore
       spec:
         metadataPool:
           failureDomain: host
@@ -357,6 +348,15 @@ spec:
         gateway:
           hostNetwork: false
           port: 80
+          placement:
+            topologySpreadConstraints:
+            - maxSkew: 1
+              topologyKey: kubernetes.io/hostname
+              whenUnsatisfiable: DoNotSchedule
+              labelSelector:
+                matchLabels:
+                  app.kubernetes.io/name: ceph-rgw
+                  app.kubernetes.io/part-of: *cephObjectStoreName
           resources:
             requests:
               cpu: 100m

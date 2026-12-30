@@ -178,9 +178,9 @@ spec:
     name: chaptarr
   schedule:
     suspend: false
-    cron: 16 20 * * *
-    timezone: America/New_York
-    jitter: 0s
+    cron: 50 23 * * *
+    timezone: UTC
+    jitter: 5m
     runOnCreate: false
     concurrencyPolicy: Forbid
     startingDeadlineSeconds: 3600
@@ -214,9 +214,9 @@ spec:
     parallel: 8
     policies: none
   schedule:
-    cron: 15 21 * * *
-    timezone: America/New_York
-    jitter: 0s
+    cron: 22 5 * * *
+    timezone: UTC
+    jitter: 5m
   selection:
     identities:
       include:

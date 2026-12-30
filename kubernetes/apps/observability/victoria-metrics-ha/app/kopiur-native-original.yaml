@@ -156,9 +156,9 @@ spec:
     parallel: 8
     policies: none
   schedule:
-    cron: 47 2 * * *
-    timezone: America/New_York
-    jitter: 0s
+    cron: 25 7 * * *
+    timezone: UTC
+    jitter: 5m
   selection:
     identities:
       include:

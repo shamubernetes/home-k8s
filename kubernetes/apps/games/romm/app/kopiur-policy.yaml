@@ -156,8 +156,8 @@ metadata:
   name: ${APP}-daily
 spec:
   schedule:
-    cron: 0 21 * * *
-    timezone: America/New_York
+    cron: 35 3 * * *
+    timezone: UTC
     jitter: 5m
     startingDeadlineSeconds: 3600
     suspend: false
@@ -172,8 +172,8 @@ metadata:
     kopiur.home-operations.com/run-requested: "2026-10-21T06:25:00Z"
 spec:
   schedule:
-    cron: 0 22 * * *
-    timezone: America/New_York
+    cron: 35 6 * * *
+    timezone: UTC
     jitter: 5m
   selection:
     latestOnly: true

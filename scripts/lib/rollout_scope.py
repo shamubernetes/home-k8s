@@ -37,6 +37,17 @@ CLUSTER_WIDE_LIVE_PREFIXES: tuple[str, ...] = (
     "kubernetes/templates/",
 )
 
+_SHARED_KUSTOMIZE_PREFIXES: tuple[str, ...] = (
+    "kubernetes/components/",
+    "kubernetes/templates/",
+)
+
+_KUSTOMIZATION_FILENAMES: tuple[str, ...] = (
+    "kustomization.yaml",
+    "kustomization.yml",
+    "Kustomization",
+)
+
 DESTRUCTIVE_KINDS: frozenset[str] = frozenset({
     "BackupPolicy",
     "Database",
@@ -313,6 +324,152 @@ def parse_ks_file(
     return targets
 
 
+def _find_kustomization_file(directory: Path) -> Path | None:
+    for filename in _KUSTOMIZATION_FILENAMES:
+        candidate = directory / filename
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def _direct_kustomization_refs(
+    directory: Path,
+    resolved_root: Path,
+    *,
+    yq_bin: str = "yq",
+) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    kustomization_file = _find_kustomization_file(directory)
+    if kustomization_file is None:
+        return (), ()
+
+    dir_refs: set[str] = set()
+    file_refs: set[str] = set()
+    for doc in load_yaml_documents(kustomization_file, yq_bin=yq_bin):
+        for field_name in ("resources", "components", "bases"):
+            entries = doc.get(field_name)
+            if not isinstance(entries, list):
+                continue
+            for raw_entry in entries:
+                if not isinstance(raw_entry, str):
+                    continue
+                ref = raw_entry.strip()
+                if not ref or "://" in ref or "?" in ref or Path(ref).is_absolute():
+                    continue
+                candidate = (directory / ref).resolve()
+                try:
+                    rel = normalize_rel_path(candidate.relative_to(resolved_root).as_posix())
+                except ValueError:
+                    continue
+                if not rel:
+                    continue
+                if candidate.is_dir():
+                    dir_refs.add(rel)
+                else:
+                    file_refs.add(rel)
+
+    return tuple(sorted(dir_refs)), tuple(sorted(file_refs))
+
+
+def _collect_transitive_refs(
+    start_rel: str,
+    resolved_root: Path,
+    *,
+    direct_cache: dict[str, tuple[tuple[str, ...], tuple[str, ...]]],
+    yq_bin: str = "yq",
+) -> tuple[set[str], set[str]]:
+    start = normalize_rel_path(start_rel)
+    if not start:
+        return set(), set()
+
+    visited_dirs: set[str] = set()
+    ref_dirs: set[str] = set()
+    ref_files: set[str] = set()
+    stack: list[str] = [start]
+
+    while stack:
+        current = stack.pop()
+        if current in visited_dirs:
+            continue
+        visited_dirs.add(current)
+        current_dir = (resolved_root / current).resolve()
+        try:
+            resolved_rel = normalize_rel_path(current_dir.relative_to(resolved_root).as_posix())
+        except ValueError:
+            continue
+        if not current_dir.is_dir():
+            continue
+        if resolved_rel:
+            ref_dirs.add(resolved_rel)
+        if resolved_rel not in direct_cache:
+            direct_cache[resolved_rel] = _direct_kustomization_refs(
+                current_dir,
+                resolved_root,
+                yq_bin=yq_bin,
+            )
+        dir_refs, file_refs = direct_cache[resolved_rel]
+        ref_files.update(file_refs)
+        for child_dir in dir_refs:
+            ref_dirs.add(child_dir)
+            if child_dir not in visited_dirs:
+                stack.append(child_dir)
+
+    return ref_dirs, ref_files
+
+
+def _matches_shared_paths(
+    shared_paths: Iterable[str],
+    ref_dirs: set[str],
+    ref_files: set[str],
+) -> bool:
+    for shared_path in shared_paths:
+        if shared_path in ref_files:
+            return True
+        for ref_dir in ref_dirs:
+            if shared_path == ref_dir or shared_path.startswith(ref_dir + "/"):
+                return True
+    return False
+
+
+def _discover_shared_consumers(
+    shared_paths: list[str],
+    repo_root: Path,
+    *,
+    default_ks_namespace: str,
+    yq_bin: str = "yq",
+) -> list[KustomizationTarget]:
+    apps_root = repo_root / "kubernetes" / "apps"
+    if not apps_root.is_dir():
+        return []
+
+    resolved_root = repo_root.resolve()
+    direct_cache: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {}
+    consumers: list[KustomizationTarget] = []
+
+    for ks_file in sorted(apps_root.rglob("*ks.yaml")):
+        if ks_file.name != "ks.yaml" and not ks_file.name.endswith("-ks.yaml"):
+            continue
+        rel_parts = ks_file.relative_to(apps_root).parts
+        category = rel_parts[0] if len(rel_parts) >= 2 else ""
+        for target in parse_ks_file(
+            ks_file,
+            category=category,
+            default_namespace=default_ks_namespace,
+            yq_bin=yq_bin,
+        ):
+            if not target.path:
+                continue
+            ref_dirs, ref_files = _collect_transitive_refs(
+                target.path,
+                resolved_root,
+                direct_cache=direct_cache,
+                yq_bin=yq_bin,
+            )
+            if _matches_shared_paths(shared_paths, ref_dirs, ref_files):
+                consumers.append(target)
+
+    return consumers
+
+
 def discover_kustomization_targets(
     changed_files: Iterable[str],
     repo_root: Path,
@@ -356,6 +513,7 @@ def discover_kustomization_targets(
 
     need_cluster_apps = False
     need_cluster = False
+    shared_paths: list[str] = []
 
     for path in normalized_files:
         if not path.startswith("kubernetes/"):
@@ -364,7 +522,11 @@ def discover_kustomization_targets(
             need_cluster = True
             need_cluster_apps = True
             continue
-        if path.startswith(("kubernetes/templates/", "kubernetes/components/", "kubernetes/bootstrap/")):
+        if path.startswith(_SHARED_KUSTOMIZE_PREFIXES):
+            need_cluster_apps = True
+            shared_paths.append(path)
+            continue
+        if path.startswith("kubernetes/bootstrap/"):
             need_cluster_apps = True
             continue
         if path == "kubernetes/apps/kustomization.yaml":
@@ -415,6 +577,15 @@ def discover_kustomization_targets(
                     yq_bin=yq_bin,
                 ):
                     add_target(target)
+
+    if shared_paths:
+        for consumer in _discover_shared_consumers(
+            shared_paths,
+            repo_root,
+            default_ks_namespace=default_ks_namespace,
+            yq_bin=yq_bin,
+        ):
+            add_target(consumer)
 
     if need_cluster:
         add_target(KustomizationTarget(

@@ -16,6 +16,8 @@ count=0
 count=$((count + 1))
 printf '%s\n' "$count" > "$FAKE_HELM_COUNT"
 printf 'attempt-%s\n' "$count"
+[[ -z ${FAKE_HELM_STDERR:-} ]] || printf '%s\n' "$FAKE_HELM_STDERR" >&2
+[[ -z ${FAKE_HELM_HANG:-} ]] || exec sleep 60
 if (( count < ${FAKE_HELM_SUCCEED_ON:-999} )); then
   exit "${FAKE_HELM_STATUS:-42}"
 fi
@@ -41,6 +43,35 @@ set -e
 [[ $status == 42 ]]
 [[ $(< "$tmpdir/count") == 3 ]]
 [[ ! -e $tmpdir/failure.yaml ]]
+
+# A chart or values error fails at once and keeps Helm's status and message.
+rm -f "$tmpdir/count"
+set +e
+FAKE_HELM_STDERR='Error: parse error at (demo/templates/x.yaml:1): missing value for if' \
+  scripts/helm-template-retry --output "$tmpdir/failure.yaml" -- template test chart \
+  >/dev/null 2>"$tmpdir/permanent.err"
+status=$?
+set -e
+[[ $status == 42 ]]
+[[ $(< "$tmpdir/count") == 1 ]]
+grep -Fq 'missing value for if' "$tmpdir/permanent.err"
+
+# A download error keeps its retries.
+rm -f "$tmpdir/count"
+if FAKE_HELM_STDERR='Error: looks like "https://charts.example.test" is not a valid chart repository or cannot be reached' \
+  scripts/helm-template-retry --output "$tmpdir/failure.yaml" -- template test chart >/dev/null 2>&1; then
+  exit 1
+fi
+[[ $(< "$tmpdir/count") == 3 ]]
+
+set +e
+FAKE_HELM_HANG=true HELM_TEMPLATE_ATTEMPTS=1 HELM_TEMPLATE_TIMEOUT=1s \
+  scripts/helm-template-retry --output "$tmpdir/failure.yaml" -- template test chart \
+  >/dev/null 2>"$tmpdir/timeout.err"
+status=$?
+set -e
+[[ $status == 124 ]]
+grep -Fq 'helm timed out after 1s' "$tmpdir/timeout.err"
 
 if HELM_TEMPLATE_ATTEMPTS=0 scripts/helm-template-retry \
   --output "$tmpdir/invalid.yaml" -- template test chart >/dev/null 2>&1; then

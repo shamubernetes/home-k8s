@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 import re
@@ -21,6 +22,13 @@ def positive(value: str) -> float:
     number = float(value)
     if not 0 < number <= 120:
         raise argparse.ArgumentTypeError("must be greater than zero and at most 120")
+    return number
+
+
+def worker_count(value: str) -> int:
+    number = int(value)
+    if not 1 <= number <= 32:
+        raise argparse.ArgumentTypeError("must be between 1 and 32")
     return number
 
 
@@ -76,15 +84,23 @@ def main() -> int:
     parser.add_argument("--attempts", type=int, choices=range(1, 4), default=3)
     parser.add_argument("--timeout", type=positive, default=30)
     parser.add_argument("--retry-delay", type=positive, default=2)
+    parser.add_argument("--jobs", type=worker_count, default=6, help="images inspected at once")
     args = parser.parse_args()
     try:
         images = json.loads(args.images_json)
         if not isinstance(images, list) or any(not isinstance(i, str) or not PIN.fullmatch(i) for i in images):
             raise ValueError("images must be a JSON array of digest-pinned references")
-        for image in sorted(set(images)):
-            inspect(image, args)
-            print(f"available linux/amd64: {image}")
-        print(f"Registry availability verified for {len(set(images))} images.")
+        images = sorted(set(images))
+        with ThreadPoolExecutor(max_workers=args.jobs) as pool:
+            inspections = [pool.submit(inspect, image, args) for image in images]
+            try:
+                for image, inspection in zip(images, inspections):
+                    inspection.result()
+                    print(f"available linux/amd64: {image}")
+            except (OSError, ValueError):
+                pool.shutdown(cancel_futures=True)
+                raise
+        print(f"Registry availability verified for {len(images)} images.")
     except (OSError, ValueError) as error:
         print(f"check-registry-image-availability: {error}", file=sys.stderr)
         return 1

@@ -9,6 +9,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+TIMEOUT = re.compile(r"([1-9][0-9]*)s?$")
 STATUS = {"✗": "failed", "⊘": "blocked"}
 LINE = re.compile(
     r"^\s*([✗⊘])\s+"
@@ -51,9 +52,24 @@ def main() -> int:
         print(err, file=sys.stderr)
         return 2
 
+    raw_timeout = os.environ.get("FLATE_TIMEOUT", "600s")
+    timeout = TIMEOUT.match(raw_timeout)
+    if timeout is None:
+        print(f"FLATE_TIMEOUT must be a positive number of seconds: {raw_timeout}", file=sys.stderr)
+        return 2
+
     command = [flate, "--no-progress", "test", "all", "--path", cluster_path]
     try:
-        result = subprocess.run(command, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        result = subprocess.run(
+            command,
+            text=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            timeout=int(timeout.group(1)),
+        )
+    except subprocess.TimeoutExpired:
+        print(f"Flate timed out after {timeout.group(1)}s", file=sys.stderr)
+        return 2
     except OSError as err:
         print(f"unable to run Flate: {err}", file=sys.stderr)
         return 2

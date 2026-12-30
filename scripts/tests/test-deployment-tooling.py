@@ -1997,6 +1997,45 @@ raise SystemExit(2)
             self.assertEqual(mismatch.returncode, 2)
             self.assertIn("does not match --repo", mismatch.stderr)
 
+    def test_pr_deliver_bounds_hung_checks_and_confirms_a_timed_out_merge(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            temp = Path(raw)
+            gh = self.executable(
+                temp / "gh",
+                "#!/bin/sh\n"
+                'case "$1 $2 $*" in\n'
+                f'  *number,title,headRefOid,files*) echo \'{{"number": 123, "title": "docs: x", "headRefOid": "{"a" * 40}", "files": [{{"path": "docs/x.md"}}]}}\' ;;\n'
+                f'  *state,headRefOid,mergeCommit*) echo \'{{"state": "MERGED", "headRefOid": "{"a" * 40}", "mergeCommit": {{"oid": "{"c" * 40}"}}}}\' ;;\n'
+                f'  "pr view "*) echo {"a" * 40} ;;\n'
+                '  "pr $FAKE_GH_HANG "*) exec sleep 60 ;;\n'
+                "esac\n",
+            )
+
+            def deliver(hang: str, *options: str) -> subprocess.CompletedProcess[str]:
+                return subprocess.run(
+                    [str(self.repo / "scripts/pr-deliver"), "123", "--repo", "shamubernetes/home-k8s", *options],
+                    cwd=self.repo,
+                    env=clean_subprocess_env(
+                        extra={
+                            "GH_BIN": str(gh),
+                            "GH_TIMEOUT": "5",
+                            "FAKE_GH_HANG": hang,
+                            "TMPDIR": str(temp),
+                        }
+                    ),
+                    text=True,
+                    capture_output=True,
+                )
+
+            hung_checks = deliver("checks", "--watch-timeout", "1")
+            self.assertEqual(hung_checks.returncode, 124, hung_checks.stderr)
+            self.assertIn("did not finish within 1s", hung_checks.stderr)
+
+            hung_merge = deliver("merge", "--merge")
+            self.assertEqual(hung_merge.returncode, 0, hung_merge.stderr)
+            self.assertIn("merge request timed out", hung_merge.stderr)
+            self.assertIn("merged shamubernetes/home-k8s#123 at " + "c" * 12, hung_merge.stdout)
+
     def test_pin_image_port_tag_validation_digest_check_and_python_fallback(self) -> None:
         import http.server
         import ssl

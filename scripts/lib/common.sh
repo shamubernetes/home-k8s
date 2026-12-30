@@ -47,6 +47,8 @@ _cleanup_retry_atomic_tmp() {
   fi
 }
 
+# A retried command that sets _RETRY_PERMANENT=true before failing is not run
+# again.
 retry_atomic_output() {
   local label=$1
   local output=$2
@@ -73,7 +75,7 @@ retry_atomic_output() {
   trap _cleanup_retry_atomic_tmp EXIT
   rm -f "$output"
 
-  local attempt status
+  local attempt status _RETRY_PERMANENT=false
   for ((attempt = 1; attempt <= attempts; attempt++)); do
     : > "$_RETRY_ATOMIC_TMP"
     if "$@" > "$_RETRY_ATOMIC_TMP"; then
@@ -88,6 +90,10 @@ retry_atomic_output() {
       return 0
     else
       status=$?
+    fi
+    if [[ $_RETRY_PERMANENT == true ]]; then
+      printf '%s failed with an error that a retry cannot fix\n' "$label" >&2
+      exit "$status"
     fi
     if ((attempt == attempts)); then
       printf '%s failed after %s attempts\n' "$label" "$attempts" >&2

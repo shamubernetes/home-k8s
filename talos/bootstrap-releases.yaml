@@ -1,0 +1,54 @@
+# Bootstrap releases installed on a fresh cluster before Flux reconciles GitOps.
+# Chart OCI URLs, versions, and shared values files are derived directly from
+# kubernetes/apps/ by scripts/talos-render-helmfile.
+helmDefaults:
+  wait: true
+  waitForJobs: true
+  timeout: 600
+  force: true
+
+releases:
+- name: prometheus-operator-crds
+  namespace: observability
+  app: observability/prometheus-operator-crds
+- name: cilium
+  namespace: kube-system
+  app: kube-system/cilium
+  needs:
+  - observability/prometheus-operator-crds
+- name: coredns
+  namespace: kube-system
+  app: kube-system/coredns
+  needs:
+  - observability/prometheus-operator-crds
+  - kube-system/cilium
+- name: kubelet-csr-approver
+  namespace: kube-system
+  app: kube-system/kubelet-csr-approver
+  needs:
+  - observability/prometheus-operator-crds
+  - kube-system/cilium
+  - kube-system/coredns
+- name: spegel
+  namespace: kube-system
+  app: kube-system/spegel
+  needs:
+  - observability/prometheus-operator-crds
+  - kube-system/cilium
+  - kube-system/coredns
+  - kube-system/kubelet-csr-approver
+- name: flux-operator
+  namespace: flux-system
+  app: flux-system/flux-operator
+  createNamespace: true
+  force: false
+  needs:
+  - observability/prometheus-operator-crds
+  - kube-system/cilium
+  - kube-system/coredns
+- name: flux-instance
+  namespace: flux-system
+  app: flux-system/flux-instance
+  force: false
+  needs:
+  - flux-system/flux-operator

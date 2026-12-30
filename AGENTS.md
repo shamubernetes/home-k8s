@@ -220,6 +220,7 @@ explicit owner instruction may change this capacity requirement.
 - Native multi-document templates: `talos/cluster.yaml.j2`, `talos/controlplane.yaml.j2`, `talos/worker.yaml.j2`
 - Per-node native patches: `talos/nodes/<hostname>.yaml`
 - Rendered per-node configs (gitignored): `talos/clusterconfig/`
+- Bootstrap Helmfile topology & template: `talos/bootstrap-releases.yaml`, `talos/helmfile.yaml.gotmpl` (chart OCI URLs, versions, and shared values derived from `kubernetes/apps/` via `scripts/talos-render-helmfile` / `task talos:render-helmfile`)
 - Encrypted secrets: `talos/talsecret.sops.yaml`, `talos/patches/global/ghcr-auth.sops.yaml`
 
 ## Unattended Ticket Delivery & Safety Contract

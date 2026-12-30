@@ -44,6 +44,10 @@ tasks:
       EOF
 
       "{{.ROOT_DIR}}/scripts/talos-schematic-id" "{{.TALOS_DIR}}/schematic.yaml" >/dev/null
+      "{{.ROOT_DIR}}/scripts/talos-render-helmfile" \
+        --repo-root "{{.ROOT_DIR}}" \
+        --spec "{{.TALOS_DIR}}/bootstrap-releases.yaml" \
+        --relative-to "{{.TALOS_DIR}}" >/dev/null
       talosctl gen secrets --output-file "$tmp/talsecret.yaml" >/dev/null
       "{{.ROOT_DIR}}/scripts/talos-render-configs" \
         --talos-dir "{{.TALOS_DIR}}" \
@@ -51,6 +55,10 @@ tasks:
         --ghcr-auth-file "$tmp/ghcr-auth.yaml" \
         --out-dir "$tmp/clusterconfig" \
         --no-gitignore
+
+  render-helmfile:
+    desc: Render the bootstrap Helmfile from GitOps manifests under kubernetes/apps
+    cmd: '"{{.ROOT_DIR}}/scripts/talos-render-helmfile" --repo-root "{{.ROOT_DIR}}" --spec "{{.TALOS_DIR}}/bootstrap-releases.yaml" --relative-to "{{.TALOS_DIR}}"'
 
   render:
     desc: Render the real Talos machine configs into the ignored clusterconfig directory

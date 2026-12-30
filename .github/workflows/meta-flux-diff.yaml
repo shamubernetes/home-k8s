@@ -16,6 +16,7 @@ jobs:
   test:
     name: Flate - Test
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
     - name: Get Flate-related files
       id: relevant
@@ -57,6 +58,7 @@ jobs:
   diff:
     name: Flate - Diff
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     permissions:
       contents: read
     steps:
@@ -104,16 +106,8 @@ jobs:
           --allow-missing-kinds Secret \
           --path pull/kubernetes \
           --path-orig default/kubernetes \
-          --output github > rendered.diff &
-        resource_pid=$!
-        flate --no-progress diff images \
-          --allow-missing-kinds Secret \
-          --path pull/kubernetes \
-          --path-orig default/kubernetes \
-          --output json > images.json &
-        image_pid=$!
-        wait "$resource_pid"
-        wait "$image_pid"
+          --output github > rendered.diff
+        pull/scripts/flate-diff-images < rendered.diff > images.json
 
     - name: Build rendered review
       if: ${{ steps.kubernetes.outputs.changed_files != '[]' }}
@@ -174,6 +168,7 @@ jobs:
     - diff
     name: Flate - Success
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
     - name: Check required jobs
       env:

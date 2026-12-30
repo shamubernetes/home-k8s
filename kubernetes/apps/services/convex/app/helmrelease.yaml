@@ -10,10 +10,6 @@ spec:
   values:
     controllers:
       backend:
-        # Preserve verified backend placement during the upstream namespace repair.
-        pod:
-          nodeSelector:
-            kubernetes.io/hostname: k8s-chronos
         strategy: RollingUpdate
         rollingUpdate:
           surge: "0"
@@ -66,7 +62,6 @@ spec:
             image:
               repository: ghcr.io/convex/convex-backend
               tag: latest@sha256:1f2044e3eac463ac78973b136c0baf72d4ada602611d853d6f99f280e29e0a98
-              pullPolicy: IfNotPresent
             env:
               INSTANCE_NAME: convex
               DO_NOT_REQUIRE_SSL: "1"
@@ -173,6 +168,7 @@ spec:
     persistence:
       data:
         type: persistentVolumeClaim
+        retain: true
         accessMode: ReadWriteOnce
         size: 5Gi
         storageClass: ceph-block

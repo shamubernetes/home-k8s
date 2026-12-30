@@ -305,6 +305,7 @@ class PrometheusAlertRuleTests(unittest.TestCase):
         expected_alert = {
             "exp_labels": {
                 "severity": "warning",
+                "application_name": "barman_cloud_backup",
                 "namespace": "database",
                 "job": "database/postgres17",
             },

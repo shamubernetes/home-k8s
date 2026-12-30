@@ -96,3 +96,4 @@ spec:
       for: 15m
       labels:
         severity: warning
+        application_name: barman_cloud_backup

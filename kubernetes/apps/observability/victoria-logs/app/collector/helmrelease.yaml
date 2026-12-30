@@ -32,7 +32,7 @@ spec:
           fieldPath: spec.nodeName
     remoteWrite:
     - url: http://victoria-logs.observability.svc.cluster.local:9428
-      maxDiskUsagePerURL: 10GB
+      maxDiskUsagePerURL: 2GB
     collector:
       extraFields: '{"collector_node":"%{KUBE_NODE_NAME}"}'
       streamFields:
@@ -52,7 +52,6 @@ spec:
         cpu: 40m
         memory: 128Mi
       limits:
-        cpu: "1"
         memory: 512Mi
     tolerations:
     - operator: Exists

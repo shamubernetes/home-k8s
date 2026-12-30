@@ -26,6 +26,12 @@ spec:
       extraArgs:
       - --web.cert-file=/cert/cert
       - --web.key-file=/cert/key
+      resources:
+        requests:
+          cpu: 50m
+          memory: 64Mi
+        limits:
+          memory: 256Mi
       image:
         registry: quay.io
         repository: prometheus-operator/prometheus-operator
@@ -48,6 +54,8 @@ spec:
           requests:
             cpu: 50m
             memory: 128Mi
+          limits:
+            memory: 256Mi
         alertmanagerConfiguration:
           name: alertmanager
           global:
@@ -99,10 +107,11 @@ spec:
         tsdb:
           outOfOrderTimeWindow: 5m
         retention: 14d
-        retentionSize: 50GB
+        retentionSize: 40GB
         resources:
           requests:
             cpu: 100m
+            memory: 1Gi
           limits:
             memory: 3000Mi
         storageSpec:
@@ -138,6 +147,8 @@ spec:
         requests:
           cpu: 35m
           memory: 50Mi
+        limits:
+          memory: 128Mi
       prometheus:
         monitor:
           enabled: true
@@ -153,10 +164,16 @@ spec:
         registry: registry.k8s.io
         repository: kube-state-metrics/kube-state-metrics
         tag: v2.21.0@sha256:f087de8d12aa88c73469aaec9e72371c299bab95ee662144ba7a31ce848b0b47
+      resources:
+        requests:
+          cpu: 50m
+          memory: 128Mi
+        limits:
+          memory: 512Mi
       metricLabelsAllowlist:
-      - pods=[*]
-      - deployments=[*]
-      - persistentvolumeclaims=[*]
+      - pods=[app.kubernetes.io/name,app.kubernetes.io/instance,app.kubernetes.io/component,app.kubernetes.io/managed-by,kopiur.home-operations.com/config]
+      - deployments=[app.kubernetes.io/name,app.kubernetes.io/instance,app.kubernetes.io/component,app.kubernetes.io/managed-by,kopiur.home-operations.com/config]
+      - persistentvolumeclaims=[app.kubernetes.io/name,app.kubernetes.io/instance,app.kubernetes.io/component,app.kubernetes.io/managed-by,kopiur.home-operations.com/config,excluded_from_alerts]
       rbac:
         extraRules:
         - apiGroups: [kustomize.toolkit.fluxcd.io]
@@ -167,9 +184,6 @@ spec:
           verbs: [list, watch]
         - apiGroups: [source.toolkit.fluxcd.io]
           resources: [gitrepositories, helmrepositories, helmcharts, ocirepositories, buckets]
-          verbs: [list, watch]
-        - apiGroups: [image.toolkit.fluxcd.io]
-          resources: [imagerepositories, imagepolicies, imageupdateautomations]
           verbs: [list, watch]
         - apiGroups: [tuppr.home-operations.com]
           resources: [talosupgrades]
@@ -229,24 +243,6 @@ spec:
                 group: source.toolkit.fluxcd.io
                 version: v1
                 kind: Bucket
-              metricNamePrefix: gotk
-              metrics: *gotkResourceInfoMetrics
-            - groupVersionKind:
-                group: image.toolkit.fluxcd.io
-                version: v1
-                kind: ImageRepository
-              metricNamePrefix: gotk
-              metrics: *gotkResourceInfoMetrics
-            - groupVersionKind:
-                group: image.toolkit.fluxcd.io
-                version: v1
-                kind: ImagePolicy
-              metricNamePrefix: gotk
-              metrics: *gotkResourceInfoMetrics
-            - groupVersionKind:
-                group: image.toolkit.fluxcd.io
-                version: v1
-                kind: ImageUpdateAutomation
               metricNamePrefix: gotk
               metrics: *gotkResourceInfoMetrics
             - groupVersionKind:

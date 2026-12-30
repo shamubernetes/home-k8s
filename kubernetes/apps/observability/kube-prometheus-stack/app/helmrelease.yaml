@@ -365,6 +365,6 @@ spec:
           - alert: OomKilled
             annotations:
               summary: Container {{ $labels.container }} in pod {{ $labels.namespace }}/{{ $labels.pod }} has been OOMKilled {{ $value | printf "%.0f" }} times in the last 10 minutes.
-            expr: (increase(kube_pod_container_status_restarts_total[10m]) >= 1) and ignoring (reason) max_over_time(kube_pod_container_status_last_terminated_reason{reason="OOMKilled"}[10m]) == 1
+            expr: (increase(kube_pod_container_status_restarts_total[10m]) >= 1) and ignoring (reason) kube_pod_container_status_last_terminated_reason{reason="OOMKilled"} == 1
             labels:
               severity: critical

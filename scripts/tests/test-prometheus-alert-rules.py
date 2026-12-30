@@ -131,34 +131,27 @@ class PrometheusAlertRuleTests(unittest.TestCase):
                 ],
             },
             {
-                "name": "OOMKill followed by non-OOM Error crash within 10m still fires",
+                "name": "historical OOMKill followed later by a non-OOM Error restart does not fire",
                 "interval": "1m",
                 "input_series": [
                     {
                         "series": f"kube_pod_container_status_restarts_total{{{base_labels}}}",
-                        "values": "0+0x10 1 2+0x10",
+                        "values": "1+0x20 2+0x10",
                     },
                     {
                         "series": f"kube_pod_container_status_last_terminated_reason{{{oom_labels}}}",
-                        "values": "0+0x10 1 0+0x10",
+                        "values": "1+0x20 0+0x10",
                     },
                     {
                         "series": f"kube_pod_container_status_last_terminated_reason{{{err_labels}}}",
-                        "values": "0+0x11 1+0x10",
+                        "values": "0+0x20 1+0x10",
                     },
                 ],
                 "alert_rule_test": [
                     {
-                        "eval_time": "13m",
+                        "eval_time": "22m",
                         "alertname": "OomKilled",
-                        "exp_alerts": [
-                            {
-                                "exp_labels": expected_alert["exp_labels"],
-                                "exp_annotations": {
-                                    "summary": "Container app in pod services/demo-0 has been OOMKilled 2 times in the last 10 minutes.",
-                                },
-                            }
-                        ],
+                        "exp_alerts": [],
                     },
                 ],
             },

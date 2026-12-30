@@ -96,7 +96,7 @@ spec:
         drop:
           - ALL
         add:
-          - DAC_READ_SEARCH
+          - DAC_OVERRIDE
     podSecurityContext:
       runAsUser: 0
       runAsGroup: 0

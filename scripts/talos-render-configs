@@ -1,71 +1,366 @@
-#!/usr/bin/env bash
-set -euo pipefail
+#!/usr/bin/env python3
+"""Render and strictly validate native Talos machine configs and talosconfig."""
 
-usage() {
-  echo "usage: talos-render-configs --talos-dir <dir> --secret-file <file> --out-dir <dir> [--no-gitignore]" >&2
-  exit 2
-}
+from __future__ import annotations
 
-talos_dir=
-secret_file=
-out_dir=
-no_gitignore=false
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from typing import Any
 
-while (( $# > 0 )); do
-  case "$1" in
-    --talos-dir)
-      (( $# >= 2 )) || usage
-      talos_dir=$2
-      shift 2
-      ;;
-    --secret-file)
-      (( $# >= 2 )) || usage
-      secret_file=$2
-      shift 2
-      ;;
-    --out-dir)
-      (( $# >= 2 )) || usage
-      out_dir=$2
-      shift 2
-      ;;
-    --no-gitignore)
-      no_gitignore=true
-      shift
-      ;;
-    *)
-      usage
-      ;;
-  esac
-done
-
-[[ -n "$talos_dir" && -n "$secret_file" && -n "$out_dir" ]] || usage
-
-script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-
-genconfig_args=(
-  genconfig
-  --config-file "$talos_dir/talconfig.yaml"
-  --secret-file "$secret_file"
-  --out-dir "$out_dir"
+ALLOWED_CLUSTER_KEYS = frozenset(
+    {
+        "talosVersion",
+        "kubernetesVersion",
+        "clusterName",
+        "endpoint",
+        "podSubnets",
+        "serviceSubnets",
+        "certSANs",
+        "nodes",
+    }
 )
-if [[ "$no_gitignore" == true ]]; then
-  genconfig_args+=(--no-gitignore)
-fi
+ALLOWED_NODE_KEYS = frozenset({"hostname", "ipAddress", "role"})
+ALLOWED_ROLES = frozenset({"controlplane", "worker"})
+_ENC_RE = re.compile(r"ENC\[[A-Z0-9_]+,")
+_SAFE_NAME_RE = re.compile(r"^[a-z0-9]([a-z0-9-]*[a-z0-9])?$")
+_SEMVER_RE = re.compile(r"^v\d+\.\d+\.\d+(?:-[A-Za-z0-9.]+)?$")
 
-"$script_dir/check-talconfig-keys" "$talos_dir/talconfig.yaml"
-talhelper "${genconfig_args[@]}"
-"$script_dir/append-talos-config-documents" \
-  "$out_dir" \
-  "$talos_dir/patches/global/containerd.yaml" \
-  "$talos_dir/patches/global/nfs.yaml"
 
-found=false
-for config in "$out_dir"/*.yaml; do
-  [[ -f "$config" ]] || continue
-  talosctl validate --mode metal --strict --config "$config"
-  found=true
-done
-if [[ "$found" != true ]]; then
-  echo "no rendered Talos machine configs found in $out_dir" >&2
-  exit 1
-fi
+def _run(cmd: list[str], *, capture: bool = False) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        cmd,
+        check=True,
+        text=True,
+        capture_output=capture,
+    )
+
+
+def _load_single_yaml(path: Path) -> Any:
+    if not path.is_file():
+        raise ValueError(f"required file not found: {path}")
+    result = _run(["yq", "ea", "-o=json", "[.]", str(path)], capture=True)
+    docs = json.loads(result.stdout)
+    if len(docs) != 1:
+        raise ValueError(f"expected exactly one YAML document in {path}, found {len(docs)}")
+    return docs[0]
+
+
+def _require_nonempty_str(mapping: dict[str, Any], key: str, path: str) -> str:
+    value = mapping.get(key)
+    if not isinstance(value, str) or not value.strip():
+        full = f"{path}.{key}" if path else key
+        raise ValueError(f"missing or invalid string field {full}")
+    return value
+
+
+def _require_str_list(mapping: dict[str, Any], key: str) -> list[str]:
+    value = mapping.get(key)
+    if not isinstance(value, list) or not value or not all(isinstance(v, str) and v.strip() for v in value):
+        raise ValueError(f"missing or invalid string list field {key}")
+    return list(value)
+
+
+def validate_cluster_config(talos_dir: Path) -> dict[str, Any]:
+    cluster_path = talos_dir / "cluster.yaml"
+    data = _load_single_yaml(cluster_path)
+    if not isinstance(data, dict):
+        raise ValueError(f"{cluster_path} must be a YAML mapping")
+
+    unknown_top = sorted(set(data) - ALLOWED_CLUSTER_KEYS)
+    if unknown_top:
+        raise ValueError(f"unknown cluster config key(s): {', '.join(unknown_top)}")
+
+    for key in ("talosVersion", "kubernetesVersion", "clusterName", "endpoint"):
+        _require_nonempty_str(data, key, "")
+    for key in ("talosVersion", "kubernetesVersion"):
+        if not _SEMVER_RE.fullmatch(data[key]):
+            raise ValueError(f"invalid version format for {key}: {data[key]!r}")
+    if not _SAFE_NAME_RE.fullmatch(data["clusterName"]):
+        raise ValueError(f"invalid clusterName: {data['clusterName']!r}")
+    for key in ("podSubnets", "serviceSubnets", "certSANs"):
+        _require_str_list(data, key)
+
+    nodes = data.get("nodes")
+    if not isinstance(nodes, list) or not nodes:
+        raise ValueError("cluster.yaml must define at least one node in nodes")
+
+    seen_hosts: set[str] = set()
+    seen_ips: set[str] = set()
+    controlplane_count = 0
+    nodes_dir = talos_dir / "nodes"
+    if not nodes_dir.is_dir():
+        raise ValueError(f"nodes directory not found: {nodes_dir}")
+
+    for index, node in enumerate(nodes):
+        node_path = f"nodes[{index}]"
+        if not isinstance(node, dict):
+            raise ValueError(f"{node_path} must be a mapping")
+        unknown_node = sorted(set(node) - ALLOWED_NODE_KEYS)
+        if unknown_node:
+            joined = ", ".join(f"{node_path}.{k}" for k in unknown_node)
+            raise ValueError(f"unknown cluster config key(s): {joined}")
+
+        hostname = _require_nonempty_str(node, "hostname", node_path)
+        if not _SAFE_NAME_RE.fullmatch(hostname):
+            raise ValueError(f"invalid {node_path}.hostname: {hostname!r}")
+        ip_address = _require_nonempty_str(node, "ipAddress", node_path)
+        role = _require_nonempty_str(node, "role", node_path)
+        if role not in ALLOWED_ROLES:
+            raise ValueError(f"{node_path}.role must be one of {sorted(ALLOWED_ROLES)}, got {role!r}")
+        if hostname in seen_hosts:
+            raise ValueError(f"duplicate node hostname in cluster.yaml: {hostname}")
+        if ip_address in seen_ips:
+            raise ValueError(f"duplicate node ipAddress in cluster.yaml: {ip_address}")
+        seen_hosts.add(hostname)
+        seen_ips.add(ip_address)
+        if role == "controlplane":
+            controlplane_count += 1
+
+        node_file = nodes_dir / f"{hostname}.yaml"
+        if not node_file.is_file():
+            raise ValueError(f"missing node patch file for {hostname}: {node_file}")
+
+    if controlplane_count == 0:
+        raise ValueError("cluster.yaml must define at least one controlplane node")
+
+    actual_node_files = {p.stem for p in nodes_dir.glob("*.yaml")}
+    orphans = sorted(actual_node_files - seen_hosts)
+    if orphans:
+        raise ValueError(
+            f"unreferenced node patch file(s) under {nodes_dir}: {', '.join(f'{n}.yaml' for n in orphans)}"
+        )
+
+    for required_file in (
+        talos_dir / "schematic.yaml",
+        talos_dir / "cluster.yaml.j2",
+        talos_dir / "controlplane.yaml.j2",
+        talos_dir / "worker.yaml.j2",
+    ):
+        if not required_file.is_file():
+            raise ValueError(f"required template or schematic not found: {required_file}")
+
+    return data
+
+
+def _resolve_ghcr_auth(ghcr_auth_path: Path, tmp_dir: Path) -> Path:
+    if not ghcr_auth_path.is_file():
+        raise ValueError(f"GHCR auth file not found: {ghcr_auth_path}")
+    doc = _load_single_yaml(ghcr_auth_path)
+    if not isinstance(doc, dict):
+        raise ValueError(f"{ghcr_auth_path} must be a YAML mapping")
+
+    resolved = ghcr_auth_path
+    if "sops" in doc:
+        decrypted_path = tmp_dir / "ghcr-auth.yaml"
+        decrypted = _run(["sops", "--decrypt", str(ghcr_auth_path)], capture=True).stdout
+        decrypted_path.write_text(decrypted, encoding="utf-8")
+        os.chmod(decrypted_path, 0o600)
+        resolved = decrypted_path
+        doc = _load_single_yaml(resolved)
+
+    if not isinstance(doc, dict) or doc.get("kind") != "RegistryAuthConfig":
+        raise ValueError(f"{ghcr_auth_path} must render a RegistryAuthConfig document")
+    raw_text = resolved.read_text(encoding="utf-8")
+    if _ENC_RE.search(raw_text):
+        raise ValueError(f"{ghcr_auth_path} still contains encrypted SOPS values after resolution")
+    return resolved
+
+
+def render_configs(
+    *,
+    talos_dir: Path,
+    secret_file: Path,
+    out_dir: Path,
+    ghcr_auth_file: Path | None = None,
+    no_gitignore: bool = False,
+) -> list[Path]:
+    if not secret_file.is_file():
+        raise ValueError(f"secret file not found: {secret_file}")
+
+    cluster = validate_cluster_config(talos_dir)
+    script_dir = Path(__file__).resolve().parent
+    schematic_id = _run(
+        [str(script_dir / "talos-schematic-id"), str(talos_dir / "schematic.yaml")],
+        capture=True,
+    ).stdout.strip()
+    if not re.fullmatch(r"[0-9a-f]{64}", schematic_id):
+        raise ValueError(f"invalid schematic ID returned: {schematic_id!r}")
+
+    auth_source = ghcr_auth_file or (talos_dir / "patches" / "global" / "ghcr-auth.sops.yaml")
+
+    old_umask = os.umask(0o077)
+    try:
+        with tempfile.TemporaryDirectory(prefix="talos-render-") as raw_tmp:
+            tmp_dir = Path(raw_tmp)
+            resolved_auth = _resolve_ghcr_auth(auth_source, tmp_dir)
+
+            cluster_yaml = talos_dir / "cluster.yaml"
+            rendered_templates: dict[str, Path] = {}
+            for name in ("cluster", "controlplane", "worker"):
+                target = tmp_dir / f"{name}.yaml"
+                _run(
+                    [
+                        "minijinja-cli",
+                        "--strict",
+                        "-a",
+                        "none",
+                        "-D",
+                        f"schematicID={schematic_id}",
+                        "-o",
+                        str(target),
+                        str(talos_dir / f"{name}.yaml.j2"),
+                        str(cluster_yaml),
+                        str(secret_file),
+                    ]
+                )
+                rendered_templates[name] = target
+
+            staged_dir = tmp_dir / "staged"
+            staged_dir.mkdir(mode=0o700)
+
+            cluster_name = cluster["clusterName"]
+            endpoint = cluster["endpoint"]
+            staged_configs: list[Path] = []
+            cp_ips: list[str] = []
+            all_ips: list[str] = []
+
+            for node in cluster["nodes"]:
+                hostname = node["hostname"]
+                ip_address = node["ipAddress"]
+                role = node["role"]
+                all_ips.append(ip_address)
+                if role == "controlplane":
+                    cp_ips.append(ip_address)
+
+                node_patch = talos_dir / "nodes" / f"{hostname}.yaml"
+                staged_file = staged_dir / f"{cluster_name}-{hostname}.yaml"
+                _run(
+                    [
+                        "talosctl",
+                        "machineconfig",
+                        "patch",
+                        str(rendered_templates["cluster"]),
+                        "--patch",
+                        f"@{rendered_templates[role]}",
+                        "--patch",
+                        f"@{resolved_auth}",
+                        "--patch",
+                        f"@{node_patch}",
+                        "--output",
+                        str(staged_file),
+                    ]
+                )
+                os.chmod(staged_file, 0o600)
+                staged_configs.append(staged_file)
+
+            staged_talosconfig = staged_dir / "talosconfig"
+            _run(
+                [
+                    "talosctl",
+                    "gen",
+                    "config",
+                    cluster_name,
+                    endpoint,
+                    "--with-secrets",
+                    str(secret_file),
+                    "--output-types",
+                    "talosconfig",
+                    "--output",
+                    str(staged_talosconfig),
+                    "--force",
+                ]
+            )
+            _run(
+                [
+                    "talosctl",
+                    "--talosconfig",
+                    str(staged_talosconfig),
+                    "config",
+                    "endpoint",
+                    *cp_ips,
+                ]
+            )
+            _run(
+                [
+                    "talosctl",
+                    "--talosconfig",
+                    str(staged_talosconfig),
+                    "config",
+                    "node",
+                    *all_ips,
+                ]
+            )
+            os.chmod(staged_talosconfig, 0o600)
+
+            for config_path in staged_configs:
+                _run(
+                    [
+                        "talosctl",
+                        "validate",
+                        "--mode",
+                        "metal",
+                        "--strict",
+                        "--config",
+                        str(config_path),
+                    ]
+                )
+
+            out_dir.mkdir(parents=True, exist_ok=True)
+            if not no_gitignore:
+                gitignore = out_dir / ".gitignore"
+                if not gitignore.exists():
+                    gitignore.write_text(
+                        "# Generated from encrypted source material. This covers future node names too.\n"
+                        "*\n"
+                        "!.gitignore\n",
+                        encoding="utf-8",
+                    )
+                    os.chmod(gitignore, 0o644)
+
+            rendered_configs: list[Path] = []
+            for staged_file in staged_configs:
+                dest = out_dir / staged_file.name
+                shutil.copyfile(staged_file, dest)
+                os.chmod(dest, 0o600)
+                rendered_configs.append(dest)
+            dest_talosconfig = out_dir / "talosconfig"
+            shutil.copyfile(staged_talosconfig, dest_talosconfig)
+            os.chmod(dest_talosconfig, 0o600)
+
+            return rendered_configs
+    finally:
+        os.umask(old_umask)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--talos-dir", required=True, type=Path)
+    parser.add_argument("--secret-file", required=True, type=Path)
+    parser.add_argument("--out-dir", required=True, type=Path)
+    parser.add_argument("--ghcr-auth-file", type=Path)
+    parser.add_argument("--no-gitignore", action="store_true")
+    args = parser.parse_args(argv)
+
+    render_configs(
+        talos_dir=args.talos_dir,
+        secret_file=args.secret_file,
+        out_dir=args.out_dir,
+        ghcr_auth_file=args.ghcr_auth_file,
+        no_gitignore=args.no_gitignore,
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        raise SystemExit(main())
+    except (OSError, ValueError, json.JSONDecodeError, subprocess.CalledProcessError) as exc:
+        print(f"talos-render-configs: {exc}", file=sys.stderr)
+        raise SystemExit(1) from exc

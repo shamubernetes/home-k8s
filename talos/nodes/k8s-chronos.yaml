@@ -1,0 +1,31 @@
+machine:
+  install:
+    disk: /dev/nvme0n1
+  sysctls:
+    net.core.netdev_budget: "1200"
+    net.core.netdev_budget_usecs: "4000"
+    net.core.netdev_max_backlog: "16384"
+---
+apiVersion: v1alpha1
+kind: HostnameConfig
+auto: "off"
+hostname: k8s-chronos
+---
+# The live address belongs to this name. Renaming the link to ethSel0 makes
+# Talos remove and re-add the address when the config is applied (K8S-280).
+apiVersion: v1alpha1
+kind: LinkConfig
+name: enp0s31f6
+mtu: 1500
+addresses:
+  - address: 10.100.47.50/24
+routes:
+  - gateway: 10.100.47.1
+---
+# The Intel I219-V drops packets during Ceph replication bursts at its defaults.
+apiVersion: v1alpha1
+kind: EthernetConfig
+name: enp0s31f6 # Talos passes this to ethtool, so use the kernel name, not a link alias
+rings:
+  rx: 4096
+  tx: 4096

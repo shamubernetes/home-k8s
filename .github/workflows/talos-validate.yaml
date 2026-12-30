@@ -27,7 +27,7 @@ jobs:
     - name: Install tools
       uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
       with:
-        install_args: task talosctl github:budimanjojo/talhelper helm yq
+        install_args: task talosctl aqua:mitsuhiko/minijinja helm python yq
         cache: true
         fetch_from_github: false
 

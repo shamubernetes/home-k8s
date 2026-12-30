@@ -2436,6 +2436,58 @@ fi
             self.assertEqual(helm_args[helm_args.index("--repo") + 1], "https://charts.example.test")
             self.assertNotIn("--version", helm_args, f"unexpected --version in {helm_args}")
 
+    def test_validate_app_keeps_own_charts_out_of_the_shared_helm_cache(self) -> None:
+        for owner, shared in (("thezoo-house", False), ("example", True)):
+            with self.subTest(owner=owner), tempfile.TemporaryDirectory() as raw:
+                temp = Path(raw)
+                repo = temp / "repo"
+                repo.mkdir()
+                self._create_validate_app_fixture_repo(
+                    repo,
+                    app_resources={
+                        "helmrelease.yaml": (
+                            "apiVersion: helm.toolkit.fluxcd.io/v2\n"
+                            "kind: HelmRelease\n"
+                            "metadata:\n"
+                            "  name: demo\n"
+                            "spec:\n"
+                            "  chartRef:\n"
+                            "    kind: OCIRepository\n"
+                            "    name: demo\n"
+                        ),
+                        "ocirepository.yaml": (
+                            "apiVersion: source.toolkit.fluxcd.io/v1\n"
+                            "kind: OCIRepository\n"
+                            "metadata:\n"
+                            "  name: demo\n"
+                            "spec:\n"
+                            f"  url: oci://ghcr.io/{owner}/charts/demo\n"
+                            "  ref:\n"
+                            "    tag: 1.0.0\n"
+                        ),
+                    },
+                )
+                bin_dir = temp / "bin"
+                bin_dir.mkdir()
+                self._write_fake_helm(bin_dir, temp / "helm-args.json")
+                (bin_dir / "helm").rename(bin_dir / "render")
+                write_executable(
+                    bin_dir / "helm",
+                    "#!/usr/bin/env bash\n"
+                    'mkdir -p "$HELM_CONTENT_CACHE" && touch "$HELM_CONTENT_CACHE/demo.chart"\n'
+                    f'exec "{bin_dir}/render" "$@"\n',
+                )
+                cache = temp / "cache"
+                result = subprocess.run(
+                    [str(repo / "scripts/validate-app"), "--offline", "tools/demo"],
+                    cwd=repo,
+                    env=clean_subprocess_env(bin_dir, {"HELM_CONTENT_CACHE": str(cache)}),
+                    text=True,
+                    capture_output=True,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual((cache / "demo.chart").exists(), shared)
+
     def test_validate_app_isolates_flux_envsubst_preserves_multiline_and_surfaces_kubectl_stderr(
         self,
     ) -> None:

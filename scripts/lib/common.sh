@@ -232,3 +232,36 @@ discover_helmrelease_app_dirs() {
     return 1
   fi
 }
+
+# Print the apps from the ALL_APPS file at or below any wanted path, given as
+# arguments or one per line in HELM_IMAGE_APPS_FILE. Paths may start with
+# kubernetes/apps/, and those without a HelmRelease match nothing. Without
+# either input every app is wanted.
+select_helmrelease_apps() {
+  local all_apps=$1 app path wanted=()
+  shift
+  wanted=("$@")
+  if [[ -n ${HELM_IMAGE_APPS_FILE:-} ]]; then
+    [[ -r $HELM_IMAGE_APPS_FILE ]] || {
+      printf 'HELM_IMAGE_APPS_FILE is not readable: %s\n' "$HELM_IMAGE_APPS_FILE" >&2
+      exit 1
+    }
+    while IFS= read -r path || [[ -n $path ]]; do
+      [[ -z $path ]] || wanted+=("$path")
+    done < "$HELM_IMAGE_APPS_FILE"
+  elif (( $# == 0 )); then
+    cat "$all_apps"
+    return
+  fi
+  while IFS= read -r app; do
+    for path in ${wanted[@]+"${wanted[@]}"}; do
+      path=${path#./}
+      path=${path#kubernetes/apps/}
+      path=${path%/}
+      if [[ $app == "$path" || $app == "$path"/* ]]; then
+        printf '%s\n' "$app"
+        break
+      fi
+    done
+  done < "$all_apps"
+}

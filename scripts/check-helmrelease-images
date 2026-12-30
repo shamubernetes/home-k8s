@@ -11,7 +11,8 @@ images with scripts/helm-image-pin-baseline.txt.
 Apps limit the run to HelmReleases at or below those paths, for example
 "media/plex" or "kubernetes/apps/media/plex/app". HELM_IMAGE_APPS_FILE names a
 file with one such path per line. Paths without a HelmRelease are ignored, so a
-list of changed apps can be passed as is.
+list of changed apps can be passed as is. The policy files are checked for stale
+entries even when no app is selected.
 
 HELM_IMAGE_JOBS bounds concurrent renders. HELM_IMAGE_SHARD_COUNT and
 HELM_IMAGE_SHARD_INDEX split the selected apps.
@@ -28,17 +29,6 @@ script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 source "${script_dir}/lib/common.sh"
 
 need git kubectl python3 timeout yq
-
-app_filter=("$@")
-if [[ -n ${HELM_IMAGE_APPS_FILE:-} ]]; then
-  [[ -r $HELM_IMAGE_APPS_FILE ]] || {
-    printf 'HELM_IMAGE_APPS_FILE is not readable: %s\n' "$HELM_IMAGE_APPS_FILE" >&2
-    exit 1
-  }
-  while IFS= read -r app || [[ -n $app ]]; do
-    [[ -n $app ]] && app_filter+=("$app")
-  done < "$HELM_IMAGE_APPS_FILE"
-fi
 
 repo_root=$(git rev-parse --show-toplevel)
 cd "$repo_root"
@@ -63,25 +53,7 @@ expected="${tmpdir}/expected"
 
 discover_helmrelease_app_dirs "$repo_root" "$all_apps" "$tmpdir"
 
-if (( $# > 0 )) || [[ -n ${HELM_IMAGE_APPS_FILE:-} ]]; then
-  while IFS= read -r app; do
-    for wanted in ${app_filter[@]+"${app_filter[@]}"}; do
-      wanted=${wanted#./}
-      wanted=${wanted#kubernetes/apps/}
-      wanted=${wanted%/}
-      if [[ $app == "$wanted" || $app == "$wanted"/* ]]; then
-        printf '%s\n' "$app"
-        break
-      fi
-    done
-  done < "$all_apps" > "$selected_apps"
-  if [[ ! -s $selected_apps ]]; then
-    printf 'ok: none of the requested apps contain a HelmRelease\n'
-    exit 0
-  fi
-else
-  selected_apps=$all_apps
-fi
+select_helmrelease_apps "$all_apps" "$@" > "$selected_apps"
 
 shard_count=${HELM_IMAGE_SHARD_COUNT:-1}
 shard_index=${HELM_IMAGE_SHARD_INDEX:-0}
@@ -94,7 +66,7 @@ shard_index=${HELM_IMAGE_SHARD_INDEX:-0}
   exit 1
 }
 app_count=$(awk 'END { print NR }' "$selected_apps")
-(( shard_count <= app_count )) || {
+(( shard_count <= app_count || (app_count == 0 && shard_count == 1) )) || {
   printf 'HELM_IMAGE_SHARD_COUNT %s exceeds discovered application count %s\n' "$shard_count" "$app_count" >&2
   exit 1
 }

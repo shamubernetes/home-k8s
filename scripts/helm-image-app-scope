@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# Read changed file paths on stdin and print the <category>/<app> directories
+# they belong to. Print nothing when any path is outside a single app, because
+# such a file can change how other apps render and every app must be checked.
+set -euo pipefail
+
+awk -F/ '
+  !/^kubernetes\/apps\/[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+\/./ { shared = 1 }
+  { apps[$3 "/" $4] = 1 }
+  END { if (!shared) for (app in apps) print app }
+' | sort

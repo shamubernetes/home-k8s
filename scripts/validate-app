@@ -397,7 +397,16 @@ while IFS= read -r release_name; do
   if [[ -n "$repository_url" ]]; then
     helm_args+=(--repo "$repository_url")
   fi
-  "${repo_root}/scripts/helm-template-retry" \
+  # CI shares Helm's chart cache between runs of this public repository, and any
+  # pull request can read it. Our own registries hold private charts, so theirs
+  # stay out of the cache.
+  helm_env=()
+  case $chart_ref in
+    oci://ghcr.io/maudecode/* | oci://ghcr.io/shamubernetes/* | oci://ghcr.io/thezoo-house/*)
+      helm_env=(env "HELM_CONTENT_CACHE=${tmpdir}/own-charts")
+      ;;
+  esac
+  ${helm_env[@]+"${helm_env[@]}"} "${repo_root}/scripts/helm-template-retry" \
     --output "$rendered" -- "${helm_args[@]}"
 
   "${repo_root}/scripts/check-kubernetes-documents" "$rendered"

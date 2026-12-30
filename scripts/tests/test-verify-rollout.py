@@ -598,6 +598,262 @@ raise SystemExit(2)
             self.assertEqual(json.loads(talos_only.stdout)["mode"], "no-flux-changes")
             self.assertIn("task talos:apply", talos_only.stderr)
 
+    def test_accepts_suspended_jobs_and_rejects_unsuspended_or_failed_jobs(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            temp = _make_app_repo(Path(raw))
+            bin_dir = temp / "bin"
+            bin_dir.mkdir()
+            sha = "5" * 40
+            jobs_file = temp / "jobs.json"
+
+            write_executable(
+                bin_dir / "kubectl",
+                f"""#!/usr/bin/env python3
+import json, os, sys
+from pathlib import Path
+
+args = sys.argv[1:]
+jobs = json.loads(Path(os.environ["FAKE_JOBS"]).read_text(encoding="utf-8"))
+
+if "gitrepository.source.toolkit.fluxcd.io" in args:
+    print(json.dumps({{
+        "metadata": {{"name": "home-kubernetes", "generation": 1}},
+        "status": {{
+            "observedGeneration": 1,
+            "artifact": {{"revision": "main@sha1:{sha}"}},
+            "conditions": [{{"type": "Ready", "status": "True", "observedGeneration": 1}}],
+        }},
+    }}))
+    raise SystemExit(0)
+
+if "kustomization.kustomize.toolkit.fluxcd.io" in args:
+    entries = [{{"id": f"tools_{{name}}_batch_Job"}} for name in jobs]
+    print(json.dumps({{
+        "metadata": {{"name": "demo", "generation": 1}},
+        "spec": {{"targetNamespace": "tools"}},
+        "status": {{
+            "observedGeneration": 1,
+            "lastAppliedRevision": "main@sha1:{sha}",
+            "conditions": [{{"type": "Ready", "status": "True", "observedGeneration": 1}}],
+            "inventory": {{"entries": entries}},
+        }},
+    }}))
+    raise SystemExit(0)
+
+if "job" in args:
+    name = args[args.index("job") + 1]
+    print(json.dumps(jobs[name]))
+    raise SystemExit(0)
+
+raise SystemExit(2)
+""",
+            )
+
+            # Suspended via spec.suspend: true, suspended via Suspended=True condition, and Complete=True all pass.
+            jobs_file.write_text(
+                json.dumps({
+                    "spec-suspended": {
+                        "metadata": {"name": "spec-suspended"},
+                        "spec": {"suspend": True},
+                        "status": {},
+                    },
+                    "cond-suspended": {
+                        "metadata": {"name": "cond-suspended"},
+                        "spec": {},
+                        "status": {"conditions": [{"type": "Suspended", "status": "True"}]},
+                    },
+                    "done-job": {
+                        "metadata": {"name": "done-job"},
+                        "spec": {"suspend": False},
+                        "status": {"conditions": [{"type": "Complete", "status": "True"}]},
+                    },
+                }),
+                encoding="utf-8",
+            )
+            ok = subprocess.run(
+                [
+                    str(VERIFY_SCRIPT),
+                    "--commit",
+                    sha,
+                    "--changed-file",
+                    "kubernetes/apps/tools/demo/ks.yaml",
+                    "--interval",
+                    "1",
+                    "--timeout",
+                    "3",
+                    "--json",
+                ],
+                cwd=temp,
+                env=clean_subprocess_env(bin_dir, {"FAKE_JOBS": str(jobs_file)}),
+                text=True,
+                capture_output=True,
+            )
+            self.assertEqual(ok.returncode, 0, ok.stderr)
+            verified = json.loads(ok.stdout)["kustomizations"][0]["verifiedResources"]
+            self.assertIn("Job/tools/spec-suspended (Suspended)", verified)
+            self.assertIn("Job/tools/cond-suspended (Suspended)", verified)
+            self.assertIn("Job/tools/done-job (Complete)", verified)
+
+            # Unsuspended Job (even with a stale Suspended=True condition) still waits for Complete=True.
+            jobs_file.write_text(
+                json.dumps({
+                    "resumed-job": {
+                        "metadata": {"name": "resumed-job"},
+                        "spec": {"suspend": False},
+                        "status": {"conditions": [{"type": "Suspended", "status": "True"}]},
+                    },
+                }),
+                encoding="utf-8",
+            )
+            unsuspended = subprocess.run(
+                [
+                    str(VERIFY_SCRIPT),
+                    "--commit",
+                    sha,
+                    "--changed-file",
+                    "kubernetes/apps/tools/demo/ks.yaml",
+                    "--interval",
+                    "1",
+                    "--timeout",
+                    "1",
+                ],
+                cwd=temp,
+                env=clean_subprocess_env(bin_dir, {"FAKE_JOBS": str(jobs_file)}),
+                text=True,
+                capture_output=True,
+            )
+            self.assertNotEqual(unsuspended.returncode, 0)
+            self.assertIn("waiting for Job Complete=True", unsuspended.stderr)
+
+            # Failed Job still fails even if spec.suspend is set.
+            jobs_file.write_text(
+                json.dumps({
+                    "failed-job": {
+                        "metadata": {"name": "failed-job"},
+                        "spec": {"suspend": True},
+                        "status": {"conditions": [{"type": "Failed", "status": "True", "reason": "BackoffLimitExceeded"}]},
+                    },
+                }),
+                encoding="utf-8",
+            )
+            failed = subprocess.run(
+                [
+                    str(VERIFY_SCRIPT),
+                    "--commit",
+                    sha,
+                    "--changed-file",
+                    "kubernetes/apps/tools/demo/ks.yaml",
+                    "--interval",
+                    "1",
+                    "--timeout",
+                    "1",
+                ],
+                cwd=temp,
+                env=clean_subprocess_env(bin_dir, {"FAKE_JOBS": str(jobs_file)}),
+                text=True,
+                capture_output=True,
+            )
+            self.assertNotEqual(failed.returncode, 0)
+            self.assertIn("Job failed: BackoffLimitExceeded", failed.stderr)
+
+    def test_forwards_explicit_kubeconfig_to_kubectl(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            temp = _make_app_repo(Path(raw))
+            bin_dir = temp / "bin"
+            bin_dir.mkdir()
+            sha = "6" * 40
+            argv_log = temp / "kubectl-argv.jsonl"
+            maint_kc = temp / "maint.kubeconfig"
+            maint_kc.write_text("apiVersion: v1\nkind: Config\n", encoding="utf-8")
+            single_kc = temp / "single.kubeconfig"
+            single_kc.write_text("apiVersion: v1\nkind: Config\n", encoding="utf-8")
+            missing_worktree_kc = temp / "kubernetes/kubeconfig"
+
+            write_executable(
+                bin_dir / "kubectl",
+                f"""#!/usr/bin/env python3
+import json, os, sys
+from pathlib import Path
+
+args = sys.argv[1:]
+with Path(os.environ["FAKE_ARGV_LOG"]).open("a", encoding="utf-8") as stream:
+    stream.write(json.dumps(args) + "\\n")
+
+if "gitrepository.source.toolkit.fluxcd.io" in args:
+    print(json.dumps({{
+        "metadata": {{"name": "home-kubernetes", "generation": 1}},
+        "status": {{
+            "observedGeneration": 1,
+            "artifact": {{"revision": "main@sha1:{sha}"}},
+            "conditions": [{{"type": "Ready", "status": "True", "observedGeneration": 1}}],
+        }},
+    }}))
+    raise SystemExit(0)
+
+if "kustomization.kustomize.toolkit.fluxcd.io" in args:
+    print(json.dumps({{
+        "metadata": {{"name": "demo", "generation": 1}},
+        "spec": {{"targetNamespace": "tools"}},
+        "status": {{
+            "observedGeneration": 1,
+            "lastAppliedRevision": "main@sha1:{sha}",
+            "conditions": [{{"type": "Ready", "status": "True", "observedGeneration": 1}}],
+            "inventory": {{"entries": []}},
+        }},
+    }}))
+    raise SystemExit(0)
+
+raise SystemExit(2)
+""",
+            )
+
+            def run_with_env(extra: dict[str, str]) -> list[list[str]]:
+                argv_log.unlink(missing_ok=True)
+                env = clean_subprocess_env(bin_dir, {"FAKE_ARGV_LOG": str(argv_log)})
+                env.pop("MAINTENANCE_KUBECONFIG", None)
+                env.update(extra)
+                res = subprocess.run(
+                    [
+                        str(VERIFY_SCRIPT),
+                        "--commit",
+                        sha,
+                        "--changed-file",
+                        "kubernetes/apps/tools/demo/ks.yaml",
+                        "--interval",
+                        "1",
+                        "--timeout",
+                        "3",
+                    ],
+                    cwd=temp,
+                    env=env,
+                    text=True,
+                    capture_output=True,
+                )
+                self.assertEqual(res.returncode, 0, res.stderr)
+                return [json.loads(line) for line in argv_log.read_text(encoding="utf-8").splitlines()]
+
+            # MAINTENANCE_KUBECONFIG takes precedence over a missing worktree KUBECONFIG.
+            maint_calls = run_with_env({
+                "MAINTENANCE_KUBECONFIG": str(maint_kc),
+                "KUBECONFIG": str(missing_worktree_kc),
+            })
+            self.assertGreaterEqual(len(maint_calls), 2)
+            for call in maint_calls:
+                self.assertEqual(call[:2], ["--kubeconfig", str(maint_kc)])
+
+            # Single-file existing KUBECONFIG is forwarded when MAINTENANCE_KUBECONFIG is unset.
+            single_calls = run_with_env({"KUBECONFIG": str(single_kc)})
+            self.assertGreaterEqual(len(single_calls), 2)
+            for call in single_calls:
+                self.assertEqual(call[:2], ["--kubeconfig", str(single_kc)])
+
+            # Multi-file KUBECONFIG and missing worktree KUBECONFIG do not inject --kubeconfig.
+            for raw_kc in (f"{single_kc}:{maint_kc}", str(missing_worktree_kc)):
+                calls = run_with_env({"KUBECONFIG": raw_kc})
+                self.assertGreaterEqual(len(calls), 2)
+                for call in calls:
+                    self.assertNotIn("--kubeconfig", call)
+
 
 if __name__ == "__main__":
     unittest.main()

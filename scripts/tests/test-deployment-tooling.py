@@ -2499,6 +2499,139 @@ fi
             self.assertNotEqual(online_res.returncode, 0)
             self.assertIn("boom: cluster-settings unreachable", online_res.stderr)
 
+    def test_validate_app_batches_envsubst_without_sharing_unset_names_between_documents(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            temp = Path(raw)
+            repo = temp / "repo"
+            repo.mkdir()
+            nested = "".join(f"      LEVEL_{n}: ${{LEVEL_{n + 1}}}\n" for n in range(4))
+            self._create_validate_app_fixture_repo(
+                repo,
+                ks_yaml=(
+                    "apiVersion: kustomize.toolkit.fluxcd.io/v1\n"
+                    "kind: Kustomization\n"
+                    "metadata:\n"
+                    "  name: demo\n"
+                    "  namespace: flux-system\n"
+                    "spec:\n"
+                    "  path: ./kubernetes/apps/tools/demo/app\n"
+                    "  targetNamespace: tools\n"
+                    "  postBuild:\n"
+                    "    substitute:\n"
+                    f"{nested}"
+                    "      LEVEL_4: resolved\n"
+                ),
+                app_resources={
+                    "configmap.yaml": (
+                        "apiVersion: v1\n"
+                        "kind: ConfigMap\n"
+                        "metadata:\n"
+                        "  name: demo-values\n"
+                        "data:\n"
+                        "  values.yaml: |\n"
+                        "    defaulted: ${UNSET_NAME:-fallback}\n"
+                    ),
+                    **{
+                        f"extra-{n}.yaml": (
+                            "apiVersion: v1\n"
+                            "kind: ConfigMap\n"
+                            "metadata:\n"
+                            f"  name: extra-{n}\n"
+                            "data:\n"
+                            "  level: ${LEVEL_0}\n"
+                        )
+                        for n in range(6)
+                    },
+                    "helmrelease.yaml": (
+                        "apiVersion: helm.toolkit.fluxcd.io/v2\n"
+                        "kind: HelmRelease\n"
+                        "metadata:\n"
+                        "  name: demo\n"
+                        "spec:\n"
+                        "  chart:\n"
+                        "    spec:\n"
+                        "      chart: demo-chart\n"
+                        "      sourceRef:\n"
+                        "        kind: HelmRepository\n"
+                        "        name: example-http\n"
+                        "        namespace: flux-system\n"
+                        "  valuesFrom:\n"
+                        "  - kind: ConfigMap\n"
+                        "    name: demo-values\n"
+                        "  values:\n"
+                        "    level: ${LEVEL_0}\n"
+                        "    literal: ${UNSET_NAME}\n"
+                    ),
+                },
+            )
+            bin_dir = temp / "bin"
+            bin_dir.mkdir()
+            captured_values = temp / "values.yaml"
+            self._write_fake_helm(bin_dir, temp / "helm-args.json", captured_values)
+            real_flux = shutil.which("flux")
+            assert real_flux is not None
+            flux_calls = temp / "flux-calls"
+            write_executable(
+                bin_dir / "flux",
+                f"#!/bin/sh\necho call >> '{flux_calls}'\nexec '{real_flux}' \"$@\"\n",
+            )
+
+            result = subprocess.run(
+                [str(repo / "scripts/validate-app"), "--offline", "tools/demo"],
+                cwd=repo,
+                env=clean_subprocess_env(bin_dir),
+                text=True,
+                capture_output=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(
+                load_yaml(captured_values),
+                {"defaulted": "fallback", "level": "resolved", "literal": "${UNSET_NAME}"},
+            )
+            # Three passes resolve the nesting, the conflicting UNSET_NAME uses need
+            # two batches and the values file one, however many keys and documents.
+            self.assertLessEqual(len(flux_calls.read_text(encoding="utf-8").splitlines()), 6)
+
+    def test_validate_app_uses_prerendered_helm_sources(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            temp = Path(raw)
+            repo = temp / "repo"
+            repo.mkdir()
+            self._create_validate_app_fixture_repo(repo)
+            bin_dir = temp / "bin"
+            bin_dir.mkdir()
+            helm_log = temp / "helm-args.json"
+            self._write_fake_helm(bin_dir, helm_log)
+            sources = temp / "helm-sources.yaml"
+            sources.write_text(
+                "apiVersion: source.toolkit.fluxcd.io/v1\n"
+                "kind: HelmRepository\n"
+                "metadata:\n"
+                "  name: example-http\n"
+                "  namespace: flux-system\n"
+                "spec:\n"
+                "  url: https://prerendered.example.test\n",
+                encoding="utf-8",
+            )
+
+            def validate(sources_file: Path) -> subprocess.CompletedProcess[str]:
+                return subprocess.run(
+                    [str(repo / "scripts/validate-app"), "--offline", "tools/demo"],
+                    cwd=repo,
+                    env=clean_subprocess_env(bin_dir, {"HELM_SOURCES_FILE": str(sources_file)}),
+                    text=True,
+                    capture_output=True,
+                )
+
+            result = validate(sources)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            helm_args = json.loads(helm_log.read_text(encoding="utf-8"))
+            self.assertEqual(helm_args[helm_args.index("--repo") + 1], "https://prerendered.example.test")
+
+            missing = validate(temp / "absent.yaml")
+            self.assertNotEqual(missing.returncode, 0)
+            self.assertIn("HELM_SOURCES_FILE is missing or empty", missing.stderr)
+
     def test_validate_app_scopes_externalsecret_dependson_warning_to_matching_kustomization(
         self,
     ) -> None:

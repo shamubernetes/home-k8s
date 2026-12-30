@@ -11,6 +11,22 @@ need() {
   done
 }
 
+# Run an external command under a hard deadline. --foreground keeps Ctrl-C and
+# credential prompts working when a person runs these scripts.
+run_with_timeout() {
+  local limit=$1 status=0
+  shift
+  timeout --foreground --kill-after=10 "$limit" "$@" || status=$?
+  if (( status == 124 || status == 137 )); then
+    printf '%s timed out after %s\n' "$1" "$limit" >&2
+  fi
+  return "$status"
+}
+
+bounded_kubectl() {
+  run_with_timeout "${KUBECTL_TIMEOUT:-120s}" kubectl "$@"
+}
+
 _RETRY_ATOMIC_TMP=""
 _cleanup_retry_atomic_tmp() {
   if [[ -n ${_RETRY_ATOMIC_TMP:-} ]]; then
@@ -72,7 +88,7 @@ retry_atomic_output() {
 render_flux_helm_repos() {
   local repo_root=$1
   local output=$2
-  kubectl kustomize "${repo_root}/kubernetes/flux/repositories/helm" > "$output"
+  bounded_kubectl kustomize "${repo_root}/kubernetes/flux/repositories/helm" > "$output"
 }
 
 resolve_flux_git_source_identity() {

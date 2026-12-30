@@ -30,7 +30,7 @@ source "${script_dir}/lib/common.sh"
 
 need yq python3
 if [[ $offline == false ]]; then
-  need kubectl
+  need kubectl timeout
 fi
 
 manifest=$1
@@ -64,7 +64,7 @@ fi
 
 fetch_cluster_resource() {
   local kind=$1 target_ns=$2 res_name=$3 dest=$4 err_file=$5 is_optional=$6
-  if kubectl -n "$target_ns" get "$kind" "$res_name" -o yaml > "$dest" 2> "$err_file"; then
+  if bounded_kubectl -n "$target_ns" get "$kind" "$res_name" -o yaml > "$dest" 2> "$err_file"; then
     return 0
   fi
   if [[ $is_optional == true ]] && grep -Fq '(NotFound)' "$err_file"; then

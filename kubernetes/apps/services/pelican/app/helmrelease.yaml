@@ -161,6 +161,7 @@ spec:
     persistence:
       data:
         type: persistentVolumeClaim
+        retain: true
         accessMode: ReadWriteOnce
         size: 5Gi
         storageClass: ceph-block
@@ -174,6 +175,7 @@ spec:
             - path: /pelican-data
       plugins:
         type: persistentVolumeClaim
+        retain: true
         accessMode: ReadWriteOnce
         size: 2Gi
         storageClass: ceph-block

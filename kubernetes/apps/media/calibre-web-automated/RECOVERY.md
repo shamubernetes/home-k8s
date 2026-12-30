@@ -27,6 +27,9 @@ falls back to later live files or raw databases.
 Daily capture is enabled only after this native acceptance, at 21:16 New York,
 with the existing daily offsite copy preserved. The application is not stopped,
 held or restarted. The original PVC is prune-protected before legacy retirement.
+Each capture stages one generation in `/config/.kopiur-cwa` and removes every other
+one. A hook after the snapshot removes that copy too, so look for generations in
+the restored snapshot, not on the live PVC.
 The saved v3 drill Job remains suspended to avoid replaying accepted recovery.
 Supplementary receipt cli8623-cwa-calibre-native-result.log and exact source
 checksum a41e2395063fa704c2e03a48dab40ecb688f697b1c44eae153bfc22d63434a83 are retained with Kaneo K8S-92.

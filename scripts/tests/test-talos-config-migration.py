@@ -321,9 +321,13 @@ else:
                     self.assertFalse((out_dir / ".gitignore").exists())
 
                 minijinja_calls = [c for c in calls if c["tool"] == "minijinja-cli"]
-                self.assertEqual(len(minijinja_calls), 3)
+                self.assertEqual(len(minijinja_calls), 4)
                 for call in minijinja_calls:
                     self.assertIn(f"schematicID={ACTIVE_SCHEMATIC_ID}", call["args"])
+                cluster_calls = [c for c in minijinja_calls if c["args"][-3].endswith("cluster.yaml.j2")]
+                self.assertEqual(len(cluster_calls), 2)
+                self.assertIn("node=cp-1", cluster_calls[0]["args"])
+                self.assertIn("node=wk-1", cluster_calls[1]["args"])
 
                 talosctl_calls = [c["args"] for c in calls if c["tool"] == "talosctl"]
                 self.assertEqual(len([a for a in talosctl_calls if a[:2] == ["machineconfig", "patch"]]), 2)
@@ -709,6 +713,27 @@ class RepositoryRenderTests(unittest.TestCase):
                         "jwt": [],
                     },
                 )
+
+    def test_nodes_ship_talos_service_and_kmsg_logs_to_local_relay(self):
+        for node in self.nodes:
+            with self.subTest(node=node):
+                self.assertEqual(
+                    self.machine(node)["logging"],
+                    {
+                        "destinations": [
+                            {
+                                "endpoint": "tcp://127.0.0.1:6050/",
+                                "format": "json_lines",
+                                "extraTags": {"node": node},
+                            }
+                        ]
+                    },
+                )
+                (kmsg,) = self.documents(node, "KmsgLogConfig")
+                self.assertEqual(kmsg["name"], "talos-logs-relay")
+                self.assertEqual(kmsg["url"], "tcp://127.0.0.1:6050/")
+                # KmsgLogConfig.extraTags was added in Talos v1.15; v1.14.9 nodes reject unknown keys.
+                self.assertNotIn("extraTags", kmsg)
 
     def test_unknown_cluster_key_fails_before_rendering(self):
         cluster_file = self.talos_dir / "cluster.yaml"

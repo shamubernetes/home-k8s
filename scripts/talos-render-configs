@@ -203,7 +203,7 @@ def render_configs(
 
             cluster_yaml = talos_dir / "cluster.yaml"
             rendered_templates: dict[str, Path] = {}
-            for name in ("cluster", "controlplane", "worker"):
+            for name in ("controlplane", "worker"):
                 target = tmp_dir / f"{name}.yaml"
                 _run(
                     [
@@ -239,6 +239,25 @@ def render_configs(
                 if role == "controlplane":
                     cp_ips.append(ip_address)
 
+                rendered_cluster = tmp_dir / f"cluster-{hostname}.yaml"
+                _run(
+                    [
+                        "minijinja-cli",
+                        "--strict",
+                        "-a",
+                        "none",
+                        "-D",
+                        f"schematicID={schematic_id}",
+                        "-D",
+                        f"node={hostname}",
+                        "-o",
+                        str(rendered_cluster),
+                        str(talos_dir / "cluster.yaml.j2"),
+                        str(cluster_yaml),
+                        str(secret_file),
+                    ]
+                )
+
                 node_patch = talos_dir / "nodes" / f"{hostname}.yaml"
                 staged_file = staged_dir / f"{cluster_name}-{hostname}.yaml"
                 _run(
@@ -246,7 +265,7 @@ def render_configs(
                         "talosctl",
                         "machineconfig",
                         "patch",
-                        str(rendered_templates["cluster"]),
+                        str(rendered_cluster),
                         "--patch",
                         f"@{rendered_templates[role]}",
                         "--patch",

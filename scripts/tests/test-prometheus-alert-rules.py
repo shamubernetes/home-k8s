@@ -22,6 +22,9 @@ CERT_MANAGER_RULES = ROOT / "kubernetes/apps/cert-manager/cert-manager/app/prome
 EXTERNAL_DNS_CF_RULES = ROOT / "kubernetes/apps/network/external-dns/cloudflare/prometheusrule.yaml"
 EXTERNAL_DNS_UNIFI_RULES = ROOT / "kubernetes/apps/network/external-dns/unifi/prometheusrule.yaml"
 FLUX_RULES = ROOT / "kubernetes/apps/flux-system/monitoring/app/prometheusrule.yaml"
+TALOS_LOGS_RELAY_RULES = (
+    ROOT / "kubernetes/apps/observability/talos-logs-relay/app/prometheusrule.yaml"
+)
 PROMTOOL = os.environ.get("PROMTOOL", "promtool")
 
 
@@ -817,6 +820,111 @@ class PrometheusAlertRuleTests(unittest.TestCase):
             generic_ns[0].get("targetMatch", []),
         )
 
+    def test_talos_logs_not_shipping_fires_on_errors_drops_and_chunk_backlog(self) -> None:
+        groups = load_yaml(TALOS_LOGS_RELAY_RULES, expression=".spec.groups")
+        tests = [
+            {
+                "name": "single output error batch fires after 15m because 30m window outlasts for",
+                "interval": "1m",
+                "input_series": [
+                    {
+                        "series": 'fluentbit_output_errors_total{job="talos-logs-relay",name="victorialogs",pod="talos-logs-relay-a"}',
+                        "values": "0+0x5 1+0x35",
+                    },
+                ],
+                "alert_rule_test": [
+                    {
+                        "eval_time": "19m",
+                        "alertname": "TalosLogsNotShipping",
+                        "exp_alerts": [],
+                    },
+                    {
+                        "eval_time": "21m",
+                        "alertname": "TalosLogsNotShipping",
+                        "exp_alerts": [
+                            {
+                                "exp_labels": {
+                                    "severity": "critical",
+                                    "pod": "talos-logs-relay-a",
+                                },
+                                "exp_annotations": {
+                                    "summary": "Relay talos-logs-relay-a cannot deliver the Talos logs of its node to VictoriaLogs.",
+                                },
+                            }
+                        ],
+                    },
+                ],
+            },
+            {
+                "name": "dropped records fire after 15m",
+                "interval": "1m",
+                "input_series": [
+                    {
+                        "series": 'fluentbit_output_dropped_records_total{job="talos-logs-relay",name="victorialogs",pod="talos-logs-relay-b"}',
+                        "values": "0+0x5 2+0x35",
+                    },
+                ],
+                "alert_rule_test": [
+                    {
+                        "eval_time": "21m",
+                        "alertname": "TalosLogsNotShipping",
+                        "exp_alerts": [
+                            {
+                                "exp_labels": {
+                                    "severity": "critical",
+                                    "pod": "talos-logs-relay-b",
+                                },
+                                "exp_annotations": {
+                                    "summary": "Relay talos-logs-relay-b cannot deliver the Talos logs of its node to VictoriaLogs.",
+                                },
+                            }
+                        ],
+                    },
+                ],
+            },
+            {
+                "name": "sustained fs chunk backlog above 10 fires while brief spikes and <=10 stay quiet",
+                "interval": "1m",
+                "input_series": [
+                    {
+                        "series": 'fluentbit_storage_fs_chunks{job="talos-logs-relay",pod="talos-logs-relay-stalled"}',
+                        "values": "0 11+0x25",
+                    },
+                    {
+                        "series": 'fluentbit_storage_fs_chunks{job="talos-logs-relay",pod="talos-logs-relay-spike"}',
+                        "values": "0 20 20 20 0+0x25",
+                    },
+                    {
+                        "series": 'fluentbit_storage_fs_chunks{job="talos-logs-relay",pod="talos-logs-relay-at-limit"}',
+                        "values": "10+0x25",
+                    },
+                ],
+                "alert_rule_test": [
+                    {
+                        "eval_time": "15m",
+                        "alertname": "TalosLogsNotShipping",
+                        "exp_alerts": [],
+                    },
+                    {
+                        "eval_time": "17m",
+                        "alertname": "TalosLogsNotShipping",
+                        "exp_alerts": [
+                            {
+                                "exp_labels": {
+                                    "severity": "critical",
+                                    "pod": "talos-logs-relay-stalled",
+                                },
+                                "exp_annotations": {
+                                    "summary": "Relay talos-logs-relay-stalled cannot deliver the Talos logs of its node to VictoriaLogs.",
+                                },
+                            }
+                        ],
+                    },
+                ],
+            },
+        ]
+        result = run_promtool_suite(groups, tests)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
 if __name__ == "__main__":
     unittest.main()

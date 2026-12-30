@@ -78,6 +78,13 @@ machine:
     vm.max_map_count: "262144" # Elasticsearch
   features:
     diskQuotaSupport: true
+  # talos-logs-relay listens here on the host network.
+  logging:
+    destinations:
+      - endpoint: tcp://127.0.0.1:6050/
+        format: json_lines
+        extraTags:
+          node: {{ node }}
   nodeLabels:
     topology.kubernetes.io/region: main
     topology.kubernetes.io/zone: b
@@ -118,6 +125,13 @@ apiVersion: v1alpha1
 kind: WatchdogTimerConfig
 device: /dev/watchdog0
 timeout: 5m
+---
+# KmsgLogConfig.extraTags was added in Talos v1.15; attach `node` in
+# talos-logs-relay until all nodes are upgraded past v1.14.9.
+apiVersion: v1alpha1
+kind: KmsgLogConfig
+name: talos-logs-relay
+url: tcp://127.0.0.1:6050/
 ---
 # Enable readinessCheck: true after upgrading Talos past v1.14.9 (field added in v1.15).
 apiVersion: v1alpha1

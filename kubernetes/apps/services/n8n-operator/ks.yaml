@@ -33,6 +33,8 @@ spec:
       app.kubernetes.io/name: n8n
   dependsOn:
     - name: n8n-operator
+    - name: cloudnative-pg-cluster
+    - name: external-secrets-secret-store
   path: ./kubernetes/apps/services/n8n-operator/n8n
   prune: true
   sourceRef:

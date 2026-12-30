@@ -123,9 +123,9 @@ spec:
         loadBalancerClass: io.cilium/bgp-control-plane
         externalTrafficPolicy: Local
         annotations:
-          io.cilium/lb-ipam-ips: "${IPAM_IP_RUSTDESK}"
-          external-dns.alpha.kubernetes.io/hostname: "rustdesk.${HOME_DOMAIN}"
-          external-dns.alpha.kubernetes.io/target: "${IPAM_IP_RUSTDESK}"
+          lbipam.cilium.io/ips: "${IPAM_IP_RUSTDESK}"
+          external-dns.kubernetes.io/hostname: "rustdesk.${HOME_DOMAIN}"
+          external-dns.kubernetes.io/target: "${IPAM_IP_RUSTDESK}"
         ports:
           nat:
             port: 21115

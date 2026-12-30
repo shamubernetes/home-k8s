@@ -161,7 +161,7 @@ spec:
           apps.kubernetes.io/pod-index: "0"
         type: LoadBalancer
         annotations:
-          io.cilium/lb-ipam-ips: "${IPAM_IP_ADGUARD_0}"
+          lbipam.cilium.io/ips: "${IPAM_IP_ADGUARD_0}"
         externalTrafficPolicy: Local
         ports:
           tcp:
@@ -179,7 +179,7 @@ spec:
         extraSelectorLabels:
           apps.kubernetes.io/pod-index: "1"
         annotations:
-          io.cilium/lb-ipam-ips: "${IPAM_IP_ADGUARD_1}"
+          lbipam.cilium.io/ips: "${IPAM_IP_ADGUARD_1}"
       tertiary:
         <<: *origin-http
         extraSelectorLabels:
@@ -189,7 +189,7 @@ spec:
         extraSelectorLabels:
           apps.kubernetes.io/pod-index: "2"
         annotations:
-          io.cilium/lb-ipam-ips: "${IPAM_IP_ADGUARD_2}"
+          lbipam.cilium.io/ips: "${IPAM_IP_ADGUARD_2}"
     persistence:
       tmp:
         type: emptyDir

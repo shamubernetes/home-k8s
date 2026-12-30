@@ -153,8 +153,8 @@ assert_envoy_dns_service() {
   yq -e '
     .kind == "Service" and
     .metadata.name == (strenv(resource_name) + "-envoy-dns") and
-    .metadata.annotations."external-dns.alpha.kubernetes.io/hostname" == strenv(host) and
-    .metadata.annotations."external-dns.alpha.kubernetes.io/target" == "${IPAM_IP_ENVOY_INTERNAL}" and
+    .metadata.annotations."external-dns.kubernetes.io/hostname" == strenv(host) and
+    .metadata.annotations."external-dns.kubernetes.io/target" == "${IPAM_IP_ENVOY_INTERNAL}" and
     .spec.type == "ExternalName" and
     .spec.externalName == "envoy-internal.network.svc.cluster.local"
   ' "$file" >/dev/null

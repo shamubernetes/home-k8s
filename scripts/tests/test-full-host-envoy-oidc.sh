@@ -57,8 +57,8 @@ validate_full_host() {
     "$oidc_secret"
 
   local app_controller api_controller app_ingress_present api_ingress_present state
-  app_controller=$(yq -r '.spec.values.ingress.app.annotations."external-dns.alpha.kubernetes.io/controller" // ""' "$app/helmrelease.yaml")
-  api_controller=$(yq -r '.spec.values.ingress.api.annotations."external-dns.alpha.kubernetes.io/controller" // ""' "$app/helmrelease.yaml")
+  app_controller=$(yq -r '.spec.values.ingress.app.annotations."external-dns.kubernetes.io/controller" // ""' "$app/helmrelease.yaml")
+  api_controller=$(yq -r '.spec.values.ingress.api.annotations."external-dns.kubernetes.io/controller" // ""' "$app/helmrelease.yaml")
   app_ingress_present=$(yq -r '.spec.values.ingress.app != null' "$app/helmrelease.yaml")
   api_ingress_present=$(yq -r '.spec.values.ingress.api != null' "$app/helmrelease.yaml")
   if extract_rendered_resource "$rendered" Service "$dns_service" "$work/dns.yaml"; then

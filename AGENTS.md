@@ -302,7 +302,7 @@ When using `app-template` charts:
 - Use `controllers` with per-controller containers, probes (anchor `&probes`), and restrictive `securityContext`
 - `defaultPodOptions.securityContext`: `runAsNonRoot`, `runAsUser`, `runAsGroup`, `fsGroup`, `seccompProfile: RuntimeDefault`
 - Routing: Expose HTTP apps with Envoy Gateway `HTTPRoute` manifests (`gateway.networking.k8s.io/v1`, never `networking.k8s.io/v1` `Ingress`) targeting `envoy-internal` or `envoy-external` in the `network` namespace (`sectionName: https`)
-- LoadBalancers: Use Cilium annotation `io.cilium/lb-ipam-ips: "${IPAM_IP_*}"`
+- LoadBalancers: Use Cilium annotation `lbipam.cilium.io/ips: "${IPAM_IP_*}"`
 
 ## OCI Helm Chart Sources
 

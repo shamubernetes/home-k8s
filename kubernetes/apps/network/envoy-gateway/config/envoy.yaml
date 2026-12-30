@@ -111,13 +111,13 @@ metadata:
   name: envoy-external
   namespace: network
   annotations:
-    external-dns.alpha.kubernetes.io/target: "external.${HOME_DOMAIN}"
+    external-dns.kubernetes.io/target: "external.${HOME_DOMAIN}"
 spec:
   gatewayClassName: envoy
   infrastructure:
     annotations:
-      external-dns.alpha.kubernetes.io/hostname: "external.${HOME_DOMAIN}"
-      io.cilium/lb-ipam-ips: "${IPAM_IP_ENVOY_EXTERNAL}"
+      external-dns.kubernetes.io/hostname: "external.${HOME_DOMAIN}"
+      lbipam.cilium.io/ips: "${IPAM_IP_ENVOY_EXTERNAL}"
   listeners:
   - name: http
     protocol: HTTP
@@ -148,13 +148,13 @@ metadata:
   name: envoy-internal
   namespace: network
   annotations:
-    external-dns.alpha.kubernetes.io/target: "internal.${HOME_DOMAIN}"
+    external-dns.kubernetes.io/target: "internal.${HOME_DOMAIN}"
 spec:
   gatewayClassName: envoy
   infrastructure:
     annotations:
-      external-dns.alpha.kubernetes.io/hostname: "internal.${HOME_DOMAIN}"
-      io.cilium/lb-ipam-ips: "${IPAM_IP_ENVOY_INTERNAL}"
+      external-dns.kubernetes.io/hostname: "internal.${HOME_DOMAIN}"
+      lbipam.cilium.io/ips: "${IPAM_IP_ENVOY_INTERNAL}"
   listeners:
   - name: http
     protocol: HTTP

@@ -1,0 +1,43 @@
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/kopiur.home-operations.com/repository_v1alpha1.json
+apiVersion: kopiur.home-operations.com/v1alpha1
+kind: Repository
+metadata:
+  name: ${APP}-nas-smb
+spec:
+  health:
+    probe:
+      enabled: true
+      interval: 5m
+      failureThreshold: 3
+      onFailure: Degrade
+  maintenance:
+    enabled: true
+    schedule:
+      quick:
+        cron: 45 */6 * * *
+        jitter: 30m
+      full:
+        cron: 45 3 * * *
+        jitter: 1h
+---
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/kopiur.home-operations.com/repository_v1alpha1.json
+apiVersion: kopiur.home-operations.com/v1alpha1
+kind: Repository
+metadata:
+  name: ${APP}-r2
+spec:
+  health:
+    probe:
+      enabled: true
+      interval: 5m
+      failureThreshold: 3
+      onFailure: Degrade
+  maintenance:
+    enabled: true
+    schedule:
+      quick:
+        cron: 0 */6 * * *
+        jitter: 30m
+      full:
+        cron: 0 5 * * *
+        jitter: 1h

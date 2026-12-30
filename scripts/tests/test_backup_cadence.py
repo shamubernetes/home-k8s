@@ -158,6 +158,83 @@ class CadenceTests(unittest.TestCase):
                     checked += 1
         self.assertGreater(checked, len(common))
 
+    def test_core_platform_kopiur_hardening_contracts(self):
+        # Part 1: Core platform Kopiur Repositories enable maintenance (with staggered schedules)
+        # and backend health probes.
+        repo_dirs = (
+            ROOT / 'kubernetes/apps/security/pocket-id/backup-backends',
+            ROOT / 'kubernetes/apps/observability/victoria-metrics-ha/backup-backends',
+            ROOT / 'kubernetes/apps/observability/victoria-traces/backup-backends',
+            ROOT / 'kubernetes/apps/adguard-home/adguard-home/backup-candidate',
+        )
+        seen_schedules = {}
+        for repo_dir in repo_dirs:
+            docs = render_kustomize_docs(repo_dir)
+            repos = [d for d in docs if d.get('kind') == 'Repository']
+            self.assertEqual(len(repos), 2, f'Expected NAS + R2 repositories in {repo_dir}')
+            for repo in repos:
+                name = repo['metadata']['name']
+                spec = repo['spec']
+                with self.subTest(repo=name):
+                    maint = spec.get('maintenance') or {}
+                    self.assertIs(maint.get('enabled'), True, f'{name} maintenance disabled')
+                    schedule = maint.get('schedule') or {}
+                    quick_cron = (schedule.get('quick') or {}).get('cron')
+                    full_cron = (schedule.get('full') or {}).get('cron')
+                    self.assertTrue(quick_cron and full_cron, f'{name} missing maintenance schedule')
+                    pair = (quick_cron, full_cron)
+                    self.assertNotIn(pair, seen_schedules, f'{name} collides with {seen_schedules.get(pair)}')
+                    seen_schedules[pair] = name
+                    probe = (spec.get('health') or {}).get('probe') or {}
+                    self.assertIs(probe.get('enabled'), True, f'{name} health probe disabled')
+
+        # Part 2: Stdlib Python Kopiur hooks/jobs use a pinned Python alpine image.
+        python_alpine_re = re.compile(r'^docker\.io/library/python:3\.\d+-alpine@sha256:[0-9a-f]{64}$')
+
+        pocket_id_docs = render_kustomize_docs(ROOT / 'kubernetes/apps/security/pocket-id/backup-native')
+        pocket_id_policy = next(d for d in pocket_id_docs if d.get('kind') == 'SnapshotPolicy')
+        pocket_id_publish = next(
+            c for c in pocket_id_policy['spec']['hooks']['beforeSnapshot'][0]['runJob']['jobSpec']['template']['spec']['containers']
+            if c['name'] == 'publish'
+        )
+        self.assertRegex(pocket_id_publish['image'], python_alpine_re)
+
+        vm_docs = render_kustomize_docs(ROOT / 'kubernetes/apps/observability/victoria-metrics-ha/app')
+        vm_policy = next(
+            d for d in vm_docs
+            if d.get('kind') == 'SnapshotPolicy' and d['metadata']['name'] == 'victoria-metrics-native'
+        )
+        vm_capture = next(
+            c for c in vm_policy['spec']['hooks']['beforeSnapshot'][0]['runJob']['jobSpec']['template']['spec']['containers']
+            if c['name'] == 'capture'
+        )
+        self.assertRegex(vm_capture['image'], python_alpine_re)
+
+        tautulli_docs = render_kustomize_docs(ROOT / 'kubernetes/apps/observability/tautulli/app')
+        tautulli_job = next(
+            d for d in tautulli_docs
+            if d.get('kind') == 'Job' and d['metadata']['name'] == 'tautulli-k92-sqlite-originals'
+        )
+        tautulli_verify = next(
+            c for c in tautulli_job['spec']['template']['spec']['containers']
+            if c['name'] == 'verify'
+        )
+        self.assertRegex(tautulli_verify['image'], python_alpine_re)
+
+        # Part 3: pocket-id deep verification PVC capacity matches or exceeds capture staging PVC.
+        capture_pvc = next(
+            d for d in pocket_id_docs
+            if d.get('kind') == 'PersistentVolumeClaim' and d['metadata']['name'] == 'pocket-id-kopiur-capture'
+        )
+        capture_storage = capture_pvc['spec']['resources']['requests']['storage']
+        deep_capacity = pocket_id_policy['spec']['verification']['deep']['capacity']
+        gi_re = re.compile(r'^(\d+)Gi$')
+        capture_match = gi_re.fullmatch(capture_storage)
+        deep_match = gi_re.fullmatch(deep_capacity)
+        self.assertIsNotNone(capture_match, capture_storage)
+        self.assertIsNotNone(deep_match, deep_capacity)
+        self.assertGreaterEqual(int(deep_match[1]), int(capture_match[1]))
+
 
 if __name__ == '__main__':
     unittest.main()

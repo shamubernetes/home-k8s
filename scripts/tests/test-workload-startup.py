@@ -118,5 +118,14 @@ class PlexPluginUpdateTests(unittest.TestCase):
         self.assertEqual(self.files(), installed)
 
 
+class OpenVikingStartupTests(unittest.TestCase):
+    def test_app_waits_as_long_as_the_model_pull_may_take(self) -> None:
+        def startup_seconds(name: str) -> int:
+            probe = container("tools/openviking", "openviking", "containers", name)["probes"]["startup"]["spec"]
+            return probe["periodSeconds"] * probe["failureThreshold"]
+
+        self.assertGreaterEqual(startup_seconds("app"), startup_seconds("ollama"))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -90,7 +90,8 @@ spec:
                     port: *port
                   periodSeconds: 5
                   timeoutSeconds: 5
-                  failureThreshold: 60
+                  # The app waits for ollama's model pull, so it gets the same 20 minutes.
+                  failureThreshold: 240
             securityContext:
               allowPrivilegeEscalation: false
               capabilities: {drop: ["ALL"]}
@@ -223,3 +224,6 @@ spec:
           openviking:
             app:
             - path: /tmp
+            ollama:
+            - path: /tmp
+              subPath: ollama

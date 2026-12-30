@@ -16,8 +16,12 @@ tasks:
       msg: Rendered config not found; run task talos:render first
     - sh: test -f "$TALOSCONFIG"
       msg: TALOSCONFIG must point to a valid Talos client config
-    - sh: '"{{.ROOT_DIR}}/scripts/require-talos-config-version" --node "{{.node}}" --target-version "$(yq ''.talosVersion'' "{{.TALOS_DIR}}/talconfig.yaml")"'
+    - sh: '"{{.ROOT_DIR}}/scripts/require-talos-config-version" --node "{{.node}}" --target-version "$(yq ''.talosVersion'' "{{.TALOS_DIR}}/cluster.yaml")"'
       msg: Upgrade this node to the target Talos version before previewing or applying its config
+
+  schematic-id:
+    desc: Derive the Talos Image Factory schematic ID from talos/schematic.yaml
+    cmd: '"{{.ROOT_DIR}}/scripts/talos-schematic-id" "{{.TALOS_DIR}}/schematic.yaml"'
 
   validate:
     desc: Render and strictly validate every Talos machine config with ephemeral secrets
@@ -31,10 +35,7 @@ tasks:
       grep -Eq '^username: ENC\[' "$auth_patch"
       grep -Eq '^password: ENC\[' "$auth_patch"
 
-      mkdir -p "$tmp/talos"
-      cp "{{.TALOS_DIR}}/talconfig.yaml" "$tmp/talos/talconfig.yaml"
-      cp -R "{{.TALOS_DIR}}/patches" "$tmp/talos/patches"
-      cat > "$tmp/talos/patches/global/ghcr-auth.sops.yaml" <<'EOF'
+      cat > "$tmp/ghcr-auth.yaml" <<'EOF'
       apiVersion: v1alpha1
       kind: RegistryAuthConfig
       name: ghcr.io
@@ -42,11 +43,12 @@ tasks:
       password: ci-validation-placeholder
       EOF
 
-      talhelper validate talconfig "$tmp/talos/talconfig.yaml"
-      talhelper gensecret > "$tmp/talsecret.yaml"
+      "{{.ROOT_DIR}}/scripts/talos-schematic-id" "{{.TALOS_DIR}}/schematic.yaml" >/dev/null
+      talosctl gen secrets --output-file "$tmp/talsecret.yaml" >/dev/null
       "{{.ROOT_DIR}}/scripts/talos-render-configs" \
-        --talos-dir "$tmp/talos" \
+        --talos-dir "{{.TALOS_DIR}}" \
         --secret-file "$tmp/talsecret.yaml" \
+        --ghcr-auth-file "$tmp/ghcr-auth.yaml" \
         --out-dir "$tmp/clusterconfig" \
         --no-gitignore
 
@@ -55,13 +57,16 @@ tasks:
     cmds:
     - |
       set -eu
-      secret="$(mktemp)"
-      trap 'rm -f "$secret"' EXIT
+      tmp="$(mktemp -d)"
+      trap 'rm -rf "$tmp"' EXIT
+      umask 077
 
-      sops --decrypt "{{.TALOS_DIR}}/talsecret.sops.yaml" > "$secret"
+      sops --decrypt "{{.TALOS_DIR}}/talsecret.sops.yaml" > "$tmp/talsecret.yaml"
+      sops --decrypt "{{.TALOS_DIR}}/patches/global/ghcr-auth.sops.yaml" > "$tmp/ghcr-auth.yaml"
       "{{.ROOT_DIR}}/scripts/talos-render-configs" \
         --talos-dir "{{.TALOS_DIR}}" \
-        --secret-file "$secret" \
+        --secret-file "$tmp/talsecret.yaml" \
+        --ghcr-auth-file "$tmp/ghcr-auth.yaml" \
         --out-dir "{{.TALOS_DIR}}/clusterconfig"
     preconditions:
     - sh: test -f "$SOPS_AGE_KEY_FILE"

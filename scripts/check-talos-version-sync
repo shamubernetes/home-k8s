@@ -2,8 +2,9 @@
 set -euo pipefail
 
 repo_root=$(git rev-parse --show-toplevel)
-talconfig=${TALCONFIG_PATH:-"${repo_root}/talos/talconfig.yaml"}
-tuppr=${TUPPR_PATH:-"${repo_root}/kubernetes/apps/system-upgrade/tuppr/upgrades/talosupgrade.yaml"}
+talos_cluster=${TALOS_CLUSTER_PATH:-${TALCONFIG_PATH:-"${repo_root}/talos/cluster.yaml"}}
+tuppr_talos=${TUPPR_PATH:-"${repo_root}/kubernetes/apps/system-upgrade/tuppr/upgrades/talosupgrade.yaml"}
+tuppr_k8s=${KUBERNETES_UPGRADE_PATH:-"${repo_root}/kubernetes/apps/system-upgrade/tuppr/upgrades/kubernetesupgrade.yaml"}
 
 if ! command -v yq >/dev/null 2>&1; then
   printf 'yq is required to inspect Talos version manifests\n' >&2
@@ -30,13 +31,23 @@ read_single_version() {
   printf '%s\n' "${version}"
 }
 
-talconfig_version=$(read_single_version "${talconfig}" talosVersion)
-tuppr_version=$(read_single_version "${tuppr}" spec talos version)
+cluster_talos_version=$(read_single_version "${talos_cluster}" talosVersion)
+tuppr_talos_version=$(read_single_version "${tuppr_talos}" spec talos version)
 
-if [[ ${talconfig_version} != "v${tuppr_version#v}" ]]; then
-  printf 'Talos versions are not synchronized: talconfig=%s tuppr=%s\n' \
-    "${talconfig_version}" "${tuppr_version}" >&2
+if [[ ${cluster_talos_version} != "v${tuppr_talos_version#v}" ]]; then
+  printf 'Talos versions are not synchronized: cluster=%s tuppr=%s\n' \
+    "${cluster_talos_version}" "${tuppr_talos_version}" >&2
   exit 1
 fi
 
-printf 'ok: Talos config and Tuppr target are synchronized at %s\n' "${talconfig_version}"
+cluster_k8s_version=$(read_single_version "${talos_cluster}" kubernetesVersion)
+tuppr_k8s_version=$(read_single_version "${tuppr_k8s}" spec kubernetes version)
+
+if [[ ${cluster_k8s_version} != "v${tuppr_k8s_version#v}" ]]; then
+  printf 'Kubernetes versions are not synchronized: cluster=%s tuppr=%s\n' \
+    "${cluster_k8s_version}" "${tuppr_k8s_version}" >&2
+  exit 1
+fi
+
+printf 'ok: Talos (%s) and Kubernetes (%s) cluster configs and Tuppr targets are synchronized\n' \
+  "${cluster_talos_version}" "${cluster_k8s_version}"

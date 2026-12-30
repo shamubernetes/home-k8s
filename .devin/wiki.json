@@ -7,7 +7,7 @@
       "content": "Key architectural patterns: 1) Apps live in kubernetes/apps/<category>/<app>/app/ with ocirepository.yaml, helmrelease.yaml, and kustomization.yaml. 2) Flux variable substitution uses cluster-settings (ConfigMap), cluster-secrets (SOPS-encrypted Secret), cluster-ipam (ConfigMap), and volsync-schedules (ConfigMap) for values like ${HOME_DOMAIN}, ${IPAM_IP_*}. 3) Runtime app secrets come from 1Password via External Secrets (op-secret-store), while SOPS+Age encrypts Flux cluster variables and Talos/bootstrap secrets. 4) Storage uses Rook-Ceph (ceph-block default, ceph-filesystem, ceph-bucket) and OpenEBS (hostpath for local). 5) Kopiur handles CSI-snapshot PVC backup, verification, and offsite replication to NAS and Cloudflare R2."
     },
     {
-      "content": "The talos/ directory contains Talos Linux configuration using talhelper. The talconfig.yaml defines the cluster topology, and patches/ contains machine configuration patches. Bootstrap uses helmfile.yaml to install critical components (Cilium, CoreDNS, Spegel) before Flux takes over. Networking uses Cilium CNI with L2 announcements for LoadBalancer IPs in the 10.100.47.200-250 range."
+      "content": "The talos/ directory contains native Talos Linux multi-document templates (cluster.yaml.j2, controlplane.yaml.j2, worker.yaml.j2), cluster metadata (cluster.yaml), Image Factory schematic (schematic.yaml), and per-node patches (nodes/). Rendered with minijinja-cli and talosctl machineconfig patch. Bootstrap uses helmfile.yaml to install critical components (Cilium, CoreDNS, Spegel) before Flux takes over. Networking uses Cilium CNI with L2 announcements for LoadBalancer IPs in the 10.100.47.200-250 range."
     },
     {
       "content": "HTTP routing uses Envoy Gateway (HTTPRoute resources in gateway.networking.k8s.io/v1) split into internal (default, via envoy-internal at ${IPAM_IP_ENVOY_INTERNAL}) and external (via envoy-external at ${IPAM_IP_ENVOY_EXTERNAL} and Cloudflare Tunnels). TLS certificates are managed by cert-manager with Let's Encrypt. External-DNS automatically creates DNS records in Cloudflare and UniFi. The kubernetes/templates/ folder contains reusable Kustomize components for Gatus health checks."
@@ -28,7 +28,7 @@
       "purpose": "Guide for setting up the development environment and understanding the bootstrap process",
       "page_notes": [
         {
-          "content": "Prerequisites: age.key for SOPS decryption, kubeconfig, talosconfig. The .mise.toml defines required tools: kubectl, kustomize, helm, sops, age, task, flux2, talhelper, talosctl, krew, flate, yayamlls, kyverno, crane, yq, jq, python, node, actionlint, shellcheck, zizmor, renovate. Environment variables set KUBECONFIG, SOPS_AGE_KEY_FILE, TALOSCONFIG paths. Taskfile.yaml provides common automation tasks."
+          "content": "Prerequisites: age.key for SOPS decryption, kubeconfig, talosconfig. The .mise.toml defines required tools: kubectl, kustomize, helm, sops, age, task, flux2, minijinja-cli, talosctl, krew, flate, yayamlls, kyverno, crane, yq, jq, python, node, actionlint, shellcheck, zizmor, renovate. Environment variables set KUBECONFIG, SOPS_AGE_KEY_FILE, TALOSCONFIG paths. Taskfile.yaml provides common automation tasks."
         }
       ]
     },
@@ -38,7 +38,7 @@
       "parent": "Getting Started",
       "page_notes": [
         {
-          "content": "Tools in .mise.toml: kubectl 1.38.0, kustomize 5.8.3, helm 4.3.3, sops 3.13.3, age 1.4.0, task 3.55.0, flux2 2.10.2, talhelper v3.1.17, talosctl 1.15.0, flate v0.8.3, yayamlls 0.3.3, kyverno 1.19.1, crane 0.22.1, yq 4.55.1, jq 1.8.2, python 3.15.3. Environment paths: kubernetes/kubeconfig, age.key at root, talos/clusterconfig/talosconfig. Bootstrap order: 1) Generate Talos configs with talhelper. 2) Apply configs to nodes. 3) Run helmfile (talos/helmfile.yaml) for cilium, coredns, kubelet-csr-approver, spegel. 4) Bootstrap Flux with sops-age secret. 5) Flux applies kubernetes/flux/config/ then apps.yaml (including flux-operator and flux-instance)."
+          "content": "Tools in .mise.toml: kubectl 1.38.0, kustomize 5.8.3, helm 4.3.3, sops 3.13.3, age 1.4.0, task 3.55.0, flux2 2.10.2, minijinja-cli 3.1.0, talosctl 1.15.0, flate v0.8.3, yayamlls 0.3.3, kyverno 1.19.2, crane 0.22.1, yq 4.55.1, jq 1.8.2, python 3.15.3. Environment paths: kubernetes/kubeconfig, age.key at root, talos/clusterconfig/talosconfig. Bootstrap order: 1) Render Talos configs with task talos:render (minijinja-cli + talosctl machineconfig patch). 2) Apply configs to nodes. 3) Run helmfile (talos/helmfile.yaml) for cilium, coredns, kubelet-csr-approver, spegel. 4) Bootstrap Flux with sops-age secret. 5) Flux applies kubernetes/flux/config/ then apps.yaml (including flux-operator and flux-instance)."
         }
       ]
     },
@@ -77,7 +77,7 @@
       "parent": "Architecture",
       "page_notes": [
         {
-          "content": "Talos: talconfig.yaml defines nodes with static IPs, VIP on control-plane (Talos v1.14.9, Kubernetes v1.37.4). Patches in talos/patches/global/ and patches/controlplane/. Cilium: Host networking, L2 announcements, LoadBalancer IPs. CoreDNS with custom Corefile. Spegel for P2P container images. Kubelet-csr-approver for cert approval. System upgrades via TUPPR (system-upgrade/tuppr/) with TalosUpgrade and KubernetesUpgrade CRs coordinated with Renovate and gated by Ceph/Kopiur/Alertmanager health checks."
+          "content": "Talos: cluster.yaml, schematic.yaml, cluster.yaml.j2, controlplane.yaml.j2, worker.yaml.j2, and talos/nodes/ define nodes with static IPs and VIP on control-plane (Talos v1.14.9, Kubernetes v1.37.4). Cilium: Host networking, L2 announcements, LoadBalancer IPs. CoreDNS with custom Corefile. Spegel for P2P container images. Kubelet-csr-approver for cert approval. System upgrades via TUPPR (system-upgrade/tuppr/) with TalosUpgrade and KubernetesUpgrade CRs coordinated with Renovate and gated by Ceph/Kopiur/Alertmanager health checks."
         }
       ]
     },

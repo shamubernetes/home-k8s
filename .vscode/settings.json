@@ -66,8 +66,4 @@
     "!secret scalar",
     "!env_var scalar"
   ],
-  "yaml.schemas": {
-    // This just lets this file not have random errors from the autoloaded schema
-    "https://json.schemastore.org/yamllint.json": "talos/patches/controlplane/cluster.yaml"
-  },
 }

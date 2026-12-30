@@ -1,0 +1,219 @@
+machine:
+  type: controlplane
+  ca:
+    crt: {{ certs.os.crt }}
+    key: {{ certs.os.key }}
+  features:
+    kubernetesTalosAPIAccess:
+      enabled: true
+      allowedRoles:
+        - os:admin
+        - os:operator
+      allowedKubernetesNamespaces:
+        - system-upgrade
+  nodeLabels:
+    node.kubernetes.io/exclude-from-external-load-balancers: ""
+cluster:
+  ca:
+    crt: {{ certs.k8s.crt }}
+    key: {{ certs.k8s.key }}
+  aggregatorCA:
+    crt: {{ certs.k8saggregator.crt }}
+    key: {{ certs.k8saggregator.key }}
+  serviceAccount:
+    key: {{ certs.k8sserviceaccount.key }}
+  etcd:
+    ca:
+      crt: {{ certs.etcd.crt }}
+      key: {{ certs.etcd.key }}
+    extraArgs:
+      listen-metrics-urls: http://0.0.0.0:2381
+      quota-backend-bytes: "4294967296" # 4 GiB (default is 2 GiB)
+      heartbeat-interval: "250" # 250ms (default 100ms) - tolerate NVMe I/O contention
+      election-timeout: "2500" # 2500ms (default 1000ms) - 10x heartbeat per etcd docs
+    advertisedSubnets:
+      - 10.100.47.0/24
+  allowSchedulingOnControlPlanes: true
+---
+apiVersion: v1alpha1
+kind: KubeAuditPolicyConfig
+configuration:
+  apiVersion: audit.k8s.io/v1
+  kind: Policy
+  omitStages:
+    - RequestReceived
+  rules:
+    # Drop noisy read-only health, probe, metrics, and API discovery paths.
+    - level: None
+      nonResourceURLs:
+        - /healthz*
+        - /livez*
+        - /readyz*
+        - /version
+        - /version/*
+        - /metrics
+        - /openapi
+        - /openapi/*
+        - /swagger*
+        - /logs
+        - /logs/*
+    # Drop high-volume watch streams.
+    - level: None
+      verbs:
+        - watch
+    # Record Secret reads and mutations at Metadata level so Secret payloads are never written to audit logs.
+    - level: Metadata
+      resources:
+        - group: ""
+          resources:
+            - secrets
+    # Record authentication, authorization, and token minting without logging credentials.
+    - level: Metadata
+      resources:
+        - group: authentication.k8s.io
+          resources:
+            - tokenreviews
+            - selfsubjectreviews
+        - group: authorization.k8s.io
+          resources:
+            - subjectaccessreviews
+            - localsubjectaccessreviews
+            - selfsubjectaccessreviews
+            - selfsubjectrulesreviews
+        - group: ""
+          resources:
+            - serviceaccounts/token
+    # Record RBAC, CSR, and admission webhook/policy mutations with full request payloads.
+    - level: Request
+      verbs:
+        - create
+        - update
+        - patch
+        - delete
+        - deletecollection
+      resources:
+        - group: rbac.authorization.k8s.io
+          resources:
+            - roles
+            - rolebindings
+            - clusterroles
+            - clusterrolebindings
+        - group: certificates.k8s.io
+          resources:
+            - certificatesigningrequests
+            - certificatesigningrequests/approval
+            - certificatesigningrequests/status
+        - group: admissionregistration.k8s.io
+          resources:
+            - mutatingwebhookconfigurations
+            - validatingwebhookconfigurations
+            - validatingadmissionpolicies
+            - validatingadmissionpolicybindings
+    # Record interactive pod exec, attach, portforward, proxy, and ephemeral container injection.
+    - level: Metadata
+      resources:
+        - group: ""
+          resources:
+            - pods/exec
+            - pods/attach
+            - pods/portforward
+            - pods/proxy
+            - pods/ephemeralcontainers
+    # Drop high-churn heartbeats, events, endpoint slices, and node/pod status updates to keep logs bounded.
+    - level: None
+      resources:
+        - group: ""
+          resources:
+            - events
+            - endpoints
+            - nodes/status
+            - pods/status
+        - group: events.k8s.io
+          resources:
+            - events
+        - group: coordination.k8s.io
+          resources:
+            - leases
+        - group: discovery.k8s.io
+          resources:
+            - endpointslices
+    # Record all other API mutations at Metadata level.
+    - level: Metadata
+      verbs:
+        - create
+        - update
+        - patch
+        - delete
+        - deletecollection
+    # Drop remaining routine read-only requests.
+    - level: None
+---
+apiVersion: v1alpha1
+kind: KubeAuthenticationConfig
+configuration:
+  anonymous:
+    conditions:
+      - path: /livez
+      - path: /readyz
+      - path: /healthz
+    enabled: true
+  jwt: []
+---
+apiVersion: v1alpha1
+kind: KubeAuthorizerConfig
+name: node
+type: Node
+---
+apiVersion: v1alpha1
+kind: KubeAuthorizerConfig
+name: rbac
+type: RBAC
+---
+# Talos before 1.14 wrote etcd Secrets under the key name key2 with a plaintext
+# fallback. Preserve key2 and the trailing identity provider so kube-apiserver
+# can continue reading existing Secrets (K8S-240).
+apiVersion: v1alpha1
+kind: KubeEtcdEncryptionConfig
+config:
+  resources:
+    - providers:
+        - secretbox:
+            keys:
+              - name: key2
+                secret: {{ secrets.secretboxencryptionsecret }}
+        - identity: {}
+      resources:
+        - secrets
+---
+apiVersion: v1alpha1
+kind: KubeAPIServerConfig
+image: registry.k8s.io/kube-apiserver:{{ kubernetesVersion }}
+certExtraSANs:
+{%- for san in certSANs %}
+  - {{ san }}
+{%- endfor %}
+extraArgs:
+  event-ttl: "30m" # Default is 1h, reduces event storage by 50%
+  audit-log-path: /var/log/audit/kube/kube-apiserver.log
+  audit-log-maxage: "14"
+  audit-log-maxbackup: "5"
+  audit-log-maxsize: "50"
+---
+apiVersion: v1alpha1
+kind: KubeControllerManagerConfig
+image: registry.k8s.io/kube-controller-manager:{{ kubernetesVersion }}
+extraArgs:
+  bind-address: 0.0.0.0
+---
+apiVersion: v1alpha1
+kind: KubeSchedulerConfig
+image: registry.k8s.io/kube-scheduler:{{ kubernetesVersion }}
+config: {}
+extraArgs:
+  bind-address: 0.0.0.0
+---
+apiVersion: v1alpha1
+kind: KubeProxyConfig
+enabled: false
+image: registry.k8s.io/kube-proxy:{{ kubernetesVersion }}
+config: {}

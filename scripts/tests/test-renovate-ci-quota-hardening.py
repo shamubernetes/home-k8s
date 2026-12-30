@@ -124,7 +124,10 @@ class RenovateCIQuotaHardeningTests(unittest.TestCase):
             "mise.lock",
             "kubernetes/flux/**",
             "kubernetes/templates/**",
-            "talos/talconfig.yaml",
+            "talos/cluster.yaml",
+            "talos/schematic.yaml",
+            "talos/*.yaml.j2",
+            "talos/nodes/**",
             "talos/patches/**",
         }
         self.assertEqual(required_paths - push_paths, set())

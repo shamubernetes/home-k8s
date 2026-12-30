@@ -86,7 +86,7 @@ scripts/cluster-maintenance end --id <silence-id>
 - `kubernetes/flux/` - Flux configuration, repositories, and cluster variables
 - `kubernetes/templates/` - Reusable templates referenced by app kustomizations
 - `kubernetes/bootstrap/` - Initial cluster bootstrap resources
-- `talos/` - Talos Linux cluster configuration (`talconfig.yaml`, patches, secrets)
+- `talos/` - Talos Linux cluster configuration (`cluster.yaml`, `schematic.yaml`, Jinja templates, per-node configs, secrets)
 - `.taskfiles/` - Task automation scripts
 
 ### Flux GitOps Flow
@@ -125,7 +125,7 @@ Intentional legacy placements (keep in place; do not relocate live workloads dur
 
 ## Tooling and Python
 
-- Use the tools declared in `.mise.toml` for this repo: `kubectl`, `sops`, `age`, `task`, `flux2`, `talhelper`, `talosctl`, `krew`, Renovate, `yayamlls`, and Python.
+- Use the tools declared in `.mise.toml` for this repo: `kubectl`, `sops`, `age`, `task`, `flux2`, `minijinja-cli`, `talosctl`, `krew`, Renovate, `yayamlls`, and Python.
 - Python is pinned through Mise for standard-library-only validation helpers. The repository does not declare third-party Python dependencies such as PyYAML.
 - For YAML inspection and transformation, prefer `yq`, `kubectl kustomize`, `helm template`, and the scripts under `scripts/`.
 - Use `yayamlls` for focused schema and language-server validation. It does not format YAML; preserve the repository's existing YAML style when editing.
@@ -215,10 +215,12 @@ explicit owner instruction may change this capacity requirement.
 
 ## Talos Configuration
 
-- Main config: `talos/talconfig.yaml`
-- Per-node configs: `talos/clusterconfig/`
-- Patches: `talos/patches/global/` and `talos/patches/controlplane/`
-- Encrypted secrets: `talos/talsecret.sops.yaml`
+- Cluster metadata and versions: `talos/cluster.yaml`
+- Image Factory schematic: `talos/schematic.yaml` (ID derived via `scripts/talos-schematic-id` / `task talos:schematic-id`)
+- Native multi-document templates: `talos/cluster.yaml.j2`, `talos/controlplane.yaml.j2`, `talos/worker.yaml.j2`
+- Per-node native patches: `talos/nodes/<hostname>.yaml`
+- Rendered per-node configs (gitignored): `talos/clusterconfig/`
+- Encrypted secrets: `talos/talsecret.sops.yaml`, `talos/patches/global/ghcr-auth.sops.yaml`
 
 ## Unattended Ticket Delivery & Safety Contract
 

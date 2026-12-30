@@ -32,6 +32,22 @@ url = "https://github.com/FiloSottile/age/releases/download/v1.4.0/age-v1.4.0-da
 url_api = "https://api.github.com/repos/FiloSottile/age/releases/assets/817765288"
 provenance = "github-attestations"
 
+[[tools."aqua:mitsuhiko/minijinja"]]
+version = "3.1.0"
+backend = "aqua:mitsuhiko/minijinja"
+
+[tools."aqua:mitsuhiko/minijinja"."platforms.linux-x64"]
+checksum = "sha256:a888c04a302c90ab63e0c1fd676a7e198771c15930a9e27730276589a8e4a141"
+checksum_source = "mise-versions"
+url = "https://github.com/mitsuhiko/minijinja/releases/download/3.1.0/minijinja-cli-x86_64-unknown-linux-gnu.tar.xz"
+url_api = "https://api.github.com/repos/mitsuhiko/minijinja/releases/assets/721736803"
+
+[tools."aqua:mitsuhiko/minijinja"."platforms.macos-arm64"]
+checksum = "sha256:a6635d71a21b89ce5276b66ce7795ff32d988a61afc38cc63e6bc5e900d3ee02"
+checksum_source = "mise-versions"
+url = "https://github.com/mitsuhiko/minijinja/releases/download/3.1.0/minijinja-cli-aarch64-apple-darwin.tar.xz"
+url_api = "https://api.github.com/repos/mitsuhiko/minijinja/releases/assets/721736720"
+
 [[tools.crane]]
 version = "0.22.1"
 backend = "aqua:google/go-containerregistry"
@@ -65,20 +81,6 @@ url_api = "https://api.github.com/repos/fluxcd/flux2/releases/assets/860545793"
 
 [tools.flux2."platforms.macos-arm64".provenance.slsa]
 url = "https://github.com/fluxcd/flux2/releases/download/v2.10.2/provenance.intoto.jsonl"
-
-[[tools."github:budimanjojo/talhelper"]]
-version = "3.1.17"
-backend = "github:budimanjojo/talhelper"
-
-[tools."github:budimanjojo/talhelper"."platforms.linux-x64"]
-checksum = "sha256:dff9162569004637b6a842c4020d909b0ffbc7fbbe2fca23a754708db95be204"
-url = "https://github.com/budimanjojo/talhelper/releases/download/v3.1.17/talhelper_linux_amd64.tar.gz"
-url_api = "https://api.github.com/repos/budimanjojo/talhelper/releases/assets/530086690"
-
-[tools."github:budimanjojo/talhelper"."platforms.macos-arm64"]
-checksum = "sha256:cf86526d730010193d3e858f13242e5f0c94fdcefe5e001716c552211b1e95b0"
-url = "https://github.com/budimanjojo/talhelper/releases/download/v3.1.17/talhelper_darwin_arm64.tar.gz"
-url_api = "https://api.github.com/repos/budimanjojo/talhelper/releases/assets/530086691"
 
 [[tools."github:home-operations/flate"]]
 version = "0.8.3"

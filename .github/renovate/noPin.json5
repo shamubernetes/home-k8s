@@ -22,7 +22,7 @@
       pinDigests: false
     },
     {
-      description: "Talos kubelet managed via talconfig",
+      description: "Talos kubelet managed via talos/cluster.yaml",
       matchDatasources: ["docker"],
       matchPackageNames: ["ghcr.io/siderolabs/kubelet", "ghcr.io/siderolabs/installer"],
       pinDigests: false

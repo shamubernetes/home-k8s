@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Synthetic fixtures for the Talos 1.14 config migration boundary."""
+"""Synthetic and repository fixtures for native Talos rendering, schematic ID, and version guards."""
 import contextlib
 import io
 import json
@@ -14,100 +14,71 @@ import tempfile
 import unittest
 from unittest import mock
 
-from lib.test_helpers import REPO_ROOT as ROOT, load_script_module, load_yaml_docs
+from lib.test_helpers import REPO_ROOT as ROOT, load_script_module, load_yaml, load_yaml_docs
 
-APPEND = ROOT / "scripts/append-talos-config-documents"
 GUARD = ROOT / "scripts/require-talos-config-version"
 RENDER = ROOT / "scripts/talos-render-configs"
+SCHEMATIC = ROOT / "scripts/talos-schematic-id"
 guard = load_script_module("guard", GUARD)
+schematic_mod = load_script_module("talos_schematic_id", SCHEMATIC)
 
-BASE = """version: v1alpha1
-machine:
-  type: controlplane
----
-apiVersion: v1alpha1
-kind: KubeAdmissionControlConfig
-name: PodSecurity
-configuration:
-  defaults: {enforce: baseline, warn: restricted, audit: restricted}
----
-apiVersion: v1alpha1
-kind: KubeAdmissionControlConfig
-name: OtherPlugin
-configuration: {fixture: preserved}
-"""
-ETCD_ENCRYPTION = """---
-apiVersion: v1alpha1
-kind: KubeEtcdEncryptionConfig
-config:
-  resources:
-  - providers:
-    - secretbox:
-        keys:
-        - {name: key1, secret: fixture-secret}
-    resources: [secrets]
-"""
-EXTRA = "apiVersion: v1alpha1\nkind: EtcFileConfig\nname: fixture.conf\ncontents: fixture-data\n"
+ACTIVE_SCHEMATIC_ID = "5b3717ebb1bc80ddea39bb8ae3cfd3294bfcfb13e05dcd6f1aa54b8e8f9dbcc1"
+VANILLA_SCHEMATIC_ID = "376567988ad370138ad8b2698212367b8edcb69b5fd68c80be1f2ec7d603b4ba"
 
 
-class AppendTests(unittest.TestCase):
-    def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
-        self.root = pathlib.Path(self.tmp.name)
-        self.out = self.root / "out"
-        self.out.mkdir()
-        self.config = self.out / "node.yaml"
-        self.config.write_text(BASE)
-        self.extra = self.root / "extra.yaml"
-        self.extra.write_text(EXTRA)
-
-    def invoke(self, extra=None):
-        return subprocess.run([str(APPEND), str(self.out), str(extra or self.extra)], text=True, capture_output=True)
-
-    def test_only_generated_podsecurity_removed(self):
-        result = self.invoke()
+class SchematicIdTests(unittest.TestCase):
+    def test_committed_schematic_derives_active_factory_id(self):
+        result = subprocess.run(
+            [str(SCHEMATIC), "--verify", ACTIVE_SCHEMATIC_ID, str(ROOT / "talos/schematic.yaml")],
+            text=True,
+            capture_output=True,
+        )
         self.assertEqual(result.returncode, 0, result.stderr)
-        docs = load_yaml_docs(self.config, eval_all=True)
-        self.assertEqual(len(docs), 3)
-        self.assertEqual(docs[0]["machine"]["type"], "controlplane")
-        self.assertEqual(docs[1]["name"], "OtherPlugin")
-        self.assertEqual(docs[2]["name"], "fixture.conf")
-        self.assertEqual(self.config.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(result.stdout.strip(), ACTIVE_SCHEMATIC_ID)
 
-    def test_reentry_fails_without_changes(self):
-        self.assertEqual(self.invoke().returncode, 0)
-        before = self.config.read_bytes()
-        self.assertNotEqual(self.invoke().returncode, 0)
-        self.assertEqual(self.config.read_bytes(), before)
+    def test_canonicalization_matches_factory_regardless_of_indentation_and_comments(self):
+        with tempfile.TemporaryDirectory() as raw:
+            tmp = pathlib.Path(raw)
+            reformatted = tmp / "reformatted.yaml"
+            reformatted.write_text(
+                "# comment ignored by canonicalization\n"
+                "customization:\n"
+                "  systemExtensions:\n"
+                "    officialExtensions:\n"
+                "      - siderolabs/i915-ucode\n"
+                "      - siderolabs/intel-ice-firmware\n"
+                "      - siderolabs/intel-ucode\n",
+                encoding="utf-8",
+            )
+            res = subprocess.run([str(SCHEMATIC), str(reformatted)], text=True, capture_output=True)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertEqual(res.stdout.strip(), ACTIVE_SCHEMATIC_ID)
 
-    def test_nondefault_policy_refused(self):
-        self.config.write_text(BASE.replace("enforce: baseline", "enforce: restricted"))
-        before = self.config.read_bytes()
-        self.assertNotEqual(self.invoke().returncode, 0)
-        self.assertEqual(self.config.read_bytes(), before)
+            empty = tmp / "empty.yaml"
+            empty.write_text("customization: {}\n", encoding="utf-8")
+            empty_res = subprocess.run([str(SCHEMATIC), str(empty)], text=True, capture_output=True)
+            self.assertEqual(empty_res.returncode, 0, empty_res.stderr)
+            self.assertEqual(empty_res.stdout.strip(), VANILLA_SCHEMATIC_ID)
 
-    def test_unexpected_etcd_encryption_providers_refused(self):
-        for case, document in (
-            ("renamed key", ETCD_ENCRYPTION.replace("key1", "key3")),
-            ("second provider", ETCD_ENCRYPTION.replace("    resources:", "    - identity: {}\n    resources:")),
-        ):
-            with self.subTest(case=case):
-                self.config.write_text(BASE + document)
-                before = self.config.read_bytes()
-                result = self.invoke()
-                self.assertNotEqual(result.returncode, 0)
-                self.assertIn("unexpected etcd encryption providers", result.stderr)
-                self.assertEqual(self.config.read_bytes(), before)
+    def test_verify_mismatch_and_unknown_keys_fail_closed(self):
+        mismatch = subprocess.run(
+            [str(SCHEMATIC), "--verify", "0" * 64, str(ROOT / "talos/schematic.yaml")],
+            text=True,
+            capture_output=True,
+        )
+        self.assertNotEqual(mismatch.returncode, 0)
+        self.assertIn("schematic ID mismatch", mismatch.stderr)
 
-    def test_missing_document_refused(self):
-        before = self.config.read_bytes()
-        self.assertNotEqual(self.invoke(self.root / "missing.yaml").returncode, 0)
-        self.assertEqual(self.config.read_bytes(), before)
-
-    def test_empty_batch_refused(self):
-        self.config.unlink()
-        self.assertNotEqual(self.invoke().returncode, 0)
+        with tempfile.TemporaryDirectory() as raw:
+            bad = pathlib.Path(raw) / "bad.yaml"
+            bad.write_text(
+                "customization:\n"
+                "  unsupportedKey: true\n",
+                encoding="utf-8",
+            )
+            bad_res = subprocess.run([str(SCHEMATIC), str(bad)], text=True, capture_output=True)
+            self.assertNotEqual(bad_res.returncode, 0)
+            self.assertIn("customization.unsupportedKey", bad_res.stderr)
 
 
 class VersionTests(unittest.TestCase):
@@ -201,44 +172,76 @@ class RenderConfigsTests(unittest.TestCase):
         self.bin_dir = self.root / "bin"
         self.bin_dir.mkdir()
         self.talos_dir = self.root / "talos"
-        patches = self.talos_dir / "patches/global"
-        patches.mkdir(parents=True)
-        (self.talos_dir / "talconfig.yaml").write_text("talosVersion: v1.14.0\n", encoding="utf-8")
-        (self.talos_dir / "talsecret.sops.yaml").write_text("enc: fixture\n", encoding="utf-8")
-        (patches / "containerd.yaml").write_text(
-            "apiVersion: v1alpha1\nkind: EtcFileConfig\nname: containerd.conf\ncontents: cri\n",
+        (self.talos_dir / "nodes").mkdir(parents=True)
+        (self.talos_dir / "patches/global").mkdir(parents=True)
+        (self.talos_dir / "cluster.yaml").write_text(
+            "talosVersion: v1.14.9\n"
+            "kubernetesVersion: v1.37.4\n"
+            "clusterName: demo\n"
+            "endpoint: https://10.0.0.10:6443\n"
+            "podSubnets:\n"
+            "- 10.69.0.0/16\n"
+            "serviceSubnets:\n"
+            "- 10.96.0.0/16\n"
+            "certSANs:\n"
+            "- 10.0.0.10\n"
+            "nodes:\n"
+            "- hostname: cp-1\n"
+            "  ipAddress: 10.0.0.11\n"
+            "  role: controlplane\n"
+            "- hostname: wk-1\n"
+            "  ipAddress: 10.0.0.12\n"
+            "  role: worker\n",
             encoding="utf-8",
         )
-        (patches / "nfs.yaml").write_text(
-            "apiVersion: v1alpha1\nkind: EtcFileConfig\nname: nfs.conf\ncontents: nfs\n",
+        (self.talos_dir / "schematic.yaml").write_text(
+            "customization:\n"
+            "    systemExtensions:\n"
+            "        officialExtensions:\n"
+            "            - siderolabs/i915-ucode\n"
+            "            - siderolabs/intel-ice-firmware\n"
+            "            - siderolabs/intel-ucode\n",
+            encoding="utf-8",
+        )
+        for tmpl in ("cluster.yaml.j2", "controlplane.yaml.j2", "worker.yaml.j2"):
+            (self.talos_dir / tmpl).write_text("version: v1alpha1\n", encoding="utf-8")
+        (self.talos_dir / "nodes/cp-1.yaml").write_text("machine: {}\n", encoding="utf-8")
+        (self.talos_dir / "nodes/wk-1.yaml").write_text("machine: {}\n", encoding="utf-8")
+        (self.talos_dir / "talsecret.sops.yaml").write_text("enc: fixture\nsops: {}\n", encoding="utf-8")
+        (self.talos_dir / "patches/global/ghcr-auth.sops.yaml").write_text(
+            "apiVersion: v1alpha1\n"
+            "kind: RegistryAuthConfig\n"
+            "name: ghcr.io\n"
+            "username: ENC[AES256_GCM,data:abc]\n"
+            "password: ENC[AES256_GCM,data:def]\n"
+            "sops:\n"
+            "  version: 3.13.3\n",
             encoding="utf-8",
         )
         self.secret = self.root / "secret.yaml"
         self.secret.write_text("secret: fixture\n", encoding="utf-8")
+        self.plain_auth = self.root / "ghcr-auth.yaml"
+        self.plain_auth.write_text(
+            "apiVersion: v1alpha1\n"
+            "kind: RegistryAuthConfig\n"
+            "name: ghcr.io\n"
+            "username: fixture\n"
+            "password: fixture\n",
+            encoding="utf-8",
+        )
         self.age_key = self.root / "age.key"
         self.age_key.write_text("AGE-SECRET-KEY-FIXTURE\n", encoding="utf-8")
         self.log = self.root / "calls.jsonl"
 
         _write_executable(
-            self.bin_dir / "talhelper",
-            f"""#!/usr/bin/env python3
+            self.bin_dir / "minijinja-cli",
+            """#!/usr/bin/env python3
 import json, os, pathlib, sys
 args = sys.argv[1:]
 with pathlib.Path(os.environ["FAKE_CALL_LOG"]).open("a", encoding="utf-8") as fh:
-    fh.write(json.dumps({{"tool": "talhelper", "args": args}}) + "\\n")
-if args and args[0] == "genschema":
-    schema = {{"properties": {{"talosVersion": {{}}}}, "additionalProperties": False}}
-    pathlib.Path(args[args.index("--file") + 1]).write_text(
-        json.dumps({{"$ref": "#/$defs/Config", "$defs": {{"Config": schema}}}}), encoding="utf-8"
-    )
-    raise SystemExit(0)
-if args and args[0] == "genconfig":
-    out_dir = pathlib.Path(args[args.index("--out-dir") + 1])
-    out_dir.mkdir(parents=True, exist_ok=True)
-    if os.environ.get("FAKE_TALHELPER_EMPTY") != "1":
-        (out_dir / "node.yaml").write_text({BASE!r}, encoding="utf-8")
-    raise SystemExit(0)
-raise SystemExit(2)
+    fh.write(json.dumps({"tool": "minijinja-cli", "args": args}) + "\\n")
+out_path = pathlib.Path(args[args.index("-o") + 1])
+out_path.write_text("version: v1alpha1\\n", encoding="utf-8")
 """,
         )
         _write_executable(
@@ -248,6 +251,16 @@ import json, os, pathlib, sys
 args = sys.argv[1:]
 with pathlib.Path(os.environ["FAKE_CALL_LOG"]).open("a", encoding="utf-8") as fh:
     fh.write(json.dumps({"tool": "talosctl", "args": args}) + "\\n")
+if args[:2] == ["machineconfig", "patch"]:
+    out_path = pathlib.Path(args[args.index("--output") + 1])
+    out_path.write_text("version: v1alpha1\\n", encoding="utf-8")
+    raise SystemExit(0)
+if args[:2] == ["gen", "config"]:
+    out_path = pathlib.Path(args[args.index("--output") + 1])
+    out_path.write_text("context: demo\\n", encoding="utf-8")
+    raise SystemExit(0)
+if len(args) >= 4 and args[0] == "--talosconfig" and args[2] == "config":
+    raise SystemExit(0)
 if args[:4] == ["validate", "--mode", "metal", "--strict"]:
     raise SystemExit(0)
 raise SystemExit(2)
@@ -260,7 +273,11 @@ import json, os, pathlib, sys
 args = sys.argv[1:]
 with pathlib.Path(os.environ["FAKE_CALL_LOG"]).open("a", encoding="utf-8") as fh:
     fh.write(json.dumps({"tool": "sops", "args": args}) + "\\n")
-print("decrypted: fixture")
+target = args[-1]
+if target.endswith("ghcr-auth.sops.yaml"):
+    print("apiVersion: v1alpha1\\nkind: RegistryAuthConfig\\nname: ghcr.io\\nusername: u\\npassword: p")
+else:
+    print("secret: decrypted")
 """,
         )
 
@@ -269,8 +286,11 @@ print("decrypted: fixture")
             return []
         return [json.loads(line) for line in self.log.read_text(encoding="utf-8").splitlines()]
 
-    def test_render_configs_appends_documents_and_validates(self):
-        for case_id, extra_args in (("render", []), ("validate", ["--no-gitignore"])):
+    def test_render_configs_renders_patches_talosconfig_and_validates(self):
+        for case_id, extra_args in (
+            ("default-gitignore", []),
+            ("no-gitignore-with-explicit-auth", ["--ghcr-auth-file", str(self.plain_auth), "--no-gitignore"]),
+        ):
             with self.subTest(case=case_id):
                 if self.log.exists():
                     self.log.unlink()
@@ -292,44 +312,38 @@ print("decrypted: fixture")
                 )
                 self.assertEqual(result.returncode, 0, result.stderr)
                 calls = self.read_calls()
-                self.assertEqual(
-                    calls,
-                    [
-                        {"tool": "talhelper", "args": ["genschema", "--file", "/dev/stdout"]},
-                        {
-                            "tool": "talhelper",
-                            "args": [
-                                "genconfig",
-                                "--config-file",
-                                str(self.talos_dir / "talconfig.yaml"),
-                                "--secret-file",
-                                str(self.secret),
-                                "--out-dir",
-                                str(out_dir),
-                                *extra_args,
-                            ],
-                        },
-                        {
-                            "tool": "talosctl",
-                            "args": [
-                                "validate",
-                                "--mode",
-                                "metal",
-                                "--strict",
-                                "--config",
-                                str(out_dir / "node.yaml"),
-                            ],
-                        },
-                    ],
-                )
-                docs = load_yaml_docs(out_dir / "node.yaml", eval_all=True)
-                self.assertEqual(
-                    [doc.get("name") for doc in docs[1:]],
-                    ["OtherPlugin", "containerd.conf", "nfs.conf"],
-                )
+                if not extra_args:
+                    self.assertEqual(calls[0]["tool"], "sops")
+                    self.assertTrue((out_dir / ".gitignore").is_file())
+                else:
+                    self.assertFalse(any(c["tool"] == "sops" for c in calls))
+                    self.assertFalse((out_dir / ".gitignore").exists())
 
-    def test_render_configs_fails_on_empty_output(self):
-        out_dir = self.root / "out-empty"
+                minijinja_calls = [c for c in calls if c["tool"] == "minijinja-cli"]
+                self.assertEqual(len(minijinja_calls), 3)
+                for call in minijinja_calls:
+                    self.assertIn(f"schematicID={ACTIVE_SCHEMATIC_ID}", call["args"])
+
+                talosctl_calls = [c["args"] for c in calls if c["tool"] == "talosctl"]
+                self.assertEqual(len([a for a in talosctl_calls if a[:2] == ["machineconfig", "patch"]]), 2)
+                self.assertTrue(
+                    any(a[2:] == ["config", "endpoint", "10.0.0.11"] for a in talosctl_calls)
+                )
+                self.assertTrue(
+                    any(a[2:] == ["config", "node", "10.0.0.11", "10.0.0.12"] for a in talosctl_calls)
+                )
+                validated_names = [
+                    pathlib.Path(a[5]).name
+                    for a in talosctl_calls
+                    if a[:5] == ["validate", "--mode", "metal", "--strict", "--config"]
+                ]
+                self.assertEqual(validated_names, ["demo-cp-1.yaml", "demo-wk-1.yaml"])
+                self.assertEqual((out_dir / "demo-cp-1.yaml").stat().st_mode & 0o777, 0o600)
+                self.assertEqual((out_dir / "talosconfig").stat().st_mode & 0o777, 0o600)
+
+    def test_render_configs_rejects_orphan_node_file_before_creating_output(self):
+        (self.talos_dir / "nodes/orphan.yaml").write_text("machine: {}\n", encoding="utf-8")
+        out_dir = self.root / "out-orphan"
         result = subprocess.run(
             [
                 str(RENDER),
@@ -337,21 +351,51 @@ print("decrypted: fixture")
                 str(self.talos_dir),
                 "--secret-file",
                 str(self.secret),
+                "--ghcr-auth-file",
+                str(self.plain_auth),
                 "--out-dir",
                 str(out_dir),
             ],
-            env=_clean_env(
-                self.bin_dir,
-                FAKE_CALL_LOG=str(self.log),
-                FAKE_TALHELPER_EMPTY="1",
-            ),
+            env=_clean_env(self.bin_dir, FAKE_CALL_LOG=str(self.log)),
             text=True,
             capture_output=True,
         )
         self.assertNotEqual(result.returncode, 0)
-        self.assertFalse(any(call["tool"] == "talosctl" for call in self.read_calls()))
+        self.assertIn("orphan.yaml", result.stderr)
+        self.assertFalse(out_dir.exists())
+        self.assertEqual(self.read_calls(), [])
 
-    def test_talos_render_task_runs_shared_pipeline_and_rejects_empty_output(self):
+    def test_render_configs_rejects_unencrypted_sops_markers_in_explicit_auth(self):
+        bad_auth = self.root / "bad-auth.yaml"
+        bad_auth.write_text(
+            "apiVersion: v1alpha1\n"
+            "kind: RegistryAuthConfig\n"
+            "name: ghcr.io\n"
+            "username: ENC[AES256_GCM,data:abc]\n"
+            "password: plain\n",
+            encoding="utf-8",
+        )
+        out_dir = self.root / "out-bad-auth"
+        result = subprocess.run(
+            [
+                str(RENDER),
+                "--talos-dir",
+                str(self.talos_dir),
+                "--secret-file",
+                str(self.secret),
+                "--ghcr-auth-file",
+                str(bad_auth),
+                "--out-dir",
+                str(out_dir),
+            ],
+            env=_clean_env(self.bin_dir, FAKE_CALL_LOG=str(self.log)),
+            text=True,
+            capture_output=True,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("encrypted SOPS values", result.stderr)
+
+    def test_talos_render_task_decrypts_secrets_and_runs_shared_pipeline(self):
         result = subprocess.run(
             ["task", "-d", str(ROOT), "talos:render", f"TALOS_DIR={self.talos_dir}"],
             cwd=ROOT,
@@ -365,35 +409,20 @@ print("decrypted: fixture")
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         calls = self.read_calls()
-        self.assertEqual([call["tool"] for call in calls], ["sops", "talhelper", "talhelper", "talosctl"])
-        self.assertNotIn("--no-gitignore", calls[2]["args"])
-        docs = load_yaml_docs(self.talos_dir / "clusterconfig/node.yaml", eval_all=True)
+        sops_calls = [c["args"] for c in calls if c["tool"] == "sops"]
         self.assertEqual(
-            [doc.get("name") for doc in docs[1:]],
-            ["OtherPlugin", "containerd.conf", "nfs.conf"],
+            sops_calls,
+            [
+                ["--decrypt", str(self.talos_dir / "talsecret.sops.yaml")],
+                ["--decrypt", str(self.talos_dir / "patches/global/ghcr-auth.sops.yaml")],
+            ],
         )
-
-        # Also verify talos:render fails non-zero when zero rendered configs exist.
-        (self.talos_dir / "clusterconfig/node.yaml").unlink()
-        self.log.unlink()
-        empty_res = subprocess.run(
-            ["task", "-d", str(ROOT), "talos:render", f"TALOS_DIR={self.talos_dir}"],
-            cwd=ROOT,
-            env=_clean_env(
-                self.bin_dir,
-                FAKE_CALL_LOG=str(self.log),
-                FAKE_TALHELPER_EMPTY="1",
-                SOPS_AGE_KEY_FILE=str(self.age_key),
-            ),
-            text=True,
-            capture_output=True,
-        )
-        self.assertNotEqual(empty_res.returncode, 0)
-        self.assertFalse(any(call["tool"] == "talosctl" for call in self.read_calls()))
+        self.assertTrue((self.talos_dir / "clusterconfig/demo-cp-1.yaml").is_file())
+        self.assertTrue((self.talos_dir / "clusterconfig/talosconfig").is_file())
 
 
 class RepositoryRenderTests(unittest.TestCase):
-    """Render the committed talconfig with the pinned tools and throwaway secrets."""
+    """Render the committed native Talos templates with the pinned tools and synthetic secrets."""
 
     @classmethod
     def setUpClass(cls):
@@ -402,34 +431,55 @@ class RepositoryRenderTests(unittest.TestCase):
         cls.root = pathlib.Path(tmp.name)
         cls.talos_dir = cls.root / "talos"
         cls.talos_dir.mkdir()
-        shutil.copy(ROOT / "talos/talconfig.yaml", cls.talos_dir)
-        shutil.copytree(ROOT / "talos/patches", cls.talos_dir / "patches")
-        (cls.talos_dir / "patches/global/ghcr-auth.sops.yaml").write_text(
-            "apiVersion: v1alpha1\nkind: RegistryAuthConfig\nname: ghcr.io\nusername: fixture\npassword: fixture\n",
+        for name in (
+            "cluster.yaml",
+            "schematic.yaml",
+            "cluster.yaml.j2",
+            "controlplane.yaml.j2",
+            "worker.yaml.j2",
+        ):
+            shutil.copy(ROOT / "talos" / name, cls.talos_dir / name)
+        shutil.copytree(ROOT / "talos/nodes", cls.talos_dir / "nodes")
+        cls.ghcr_auth = cls.root / "ghcr-auth.yaml"
+        cls.ghcr_auth.write_text(
+            "apiVersion: v1alpha1\n"
+            "kind: RegistryAuthConfig\n"
+            "name: ghcr.io\n"
+            "username: fixture\n"
+            "password: fixture\n",
             encoding="utf-8",
         )
         cls.secret = cls.root / "talsecret.yaml"
-        cls.secret.write_text(
-            subprocess.run(["talhelper", "gensecret"], text=True, capture_output=True, check=True).stdout,
-            encoding="utf-8",
+        subprocess.run(
+            ["talosctl", "gen", "secrets", "--output-file", str(cls.secret)],
+            text=True,
+            capture_output=True,
+            check=True,
         )
-        out_dir = cls.root / "out"
-        result = cls.render(out_dir)
+        cls.out_dir = cls.root / "out"
+        result = cls.render(cls.out_dir)
         if result.returncode != 0:
             raise AssertionError(result.stdout + result.stderr)
         cls.nodes = {
             path.stem.removeprefix("titans-"): load_yaml_docs(path, eval_all=True)
-            for path in out_dir.glob("*.yaml")
+            for path in cls.out_dir.glob("*.yaml")
         }
+        cls.talosconfig = load_yaml(cls.out_dir / "talosconfig")
+        cls.cluster = load_yaml(ROOT / "talos/cluster.yaml")
 
     @classmethod
     def render(cls, out_dir):
         return subprocess.run(
             [
                 str(RENDER),
-                "--talos-dir", str(cls.talos_dir),
-                "--secret-file", str(cls.secret),
-                "--out-dir", str(out_dir),
+                "--talos-dir",
+                str(cls.talos_dir),
+                "--secret-file",
+                str(cls.secret),
+                "--ghcr-auth-file",
+                str(cls.ghcr_auth),
+                "--out-dir",
+                str(out_dir),
                 "--no-gitignore",
             ],
             text=True,
@@ -442,7 +492,10 @@ class RepositoryRenderTests(unittest.TestCase):
     def machine(self, node):
         return next(doc["machine"] for doc in self.nodes[node] if "machine" in doc)
 
-    def test_control_planes_read_secrets_written_before_talos_1_14(self):
+    def cluster_doc(self, node):
+        return next(doc["cluster"] for doc in self.nodes[node] if "cluster" in doc)
+
+    def test_control_planes_read_secrets_written_before_talos_1_14_and_omit_podsecurity(self):
         for node in ("k8s-oceanus", "k8s-tethys", "k8s-coeus"):
             with self.subTest(node=node):
                 (document,) = self.documents(node, "KubeEtcdEncryptionConfig")
@@ -459,6 +512,14 @@ class RepositoryRenderTests(unittest.TestCase):
                         ],
                     },
                 )
+                self.assertEqual(self.documents(node, "KubeAdmissionControlConfig"), [])
+                # Patching controlplane CA keys must retain CA certs too.
+                self.assertTrue(self.machine(node)["ca"]["crt"])
+                self.assertTrue(self.machine(node)["ca"]["key"])
+                self.assertTrue(self.cluster_doc(node)["ca"]["crt"])
+                self.assertTrue(self.cluster_doc(node)["ca"]["key"])
+                (apiserver,) = self.documents(node, "KubeAPIServerConfig")
+                self.assertEqual(apiserver["certExtraSANs"], self.cluster["certSANs"])
 
     def test_nodes_keep_the_kernel_link_name_their_live_address_uses(self):
         links = {
@@ -474,12 +535,28 @@ class RepositoryRenderTests(unittest.TestCase):
         (vip,) = self.documents("k8s-oceanus", "Layer2VIPConfig")
         self.assertEqual(vip["link"], "enp2s0")
 
+        for node, mac, address in (
+            ("k8s-tethys", "58:47:ca:75:52:38", "10.100.47.48/24"),
+            ("k8s-coeus", "58:47:ca:75:7a:32", "10.100.47.49/24"),
+        ):
+            with self.subTest(node=node):
+                (alias,) = self.documents(node, "LinkAliasConfig")
+                self.assertEqual(alias["name"], "ethSel0")
+                self.assertIn(mac, alias["selector"]["match"])
+                (link,) = self.documents(node, "LinkConfig")
+                self.assertEqual((link["name"], link["addresses"]), ("ethSel0", [{"address": address}]))
+                (cp_vip,) = self.documents(node, "Layer2VIPConfig")
+                self.assertEqual((cp_vip["name"], cp_vip["link"]), ("10.100.47.10", "ethSel0"))
+
     def test_rhea_installs_onto_the_disk_with_the_ssd_wwid(self):
         install = self.machine("k8s-rhea")["install"]
         self.assertEqual(
             {key: value for key, value in install.items() if key.startswith("disk")},
             {"diskSelector": {"wwid": "naa.5002538d40fac3d2"}},
         )
+        for node in ("k8s-oceanus", "k8s-tethys", "k8s-coeus", "k8s-chronos"):
+            with self.subTest(node=node):
+                self.assertEqual(self.machine(node)["install"]["disk"], "/dev/nvme0n1")
 
     def test_chronos_alone_overrides_nic_settings(self):
         names = ("net.core.netdev_budget", "net.core.netdev_budget_usecs", "net.core.netdev_max_backlog")
@@ -497,12 +574,51 @@ class RepositoryRenderTests(unittest.TestCase):
                     expected,
                 )
 
-    def test_unknown_talconfig_key_fails_before_rendering(self):
-        talconfig = self.talos_dir / "talconfig.yaml"
-        original = talconfig.read_text(encoding="utf-8")
-        self.addCleanup(talconfig.write_text, original, encoding="utf-8")
-        talconfig.write_text(
-            original.replace("  controlPlane: false\n", "  controlPlane: false\n  unsupportedSetting: {}\n", 1),
+    def test_all_nodes_carry_derived_schematic_shared_docs_and_talosconfig_targets(self):
+        expected_image = (
+            f"factory.talos.dev/installer/{ACTIVE_SCHEMATIC_ID}:{self.cluster['talosVersion']}"
+        )
+        self.assertEqual(
+            set(self.nodes),
+            {"k8s-oceanus", "k8s-tethys", "k8s-coeus", "k8s-chronos", "k8s-rhea"},
+        )
+        for node in self.nodes:
+            with self.subTest(node=node):
+                machine = self.machine(node)
+                self.assertEqual(machine["install"]["image"], expected_image)
+                self.assertEqual(
+                    machine["kubelet"]["image"],
+                    f"ghcr.io/siderolabs/kubelet:{self.cluster['kubernetesVersion']}",
+                )
+                self.assertEqual(
+                    machine["time"]["servers"],
+                    ["time.cloudflare.com", "time.google.com", "10.100.47.100"],
+                )
+                self.assertEqual(
+                    machine["kubelet"]["extraMounts"][0]["destination"],
+                    "/var/openebs/local",
+                )
+                self.assertEqual(machine["nodeLabels"]["topology.kubernetes.io/region"], "main")
+                self.assertEqual(machine["nodeLabels"]["topology.kubernetes.io/zone"], "b")
+                self.assertEqual(len(self.documents(node, "CRICustomizationConfig")), 1)
+                self.assertEqual(len(self.documents(node, "EtcFileConfig")), 1)
+                self.assertEqual(len(self.documents(node, "RegistryAuthConfig")), 1)
+                self.assertEqual(len(self.documents(node, "ResolverConfig")), 1)
+
+        ctx = self.talosconfig["contexts"]["titans"]
+        self.assertEqual(ctx["endpoints"], ["10.100.47.35", "10.100.47.48", "10.100.47.49"])
+        self.assertEqual(
+            ctx["nodes"],
+            ["10.100.47.35", "10.100.47.48", "10.100.47.49", "10.100.47.50", "10.100.47.51"],
+        )
+        self.assertEqual((self.out_dir / "talosconfig").stat().st_mode & 0o777, 0o600)
+
+    def test_unknown_cluster_key_fails_before_rendering(self):
+        cluster_file = self.talos_dir / "cluster.yaml"
+        original = cluster_file.read_text(encoding="utf-8")
+        self.addCleanup(cluster_file.write_text, original, encoding="utf-8")
+        cluster_file.write_text(
+            original.replace("  role: worker\n", "  role: worker\n  unsupportedSetting: {}\n", 1),
             encoding="utf-8",
         )
         out_dir = self.root / "out-unknown-key"
@@ -521,7 +637,7 @@ class TalosTaskPreconditionTests(unittest.TestCase):
         self.bin_dir.mkdir()
         self.talos_dir = self.root / "talos"
         self.talos_dir.mkdir()
-        (self.talos_dir / "talconfig.yaml").write_text("talosVersion: v1.14.0\n", encoding="utf-8")
+        (self.talos_dir / "cluster.yaml").write_text("talosVersion: v1.14.0\n", encoding="utf-8")
         self.config = self.root / "node.yaml"
         self.config.write_text("version: v1alpha1\n", encoding="utf-8")
         self.talosconfig = self.root / "talosconfig"
@@ -550,7 +666,15 @@ raise SystemExit(2)
             return []
         return [json.loads(line) for line in self.log.read_text(encoding="utf-8").splitlines()]
 
-    def run_task(self, task_name: str, *, config: pathlib.Path, talosconfig: pathlib.Path, server_tag: str = "v1.14.0", extra_args: list[str] | None = None):
+    def run_task(
+        self,
+        task_name: str,
+        *,
+        config: pathlib.Path,
+        talosconfig: pathlib.Path,
+        server_tag: str = "v1.14.0",
+        extra_args: list[str] | None = None,
+    ):
         if self.log.exists():
             self.log.unlink()
         return subprocess.run(

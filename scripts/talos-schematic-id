@@ -1,0 +1,276 @@
+#!/usr/bin/env python3
+"""Deterministically derive and verify a Talos Image Factory schematic ID."""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+from typing import Any
+
+# Mirror siderolabs/image-factory pkg/schematic struct field names and order.
+ALLOWED_TOP_LEVEL = frozenset({"overlay", "customization"})
+ALLOWED_OVERLAY = frozenset({"image", "name", "options"})
+ALLOWED_CUSTOMIZATION = frozenset(
+    {"extraKernelArgs", "meta", "systemExtensions", "bootloader", "secureboot"}
+)
+ALLOWED_META = frozenset({"key", "value"})
+ALLOWED_SYSTEM_EXTENSIONS = frozenset({"officialExtensions"})
+ALLOWED_SECUREBOOT = frozenset({"includeWellKnownCertificates"})
+ALLOWED_BOOTLOADERS = frozenset({"auto", "dual-boot", "sd-boot", "grub"})
+
+_SAFE_PLAIN_SCALAR_RE = re.compile(r"^[A-Za-z0-9._/@:+=,-]+$")
+_YAML_SPECIAL_SCALARS = frozenset(
+    {"true", "false", "null", "yes", "no", "on", "off", "y", "n", "~"}
+)
+
+
+def _format_scalar(value: Any) -> str:
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, int):
+        return str(value)
+    if not isinstance(value, str):
+        raise ValueError(f"unsupported scalar value: {value!r}")
+    if (
+        value
+        and _SAFE_PLAIN_SCALAR_RE.fullmatch(value)
+        and value.lower() not in _YAML_SPECIAL_SCALARS
+        and not (value == "-" or value.startswith(("- ", ":", "@", "`")))
+    ):
+        return value
+    return json.dumps(value)
+
+
+def _reject_unknown_keys(mapping: dict[str, Any], allowed: frozenset[str], path: str) -> None:
+    unknown = sorted(set(mapping) - allowed)
+    if unknown:
+        joined = ", ".join(f"{path}.{key}" if path else key for key in unknown)
+        raise ValueError(f"unknown schematic key(s): {joined}")
+
+
+def _validate_string_list(value: Any, path: str) -> list[str]:
+    if not isinstance(value, list) or not all(isinstance(item, str) and item for item in value):
+        raise ValueError(f"{path} must be a list of nonempty strings")
+    return list(value)
+
+
+def _render_yaml_value(value: Any, indent: int) -> list[str]:
+    prefix = " " * indent
+    if isinstance(value, dict):
+        if not value:
+            return []
+        lines: list[str] = []
+        for key in sorted(value):
+            child = value[key]
+            if isinstance(child, dict):
+                if not child:
+                    lines.append(f"{prefix}{key}: {{}}")
+                else:
+                    lines.append(f"{prefix}{key}:")
+                    lines.extend(_render_yaml_value(child, indent + 4))
+            elif isinstance(child, list):
+                if not child:
+                    lines.append(f"{prefix}{key}: []")
+                else:
+                    lines.append(f"{prefix}{key}:")
+                    lines.extend(_render_yaml_value(child, indent + 4))
+            else:
+                lines.append(f"{prefix}{key}: {_format_scalar(child)}")
+        return lines
+    if isinstance(value, list):
+        lines = []
+        for item in value:
+            if isinstance(item, (dict, list)):
+                raise ValueError(f"nested complex list item unsupported: {item!r}")
+            lines.append(f"{prefix}- {_format_scalar(item)}")
+        return lines
+    return [f"{prefix}{_format_scalar(value)}"]
+
+
+def canonicalize_schematic(data: Any) -> str:
+    """Validate and serialize a Talos Image Factory schematic in canonical yaml.v3 form."""
+    if data is None:
+        data = {}
+    if not isinstance(data, dict):
+        raise ValueError("schematic root must be a YAML mapping")
+    _reject_unknown_keys(data, ALLOWED_TOP_LEVEL, "")
+
+    lines: list[str] = []
+
+    overlay = data.get("overlay")
+    if overlay is not None:
+        if not isinstance(overlay, dict):
+            raise ValueError("overlay must be a mapping")
+        _reject_unknown_keys(overlay, ALLOWED_OVERLAY, "overlay")
+        overlay_lines: list[str] = []
+        if "image" in overlay and overlay["image"]:
+            if not isinstance(overlay["image"], str):
+                raise ValueError("overlay.image must be a string")
+            overlay_lines.append(f"    image: {_format_scalar(overlay['image'])}")
+        if "name" in overlay and overlay["name"]:
+            if not isinstance(overlay["name"], str):
+                raise ValueError("overlay.name must be a string")
+            overlay_lines.append(f"    name: {_format_scalar(overlay['name'])}")
+        if "options" in overlay and overlay["options"]:
+            if not isinstance(overlay["options"], dict):
+                raise ValueError("overlay.options must be a mapping")
+            overlay_lines.append("    options:")
+            overlay_lines.extend(_render_yaml_value(overlay["options"], 8))
+        if overlay_lines:
+            lines.append("overlay:")
+            lines.extend(overlay_lines)
+
+    customization = data.get("customization")
+    if customization is None:
+        customization = {}
+    if not isinstance(customization, dict):
+        raise ValueError("customization must be a mapping")
+    _reject_unknown_keys(customization, ALLOWED_CUSTOMIZATION, "customization")
+
+    cust_lines: list[str] = []
+
+    if "extraKernelArgs" in customization and customization["extraKernelArgs"]:
+        args = _validate_string_list(
+            customization["extraKernelArgs"], "customization.extraKernelArgs"
+        )
+        cust_lines.append("    extraKernelArgs:")
+        for arg in args:
+            cust_lines.append(f"        - {_format_scalar(arg)}")
+
+    if "meta" in customization and customization["meta"]:
+        meta_items = customization["meta"]
+        if not isinstance(meta_items, list):
+            raise ValueError("customization.meta must be a list")
+        cust_lines.append("    meta:")
+        for index, item in enumerate(meta_items):
+            if not isinstance(item, dict):
+                raise ValueError(f"customization.meta[{index}] must be a mapping")
+            _reject_unknown_keys(item, ALLOWED_META, f"customization.meta[{index}]")
+            key = item.get("key")
+            value = item.get("value")
+            if not isinstance(key, int) or isinstance(key, bool):
+                raise ValueError(f"customization.meta[{index}].key must be an integer")
+            if not isinstance(value, str):
+                raise ValueError(f"customization.meta[{index}].value must be a string")
+            cust_lines.append(f"        - key: {key}")
+            cust_lines.append(f"          value: {_format_scalar(value)}")
+
+    if "systemExtensions" in customization and customization["systemExtensions"] is not None:
+        sys_ext = customization["systemExtensions"]
+        if not isinstance(sys_ext, dict):
+            raise ValueError("customization.systemExtensions must be a mapping")
+        _reject_unknown_keys(
+            sys_ext, ALLOWED_SYSTEM_EXTENSIONS, "customization.systemExtensions"
+        )
+        official = sys_ext.get("officialExtensions")
+        if official:
+            exts = _validate_string_list(
+                official, "customization.systemExtensions.officialExtensions"
+            )
+            cust_lines.append("    systemExtensions:")
+            cust_lines.append("        officialExtensions:")
+            for ext in exts:
+                cust_lines.append(f"            - {_format_scalar(ext)}")
+
+    if "bootloader" in customization and customization["bootloader"]:
+        bootloader = customization["bootloader"]
+        if not isinstance(bootloader, str) or bootloader not in ALLOWED_BOOTLOADERS:
+            raise ValueError(
+                f"customization.bootloader must be one of {sorted(ALLOWED_BOOTLOADERS)}"
+            )
+        cust_lines.append(f"    bootloader: {bootloader}")
+
+    if "secureboot" in customization and customization["secureboot"] is not None:
+        secureboot = customization["secureboot"]
+        if not isinstance(secureboot, dict):
+            raise ValueError("customization.secureboot must be a mapping")
+        _reject_unknown_keys(secureboot, ALLOWED_SECUREBOOT, "customization.secureboot")
+        include_certs = secureboot.get("includeWellKnownCertificates")
+        if include_certs is not None:
+            if not isinstance(include_certs, bool):
+                raise ValueError(
+                    "customization.secureboot.includeWellKnownCertificates must be a boolean"
+                )
+            if include_certs:
+                cust_lines.append("    secureboot:")
+                cust_lines.append("        includeWellKnownCertificates: true")
+
+    if cust_lines:
+        lines.append("customization:")
+        lines.extend(cust_lines)
+    else:
+        lines.append("customization: {}")
+
+    return "\n".join(lines) + "\n"
+
+
+def load_yaml_file(path: Path) -> Any:
+    if not path.is_file():
+        raise ValueError(f"schematic file not found: {path}")
+    result = subprocess.run(
+        ["yq", "ea", "-o=json", "[.]", str(path)],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    docs = json.loads(result.stdout)
+    if len(docs) != 1:
+        raise ValueError(f"expected exactly one YAML document in {path}, found {len(docs)}")
+    return docs[0]
+
+
+def compute_schematic_id(path: Path) -> tuple[str, str]:
+    canonical = canonicalize_schematic(load_yaml_file(path))
+    digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    return digest, canonical
+
+
+def main(argv: list[str] | None = None) -> int:
+    repo_root = Path(__file__).resolve().parent.parent
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "schematic",
+        nargs="?",
+        default=str(repo_root / "talos" / "schematic.yaml"),
+        help="Path to the Talos Image Factory schematic YAML file",
+    )
+    parser.add_argument(
+        "--verify",
+        metavar="SCHEMATIC_ID",
+        help="Fail if the derived schematic ID does not match this 64-hex SHA-256 ID",
+    )
+    parser.add_argument(
+        "--canonical",
+        action="store_true",
+        help="Print the canonical Image Factory YAML instead of the schematic ID",
+    )
+    args = parser.parse_args(argv)
+
+    schematic_id, canonical = compute_schematic_id(Path(args.schematic))
+
+    if args.verify is not None:
+        if not re.fullmatch(r"[0-9a-f]{64}", args.verify):
+            raise ValueError(f"invalid expected schematic ID: {args.verify!r}")
+        if schematic_id != args.verify:
+            raise ValueError(
+                f"schematic ID mismatch for {args.schematic}: derived {schematic_id}, expected {args.verify}"
+            )
+
+    if args.canonical:
+        sys.stdout.write(canonical)
+    else:
+        print(schematic_id)
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        raise SystemExit(main())
+    except (OSError, ValueError, json.JSONDecodeError, subprocess.CalledProcessError) as exc:
+        print(f"talos-schematic-id: {exc}", file=sys.stderr)
+        raise SystemExit(1) from exc

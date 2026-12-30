@@ -1,0 +1,20 @@
+machine:
+  install:
+    # Two SATA disks swap names between boots; this is the Samsung SSD 850.
+    diskSelector:
+      wwid: naa.5002538d40fac3d2
+---
+apiVersion: v1alpha1
+kind: HostnameConfig
+auto: "off"
+hostname: k8s-rhea
+---
+# The META partition stores a platform address for enp2s0. See k8s-oceanus.
+apiVersion: v1alpha1
+kind: LinkConfig
+name: enp2s0
+mtu: 1500
+addresses:
+  - address: 10.100.47.51/24
+routes:
+  - gateway: 10.100.47.1

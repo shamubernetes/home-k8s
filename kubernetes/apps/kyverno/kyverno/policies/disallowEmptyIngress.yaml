@@ -1,5 +1,5 @@
-# yaml-language-server: $schema=https://k8s-schemas.pages.dev/kyverno.io/clusterpolicy_v2beta1.json
-apiVersion: kyverno.io/v2beta1
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/kyverno.io/clusterpolicy_v1.json
+apiVersion: kyverno.io/v1
 kind: ClusterPolicy
 metadata:
   name: disallow-empty-ingress-host
@@ -14,7 +14,7 @@ metadata:
       in order to be valid. This policy ensures that there is a
       hostname for each rule defined.
 spec:
-  validationFailureAction: enforce
+  validationFailureAction: Enforce
   background: false
   rules:
   - name: disallow-empty-ingress-host

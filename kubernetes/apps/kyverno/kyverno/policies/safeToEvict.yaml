@@ -1,5 +1,5 @@
-# yaml-language-server: $schema=https://k8s-schemas.pages.dev/kyverno.io/clusterpolicy_v2beta1.json
-apiVersion: kyverno.io/v2beta1
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/kyverno.io/clusterpolicy_v1.json
+apiVersion: kyverno.io/v1
 kind: ClusterPolicy
 metadata:
   name: add-safe-to-evict

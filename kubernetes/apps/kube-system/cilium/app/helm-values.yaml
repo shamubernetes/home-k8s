@@ -27,6 +27,12 @@ endpointRoutes:
   enabled: true
 envoy:
   enabled: true
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      memory: 512Mi
 hostFirewall:
   enabled: true
 hubble:
@@ -48,6 +54,18 @@ loadBalancer:
 localRedirectPolicy: true
 operator:
   rollOutPods: true
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      memory: 512Mi
+resources:
+  requests:
+    cpu: 100m
+    memory: 256Mi
+  limits:
+    memory: 1Gi
 rollOutCiliumPods: true
 routingMode: native
 securityContext:

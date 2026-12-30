@@ -1,10 +1,17 @@
 spegel:
   mirroredRegistries:
   - https://docker.io
-  additionalMirrorTargets:
-  - https://registry-1.docker.io
+  - https://ghcr.io
+  - https://quay.io
+  - https://registry.k8s.io
   containerdSock: /run/containerd/containerd.sock
   containerdRegistryConfigPath: /etc/cri/conf.d/hosts
 service:
   registry:
     hostPort: 29999
+resources:
+  requests:
+    cpu: 25m
+    memory: 64Mi
+  limits:
+    memory: 256Mi

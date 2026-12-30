@@ -14,10 +14,6 @@ spec:
   - "*.${HOME_DOMAIN}"
   - "*.ha.${HOME_DOMAIN}"
   - "s3.garage.${HOME_DOMAIN}"
-  secretTemplate:
-    annotations:
-      reflector.v1.k8s.emberstack.com/reflection-allowed: "true"
-      reflector.v1.k8s.emberstack.com/reflection-allowed-namespaces: "adguard-home"
 # yamllint disable-line rule:document-start
 ---
 # yaml-language-server: $schema=https://k8s-schemas.pages.dev/cert-manager.io/certificate_v1.json

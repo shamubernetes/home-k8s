@@ -19,7 +19,7 @@ spec:
       restrictEgress: "true"
       mcp: true
       verifyImages: false
-      kubeVersion: "1.36.2"
+      kubeVersion: "1.37.4"
       diffTimeout: 5m
       fetchTimeout: 1m
       closedPrMax: 25

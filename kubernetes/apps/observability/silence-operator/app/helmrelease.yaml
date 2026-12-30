@@ -1,0 +1,29 @@
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/helm.toolkit.fluxcd.io/helmrelease_v2.json
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: silence-operator
+spec:
+  chartRef:
+    kind: OCIRepository
+    name: silence-operator
+  values:
+    image:
+      registry: gsoci.azurecr.io
+      name: giantswarm/silence-operator
+      tag: 0.23.0@sha256:d4fc0f8c1b55bec5ff4367338067b20ee29e1878e9ea9649578fa19f5d0b653c
+    alertmanagerAddress: http://alertmanager-operated.observability.svc.cluster.local:9093
+    crds:
+      install: true
+    podMonitor:
+      enabled: true
+    networkPolicy:
+      enabled: true
+      flavor: kubernetes
+    resources:
+      requests:
+        cpu: 10m
+        memory: 32Mi
+      limits:
+        cpu: null
+        memory: 128Mi

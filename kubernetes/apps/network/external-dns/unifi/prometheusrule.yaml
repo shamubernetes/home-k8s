@@ -1,0 +1,46 @@
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/monitoring.coreos.com/prometheusrule_v1.json
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: external-dns-unifi-rules
+spec:
+  groups:
+  - name: external-dns-unifi.rules
+    rules:
+    - alert: ExternalDNSUnifiAbsent
+      annotations:
+        summary: external-dns-unifi has disappeared from Prometheus target discovery.
+      expr: |-
+        absent(up{job="external-dns-unifi", container="external-dns"} == 1)
+      for: 15m
+      labels:
+        severity: critical
+    - alert: ExternalDNSUnifiSyncStalled
+      annotations:
+        description: "{{ $labels.job }} in namespace {{ $labels.namespace }} has not completed a DNS sync in more than 15 minutes."
+        summary: "{{ $labels.job }} DNS reconciliation is stalled."
+      expr: |-
+        (
+          max by (namespace, job) (
+            external_dns_controller_last_sync_timestamp_seconds{job="external-dns-unifi"}
+          ) == 0
+        )
+        or
+        (
+          (
+            time() - max by (namespace, job) (
+              external_dns_controller_last_sync_timestamp_seconds{job="external-dns-unifi"}
+            )
+          ) > 900
+        )
+        or
+        (
+          (max by (namespace, job) (up{job="external-dns-unifi", container="external-dns"}) == 1)
+          unless
+          max by (namespace, job) (
+            external_dns_controller_last_sync_timestamp_seconds{job="external-dns-unifi"}
+          )
+        )
+      for: 5m
+      labels:
+        severity: warning

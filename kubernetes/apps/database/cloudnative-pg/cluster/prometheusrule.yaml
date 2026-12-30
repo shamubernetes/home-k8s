@@ -73,3 +73,27 @@ spec:
       for: 1m
       labels:
         severity: warning
+    - alert: PostgresBackupTooOld
+      annotations:
+        description: PostgreSQL cluster {{ $labels.job }} in namespace {{ $labels.namespace }} has not completed a Barman base backup in the last 36 hours (or no backup timestamp metric is reported).
+        summary: PostgreSQL Barman base backup is missing or older than 36 hours.
+      expr: |-
+        (
+          max by (namespace, job) (barman_cloud_cloudnative_pg_io_last_available_backup_timestamp) == 0
+        )
+        or
+        (
+          (
+            time() - max by (namespace, job) (barman_cloud_cloudnative_pg_io_last_available_backup_timestamp)
+          ) > 36 * 3600
+        )
+        or
+        (
+          (max by (namespace, job) (cnpg_collector_up) == 1)
+          unless
+          max by (namespace, job) (barman_cloud_cloudnative_pg_io_last_available_backup_timestamp)
+        )
+      for: 15m
+      labels:
+        severity: warning
+        application_name: barman_cloud_backup

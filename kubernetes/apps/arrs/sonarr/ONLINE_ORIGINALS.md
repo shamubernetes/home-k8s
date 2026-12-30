@@ -21,7 +21,7 @@ The accepted native recovery/data proof above remains valid for the unchanged
 native PostgreSQL archive protocol and original application configuration.
 
 Only sonarr-primary is active, daily 01:45 New York with ten-minute jitter.
-The duplicate dormant sonarr-daily remains suspended. Offsite is daily 02:45 New
-York, latest current point only, no pruning or accepted-history replay. The exact
-original bound PVC/PV is retained and prune-protected. Existing NAS/R2 Restic
-history ExternalSecrets and unchanged access survive source/bootstrap retirement.
+Offsite is daily 02:45 New York, latest current point only, no pruning or
+accepted-history replay. The exact original bound PVC/PV is retained and
+prune-protected. Existing NAS/R2 Restic history ExternalSecrets and unchanged
+access survive source/bootstrap retirement.

@@ -47,9 +47,3 @@ patches:
     - op: replace
       path: /spec/rules/0/backendRefs/0/port
       value: 6868
-- target:
-    kind: HelmRelease
-  patch: |-
-    - op: replace
-      path: /spec/interval
-      value: 30m

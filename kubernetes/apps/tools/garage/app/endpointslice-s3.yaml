@@ -12,6 +12,6 @@ ports:
   port: 3900
 endpoints:
 - addresses:
-  - 10.100.47.100
+  - "${IPAM_IP_NFS}"
   conditions:
     ready: true

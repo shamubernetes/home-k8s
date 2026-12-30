@@ -14,7 +14,7 @@ spec:
     driver: nfs.csi.k8s.io
     volumeHandle: zoo-fleet-firmware-releases
     volumeAttributes:
-      server: 10.100.47.100
+      server: "${IPAM_IP_NFS}"
       share: /mnt/user/firmware-releases
   mountOptions:
   - nfsvers=4.2

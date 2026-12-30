@@ -11,6 +11,9 @@ spec:
   hostnames:
   - "s3.garage.${HOME_DOMAIN}"
   rules:
-  - backendRefs:
+  - timeouts:
+      request: 0s
+      backendRequest: 0s
+    backendRefs:
     - name: garage-s3
       port: 80

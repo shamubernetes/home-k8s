@@ -24,6 +24,15 @@ patches:
 - path: ./kopiur-repositories-patch.yaml
 - path: ./kopiur-policy.yaml
 - target:
+    kind: HTTPRoute
+    name: .*ENVOY_ROUTE_NAME.*
+  patch: |-
+    - op: add
+      path: /spec/rules/0/timeouts
+      value:
+        request: 0s
+        backendRequest: 0s
+- target:
     kind: HelmRelease
   patch: |-
     - op: replace

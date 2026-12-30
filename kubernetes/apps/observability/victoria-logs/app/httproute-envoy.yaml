@@ -35,6 +35,9 @@ spec:
     - path:
         type: PathPrefix
         value: /select
+    timeouts:
+      request: 0s
+      backendRequest: 0s
     backendRefs:
     - name: victoria-logs
       port: 9428

@@ -1,0 +1,22 @@
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/cilium.io/ciliumnetworkpolicy_v2.json
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: victoria-logs-host-network
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/instance: victoria-logs
+      app.kubernetes.io/name: victoria-logs-single
+      app: server
+  ingress:
+  # talos-logs-relay uses hostNetwork to receive Talos logs on 127.0.0.1:6050
+  # and therefore has no Cilium endpoint identity. Limit its node-identity path
+  # to this endpoint and port.
+  - fromEntities:
+    - host
+    - remote-node
+    toPorts:
+    - ports:
+      - port: "9428"
+        protocol: TCP

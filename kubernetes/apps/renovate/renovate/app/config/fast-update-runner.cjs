@@ -253,6 +253,14 @@ async function readyPull(targets, token, author, yaml) {
   return null;
 }
 
+function ownsTargetPath(ksPath, targetFile) {
+  if (typeof ksPath !== 'string') return false;
+  const appDir = path.posix.dirname(targetFile);
+  if (ksPath === './' + appDir) return true;
+  const prefix = './' + path.posix.dirname(appDir) + '/';
+  return ksPath.startsWith(prefix) && /^[a-z0-9][a-z0-9-]*$/.test(ksPath.slice(prefix.length));
+}
+
 function maintenanceScope(target, kustomizations) {
   // Only ordinary workload categories can be independent. Every platform
   // namespace remains protected, including dependencies not expressed in Flux
@@ -270,7 +278,7 @@ function maintenanceScope(target, kustomizations) {
     for (const ns of namespaces(ks)) (workloads.has(category) ? workloadNamespaces : protectedNamespaces).add(ns);
   }
   const root = path.posix.basename(path.posix.dirname(path.posix.dirname(target.file)));
-  assert.equal(byName.get(root)?.spec?.path, './' + path.posix.dirname(target.file), 'Target Flux owner missing or changed');
+  assert(ownsTargetPath(byName.get(root)?.spec?.path, target.file), 'Target Flux owner missing or changed');
   const visited = new Set();
   const visit = name => {
     if (visited.has(name)) return;
@@ -327,7 +335,6 @@ async function verifyRollout(target, mergeSha, token, yaml, options = {}) {
   const hr = yaml.parse(text);
   assert(hr.spec?.values?.controllers && hr.metadata?.name, 'Fast targets require an app-template HelmRelease');
   const release = hr.spec.releaseName || hr.metadata.name;
-  const root = './' + path.posix.dirname(target.file);
   const ownerName = path.posix.basename(path.posix.dirname(path.posix.dirname(target.file)));
   const matches = Object.values(hr.spec.values.controllers).flatMap(c => Object.values(c.containers || {})).filter(c => c.image?.repository === target.image);
   assert.equal(matches.length, 1, 'Expected exactly one allowlisted container');
@@ -362,7 +369,7 @@ async function verifyRollout(target, mergeSha, token, yaml, options = {}) {
       stage = 'observe-kustomization';
       const ks = await observe('kustomizations.kustomize.toolkit.fluxcd.io', 'flux-system', ownerName);
       stage = 'verify-ancestry';
-      if (ks?.spec?.path === root && ready(ks) && await containsChange(source.status?.artifact?.revision) && await containsChange(ks.status?.lastAppliedRevision)) {
+      if (ownsTargetPath(ks?.spec?.path, target.file) && ready(ks) && await containsChange(source.status?.artifact?.revision) && await containsChange(ks.status?.lastAppliedRevision)) {
         const namespace = ks.spec.targetNamespace;
         stage = 'observe-helmrelease';
         const live = await observe('helmreleases.helm.toolkit.fluxcd.io', namespace, hr.metadata.name);
@@ -494,7 +501,7 @@ function refusal(error) {
   return line ? { refusal: line.slice(0, 500) } : {};
 }
 
-module.exports = { targetsFromPreset, buildConfig, pinOnlyPatch, imageOnlyChange, checksPass, REQUIRED_CHECKS, installationToken, maintenanceScope, maintenance, stageMaintenanceHelper, verifyRollout, inClusterConfig, failureDetails, github, readyPull };
+module.exports = { targetsFromPreset, buildConfig, pinOnlyPatch, imageOnlyChange, checksPass, REQUIRED_CHECKS, installationToken, ownsTargetPath, maintenanceScope, maintenance, stageMaintenanceHelper, verifyRollout, inClusterConfig, failureDetails, github, readyPull };
 if (require.main === module) main().catch(error => {
   // Error objects from HTTP clients or child processes can contain credentials.
   report({ phase: 'failed', ...failureDetails(error), message: 'Fast-update run failed; inspect operation and cause codes' });

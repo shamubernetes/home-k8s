@@ -386,6 +386,47 @@ function rolloutFixture(revision = 'a'.repeat(40)) {
   return { hr, target, merge, options, run: () => runner.verifyRollout(target, merge, 'synthetic-unit-token', { parse: JSON.parse }, options), apiCalls: () => apiCalls, healthCalls: () => healthCalls };
 }
 
+test('same-app overlay Kustomization paths pass scope and rollout checks while unrelated paths fail closed', async () => {
+  const target = { file: 'kubernetes/apps/tools/github-scheduler/app/helmrelease.yaml', image: 'ghcr.io/maudecode/pipeline' };
+  assert(runner.ownsTargetPath('./kubernetes/apps/tools/github-scheduler/app', target.file));
+  assert(runner.ownsTargetPath('./kubernetes/apps/tools/github-scheduler/relay', target.file));
+  for (const bad of [
+    undefined,
+    './kubernetes/apps/tools/other/app',
+    './kubernetes/apps/tools/github-scheduler',
+    './kubernetes/apps/tools/github-scheduler/relay/nested',
+    './kubernetes/apps/tools/github-scheduler/../other/app',
+    './kubernetes/apps/services/github-scheduler/relay',
+  ]) assert.equal(runner.ownsTargetPath(bad, target.file), false);
+
+  const rows = scopeFixture();
+  rows.push({
+    metadata: { name: 'github-scheduler', namespace: 'flux-system' },
+    spec: { path: './kubernetes/apps/tools/github-scheduler/relay', targetNamespace: 'tools', dependsOn: [{ name: 'cloudnative-pg-cluster' }] }
+  });
+  const scope = runner.maintenanceScope(target, rows);
+  assert(scope.namespaces.includes('tools'));
+  assert(scope.namespaces.includes('database'));
+  assert(!scope.unrelatedNamespaces.includes('tools'));
+
+  const f = rolloutFixture(), observe = f.options.observe;
+  f.options.observe = async (...args) => {
+    const res = await observe(...args);
+    if (args[0].startsWith('kustomizations')) return { ...res, spec: { ...res.spec, path: './kubernetes/apps/services/kanvil/relay' } };
+    return res;
+  };
+  const result = await f.run();
+  assert.equal(result.health, 200);
+
+  const badRollout = rolloutFixture(), badObserve = badRollout.options.observe;
+  badRollout.options.observe = async (...args) => {
+    const res = await badObserve(...args);
+    if (args[0].startsWith('kustomizations')) return { ...res, spec: { ...res.spec, path: './kubernetes/apps/services/other/relay' } };
+    return res;
+  };
+  await assert.rejects(badRollout.run(), err => err.name === 'RolloutVerificationTimeout');
+});
+
 test('rollout accepts the exact merged revision with expected image and health', async () => {
   const f = rolloutFixture(), observe = f.options.observe, calls = [];
   f.options.observe = async (...args) => { calls.push(args); return observe(...args); };
@@ -572,6 +613,7 @@ test('renovate-fast CronJob enforces readOnlyRootFilesystem and CiliumNetworkPol
     const ksDocs = JSON.parse(execFileSync('yq', ['-o=json', '-N', 'eval-all', '[.]', '-'], { input: fs.readFileSync(ksPath, 'utf8'), encoding: 'utf8' }));
     const ownerKs = ksDocs.find(d => d.kind === 'Kustomization' && d.metadata?.name === ownerName);
     assert(ownerKs?.spec?.targetNamespace, `Missing targetNamespace for ${target.file}`);
+    assert(runner.ownsTargetPath(ownerKs?.spec?.path, target.file), `Kustomization path ${ownerKs?.spec?.path} does not own ${target.file}`);
     const hr = JSON.parse(execFileSync('yq', ['-o=json', '.', path.join(root, target.file)], { encoding: 'utf8' }));
     const release = hr.spec.releaseName || hr.metadata.name;
     const containers = Object.values(hr.spec.values.controllers).flatMap(c => Object.values(c.containers || {}));

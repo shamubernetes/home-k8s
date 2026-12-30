@@ -142,7 +142,7 @@ spec:
                 memory: 1Gi
     defaultPodOptions:
       hostAliases:
-      - ip: 10.100.47.100
+      - ip: "${IPAM_IP_NFS}"
         hostnames:
         - mnemosyne.thezoo.house
       securityContext:

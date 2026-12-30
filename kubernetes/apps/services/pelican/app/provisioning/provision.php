@@ -60,7 +60,7 @@ $node->forceFill([
     'public' => true,
 ])->save();
 
-$poolIp = '10.100.47.100';
+$poolIp = '${IPAM_IP_NFS}';
 $poolFirstPort = 28000;
 $poolLastPort = 28999;
 $poolPorts = range($poolFirstPort, $poolLastPort);

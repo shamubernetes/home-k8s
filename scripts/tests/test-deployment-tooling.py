@@ -1845,6 +1845,34 @@ sys.exit(int(os.environ["FAKE_TAUTULLI_EXIT"]))
                 self.assertIn("status.observedGeneration == object.metadata.generation", sts_expr)
                 self.assertIn("status.currentRevision == status.updateRevision", sts_expr)
 
+            cnpg_checks = [
+                c for c in checks
+                if c.get("apiVersion") == "postgresql.cnpg.io/v1"
+                and c.get("kind") == "Cluster"
+            ]
+            with self.subTest(file=filename, check="cnpg-cluster"):
+                self.assertEqual(len(cnpg_checks), 1, f"{filename} must check postgresql.cnpg.io/v1 Cluster readiness")
+                cnpg_expr = " ".join(str(cnpg_checks[0]["expr"]).split())
+                self.assertIn(
+                    "has(status.readyInstances) && status.readyInstances == object.spec.instances",
+                    cnpg_expr,
+                )
+                self.assertIn(
+                    "has(status.conditions) && status.conditions.exists(e, e.type == 'Ready' && e.status == 'True')",
+                    cnpg_expr,
+                )
+
+            restore_checks = [
+                c for c in checks
+                if c.get("apiVersion") == "kopiur.home-operations.com/v1alpha1"
+                and c.get("kind") == "Restore"
+            ]
+            with self.subTest(file=filename, check="kopiur-restore"):
+                self.assertEqual(len(restore_checks), 1, f"{filename} must check kopiur.home-operations.com/v1alpha1 Restore")
+                restore_expr = " ".join(str(restore_checks[0]["expr"]).split())
+                self.assertIn("has(status.phase)", restore_expr)
+                self.assertIn("!(status.phase in ['Resolving', 'Restoring'])", restore_expr)
+
     def test_meta_flux_diff_uses_random_github_output_delimiter(self) -> None:
         workflow_path = self.repo / ".github/workflows/meta-flux-diff.yaml"
         workflow = json.loads(

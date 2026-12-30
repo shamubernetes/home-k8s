@@ -194,6 +194,7 @@ jobs:
           test_kopiur_chaptarr_startup \
           test_kopiur_cohort_d_sabnzbd_qualification \
           test_kopiur_cwa_bdl_startup \
+          test_kopiur_cwa_capture \
           test_kopiur_cwa_startup_hold \
           test_kopiur_grimmory_fence \
           test_kopiur_grimmory_original \

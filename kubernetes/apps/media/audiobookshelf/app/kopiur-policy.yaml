@@ -34,10 +34,10 @@ spec:
               }
               fs.mkdirSync(directory, {recursive: true, mode: 0o700});
               fs.chmodSync(directory, 0o700);
-              // No portable flock in Node core. A killed process leaves a fail-closed lock.
-              const lock = path.join(directory, 'lock');
-              fs.mkdirSync(lock, {mode: 0o700});
-              process.on('exit', () => { fs.rmdirSync(lock); });
+              // Node core has no flock, so the image's flock locks a descriptor this process holds open.
+              // The kernel releases it on every exit, including SIGKILL. Concurrent hooks fail closed.
+              const lock = fs.openSync(directory, 'r');
+              require('child_process').execFileSync('flock', ['-n', '3'], {stdio: ['ignore', 'ignore', 'inherit', lock]});
               const generation = crypto.randomBytes(16).toString('hex');
               const artifact = path.join(directory, 'database-' + generation + '.sqlite3');
               function syncFile(filename) {

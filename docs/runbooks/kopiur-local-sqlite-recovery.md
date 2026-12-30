@@ -177,12 +177,12 @@ by the previous manifest. At most two complete generation files remain after a
 successful rerun. A crashed attempt can leave an unreferenced partial file,
 which is never a valid restore source and is cleaned on a later attempt.
 
-Python uses a kernel-released flock for serialization. Node uses an exclusive
-lock directory because Node core has no portable flock. Normal errors and its
-internal deadline release this directory on process exit. SIGKILL or a container
-crash can leave `.kopiur-consistent/lock` behind; subsequent hooks fail closed.
-Only after proving no hook is executing may an operator remove that exact empty
-lock directory. Never expire it by wall-clock age while a hook may still run.
+Both hooks serialize with a kernel-released flock: Kometa on
+`.kopiur-consistent/lock`, Audiobookshelf on `.kopiur-consistent` itself through
+the image's `flock`. Concurrent hooks fail closed. The lock ends with the hook
+process, including after SIGKILL or a container crash, so no lock needs manual
+removal. Audiobookshelf ignores an empty `.kopiur-consistent/lock` directory left
+by an older hook.
 
 For every restored media point, require all of the following before promotion:
 
@@ -271,7 +271,8 @@ constant changes for the deadline test; all SQLite calls execute against the
 installed app driver. It checks advancing committed WAL state, unchanged source
 DB/WAL bytes, integrity, hashes, file modes, bounded generation cleanup, missing
 DB and companion state, symlinks, real asynchronous open and backup-step errors,
-and a held EXCLUSIVE SQLite lock that reaches the hook deadline. No API mocks
+a held EXCLUSIVE SQLite lock that reaches the hook deadline, and a hook killed
+with SIGKILL that does not block the next one. No API mocks
 substitute for the installed driver.
 
 These are hook and manifest tests, not production backups, backend restores,

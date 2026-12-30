@@ -112,13 +112,38 @@ class MediaHookTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.wait_file(app, name, 'ready')
 
-    def wait_file(self, app, name, filename):
+    def wait_file(self, app, name, filename, present=True):
         deadline = time.monotonic() + 10
         while time.monotonic() < deadline:
-            if self.fs(app, name, 'exists', filename) == '1':
+            if self.fs(app, name, 'exists', filename) == str(int(present)):
                 return
             time.sleep(0.1)
-        self.fail('fixture process did not become ready')
+        self.fail(filename + (' never appeared' if present else ' never went away'))
+
+    def record_pid(self, app, filename):
+        if app == 'kometa':
+            return 'import os; open(' + repr('/config/' + filename) + ', "w").write(str(os.getpid()))\n'
+        return 'require("fs").writeFileSync(' + json.dumps('/config/' + filename) + ', String(process.pid));\n'
+
+    def kill(self, app, name, filename):
+        pid = self.fs(app, name, 'read', filename).decode()
+        code = f'import os; os.kill({pid}, 9)' if app == 'kometa' else f'process.kill({pid}, "SIGKILL")'
+        self.assertEqual(self.run_code(app, name, code).returncode, 0)
+        self.wait_file(app, name, '../proc/' + pid, present=False)
+
+    def hold_database(self, app, name):
+        database = '/config/' + APPS[app]
+        if app == 'kometa':
+            code = ('import sqlite3,time; from pathlib import Path; db=sqlite3.connect(' + repr(database) + '); '
+                    'db.execute("BEGIN EXCLUSIVE"); Path("/config/locked").touch(); time.sleep(240)')
+        else:
+            code = ('const fs=require("fs"),s=require("/app/node_modules/sqlite3"); '
+                    'const db=new s.Database(' + json.dumps(database) + '); '
+                    'db.exec("BEGIN EXCLUSIVE",e=>{if(e) throw e; fs.writeFileSync("/config/locked","");}); '
+                    'setInterval(()=>{},1000);')
+        code = self.record_pid(app, 'holder.pid') + code
+        self.assertEqual(self.run_code(app, name, code, background=True).returncode, 0)
+        self.wait_file(app, name, 'locked')
 
     def hook(self, app, name, timeout=False):
         code = self.apps[app][1][2]
@@ -266,17 +291,7 @@ class MediaHookTests(unittest.TestCase):
                 self.seed(app, name, wal=False)
                 self.assertEqual(self.hook(app, name).returncode, 0)
                 previous, data = self.artifact(app, name)
-                database = '/config/' + APPS[app]
-                if app == 'kometa':
-                    code = ('import sqlite3,time; from pathlib import Path; db=sqlite3.connect(' + repr(database) + '); '
-                            'db.execute("BEGIN EXCLUSIVE"); Path("/config/locked").touch(); time.sleep(240)')
-                else:
-                    code = ('const fs=require("fs"),s=require("/app/node_modules/sqlite3"); '
-                            'const db=new s.Database(' + json.dumps(database) + '); '
-                            'db.exec("BEGIN EXCLUSIVE",e=>{if(e) throw e; fs.writeFileSync("/config/locked","");}); '
-                            'setInterval(()=>{},1000);')
-                self.assertEqual(self.run_code(app, name, code, background=True).returncode, 0)
-                self.wait_file(app, name, 'locked')
+                self.hold_database(app, name)
                 started = time.monotonic()
                 result = self.hook(app, name, timeout=True)
                 self.assertNotEqual(result.returncode, 0)
@@ -285,6 +300,23 @@ class MediaHookTests(unittest.TestCase):
                 self.assertEqual(self.fs(app, name, 'read', '.kopiur-consistent/' + previous['artifact']), data)
                 with self.assertRaises(ValueError):
                     self.artifact(app, name)
+
+    def test_hook_lock_excludes_a_live_hook_and_dies_with_a_killed_one(self):
+        for app in APPS:
+            with self.subTest(app=app), self.container(app) as name:
+                self.seed(app, name, wal=False)
+                self.hold_database(app, name)
+                running = self.record_pid(app, 'hook.pid') + self.apps[app][1][2]
+                self.assertEqual(self.run_code(app, name, running, background=True).returncode, 0)
+                self.wait_file(app, name, '.kopiur-consistent/attempt.json')
+                attempt = self.fs(app, name, 'read', '.kopiur-consistent/attempt.json')
+                self.assertNotEqual(self.hook(app, name).returncode, 0)
+                self.assertEqual(self.fs(app, name, 'read', '.kopiur-consistent/attempt.json'), attempt)
+                self.kill(app, name, 'hook.pid')
+                self.kill(app, name, 'holder.pid')
+                result = self.hook(app, name)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.artifact(app, name)
 
     def test_symlink_source_and_artifact_directory_rejected(self):
         for app in APPS:

@@ -12,7 +12,7 @@ spec:
   dependsOn:
   - name: external-secrets-secret-store
   path: ./kubernetes/apps/network/external-dns/cloudflare
-  prune: false
+  prune: true
   sourceRef:
     kind: GitRepository
     name: "${KS_GIT_REPO_NAME}"
@@ -41,7 +41,7 @@ spec:
   dependsOn:
   - name: external-secrets-secret-store
   path: ./kubernetes/apps/network/external-dns/unifi
-  prune: false
+  prune: true
   sourceRef:
     kind: GitRepository
     name: "${KS_GIT_REPO_NAME}"

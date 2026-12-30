@@ -26,6 +26,12 @@ spec:
       - resources:
           kinds:
           - Pod
+    exclude:
+      any:
+      - resources:
+          namespaces:
+          - kube-system
+          - rook-ceph
     preconditions:
       any:
       - key: "{{request.operation || 'BACKGROUND'}}"
@@ -35,10 +41,19 @@ spec:
         - UPDATE
     mutate:
       foreach:
-      - list: "request.object.spec.[ephemeralContainers, initContainers, containers][]"
+      - list: "request.object.spec.containers || `[]`"
         patchStrategicMerge:
           spec:
             containers:
+            - (name): "{{element.name}}"
+              resources:
+                requests:
+                  +(memory): "50Mi"
+                  +(cpu): "100m"
+      - list: "request.object.spec.initContainers || `[]`"
+        patchStrategicMerge:
+          spec:
+            initContainers:
             - (name): "{{element.name}}"
               resources:
                 requests:

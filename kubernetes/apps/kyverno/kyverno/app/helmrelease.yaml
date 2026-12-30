@@ -79,20 +79,19 @@ spec:
         - key: node-role.kubernetes.io/control-plane
           operator: Exists
       topologySpreadConstraints:
-        - &constraint
-          maxSkew: 1
+        - maxSkew: 1
           topologyKey: kubernetes.io/hostname
           whenUnsatisfiable: DoNotSchedule
           labelSelector:
             matchLabels:
-              app.kubernetes.io/instance: &key kyverno-background
-              app.kubernetes.io/component: *key
+              app.kubernetes.io/instance: kyverno
+              app.kubernetes.io/component: background-controller
       resources:
         requests:
           cpu: 50m
           memory: 128Mi
         limits:
-          memory: 192Mi
+          memory: 512Mi
     cleanupController:
       image:
         tag: v1.18.2@sha256:b0395d29ae332276e6910eb40418be9bc127c068d659f90aa1bcddd6be99ccb4
@@ -102,13 +101,13 @@ spec:
       nodeAffinity: *nodeAffinity
       tolerations: *tolerations
       topologySpreadConstraints:
-      - maxSkew: 1
-        topologyKey: kubernetes.io/hostname
-        whenUnsatisfiable: DoNotSchedule
-        labelSelector:
-          matchLabels:
-            app.kubernetes.io/instance: &key kyverno-cleanup
-            app.kubernetes.io/component: *key
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/instance: kyverno
+              app.kubernetes.io/component: cleanup-controller
     reportsController:
       image:
         tag: v1.18.2@sha256:f09cf305170014e191b94e1c54f5be73163d8824eefad49349675c4efe43159a
@@ -118,13 +117,13 @@ spec:
       nodeAffinity: *nodeAffinity
       tolerations: *tolerations
       topologySpreadConstraints:
-      - maxSkew: 1
-        topologyKey: kubernetes.io/hostname
-        whenUnsatisfiable: DoNotSchedule
-        labelSelector:
-          matchLabels:
-            app.kubernetes.io/instance: &key kyverno-reports
-            app.kubernetes.io/component: *key
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/instance: kyverno
+              app.kubernetes.io/component: reports-controller
       # Cold cache rebuild after node restarts exceeded the chart's 128Mi limit.
       resources:
         requests:
@@ -137,6 +136,9 @@ spec:
         image:
           tag: v1.18.2@sha256:cd8cb4a31d25b3992734fb8f24a90ef691c90ce49338c89bea96792160eacb98
       replicas: 3
+      podDisruptionBudget:
+        enabled: true
+        minAvailable: 1
       serviceMonitor:
         enabled: true
       rbac:
@@ -180,10 +182,10 @@ spec:
       nodeAffinity: *nodeAffinity
       tolerations: *tolerations
       topologySpreadConstraints:
-      - maxSkew: 1
-        topologyKey: kubernetes.io/hostname
-        whenUnsatisfiable: DoNotSchedule
-        labelSelector:
-          matchLabels:
-            app.kubernetes.io/instance: &key kyverno-admission
-            app.kubernetes.io/component: *key
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/instance: kyverno
+              app.kubernetes.io/component: admission-controller

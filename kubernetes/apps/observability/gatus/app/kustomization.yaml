@@ -4,11 +4,7 @@ kind: Kustomization
 resources:
 - ./ocirepository.yaml
 - ./externalsecret.yaml
-- ./rbac.yaml
 - ./helmrelease.yaml
-- ./gatus-xenon-status.yaml
-
-- ../../../../templates/gatus/external
 components:
 - ../../../../components/helmrelease-defaults
 - ../../../../components/envoy-httproute-internal
@@ -33,8 +29,5 @@ configMapGenerator:
 - name: gatus-configmap
   files:
   - config.yaml=./resources/config.yaml
-- name: gatus-config-reload
-  files:
-  - reload-config.sh=./resources/reload-config.sh
 generatorOptions:
   disableNameSuffixHash: true

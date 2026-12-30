@@ -29,6 +29,8 @@ apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
 metadata:
   name: forge-app-links
+  annotations:
+    gatus.home-operations.com/enabled: "false"
 spec:
   parentRefs:
   - name: envoy-external

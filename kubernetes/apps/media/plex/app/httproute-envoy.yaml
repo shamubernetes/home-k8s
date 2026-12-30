@@ -4,6 +4,8 @@ kind: HTTPRoute
 metadata:
   name: plex-envoy
   annotations:
+    gatus.home-operations.com/endpoint: |-
+      path: /web/index.html
     homepage.shamubernetes.com/enabled: "true"
     homepage.shamubernetes.com/name: "Plex"
     homepage.shamubernetes.com/description: "Movies, shows, and personal media"

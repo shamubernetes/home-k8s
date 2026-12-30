@@ -24,9 +24,6 @@ spec:
     substitute:
       APP: *app
       NAMESPACE: *namespace
-      GATUS_APP_NAME: Flux (Webhook)
-      GATUS_SUBDOMAIN: flux-webhook
-      GATUS_STATUS: "404"
       ENVOY_ROUTE_NAME: flux-webhook-envoy
       ENVOY_SUBDOMAIN: flux-webhook
       ENVOY_BACKEND_NAME: webhook-receiver

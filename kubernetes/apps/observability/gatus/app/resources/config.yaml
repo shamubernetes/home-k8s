@@ -1,6 +1,6 @@
 # Note: Gatus vars should be escaped with $${VAR_NAME} to avoid interpolation by Flux
 web:
-  port: $${WEB_PORT}
+  port: $${GATUS_WEB_PORT}
 storage:
   type: postgres
   path: postgres://$${INIT_POSTGRES_USER}:$${INIT_POSTGRES_PASS}@$${INIT_POSTGRES_HOST}:5432/$${INIT_POSTGRES_DBNAME}?sslmode=disable
@@ -41,13 +41,82 @@ endpoints:
   conditions:
   - "[CONNECTED] == true"
   - "[RESPONSE_TIME] < 1000"
+- name: Postgres 17
+  group: Infrastructure
+  url: tcp://postgres17-rw.database.svc.cluster.local:5432
+  interval: 1m
+  ui:
+    hide-hostname: true
+    hide-url: true
+  extra-labels:
+    alerting: "true"
+  conditions:
+  - "[CONNECTED] == true"
+- name: Dragonfly (Redis)
+  group: Infrastructure
+  url: tcp://dragonfly.database.svc.cluster.local:6379
+  interval: 1m
+  ui:
+    hide-hostname: true
+    hide-url: true
+  extra-labels:
+    alerting: "true"
+  conditions:
+  - "[CONNECTED] == true"
+- name: Elasticsearch
+  group: Infrastructure
+  url: tcp://elasticsearch.database.svc.cluster.local:9200
+  interval: 1m
+  ui:
+    hide-hostname: true
+    hide-url: true
+  extra-labels:
+    alerting: "true"
+  conditions:
+  - "[CONNECTED] == true"
+- name: Gatus (Status Page)
+  group: External Apps
+  url: https://status.${HOME_DOMAIN}/
+  interval: 1m
+  client:
+    dns-resolver: tcp://1.1.1.1:53
+  extra-labels:
+    alerting: "true"
+  conditions:
+  - "[STATUS] == 200"
+- name: Xenon Status
+  group: External Apps
+  url: https://status.xenonbrowser.com/status.json
+  interval: 1m
+  client:
+    dns-resolver: tcp://1.1.1.1:53
+  extra-labels:
+    alerting: "true"
+  conditions:
+  - "[STATUS] == 200"
+  # Every service turns unknown 5 minutes after the last check, so this fails when the checks stop.
+  - "[BODY].components[0].status != unknown"
+- name: Tunarr DNS
+  group: Internal Apps
+  url: 1.1.1.1
+  interval: 1m
+  ui:
+    hide-hostname: true
+    hide-url: true
+  dns:
+    query-name: tunarr.${HOME_DOMAIN}
+    query-type: A
+  extra-labels:
+    alerting: "true"
+  conditions:
+  - "len([BODY]) == 0"
 ui:
   title: TheZoo Status
   header: TheZoo Status
   logo: https://avatars.githubusercontent.com/u/77519984
   link: https://github.com/shamubernetes
   buttons:
-    - name: Github
-      link: https://github.com/shamubernetes
-    - name: Homelab
-      link: https://github.com/shamubernetes/home-k8s
+  - name: Github
+    link: https://github.com/shamubernetes
+  - name: Homelab
+    link: https://github.com/shamubernetes/home-k8s

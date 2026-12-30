@@ -6,7 +6,6 @@ resources:
 - ./externalsecret.yaml
 - ./helmrelease.yaml
 - ./pvc.yaml
-- ../../../../templates/gatus/guarded
 - ./kopiur-online-original.yaml
 - ./kopiur-capture-recovery.yaml
 - ./kopiur-online-original-r2-retained.yaml

@@ -17,7 +17,6 @@ resources:
 - ./kopiur-retained-copies.yaml
 - ./secret.sops.yaml
 - ./helmrelease.yaml
-- ../../../../templates/gatus/guarded
 - ./kopiur-policy-schedule.yaml
 components:
 - ../../../../components/helmrelease-defaults

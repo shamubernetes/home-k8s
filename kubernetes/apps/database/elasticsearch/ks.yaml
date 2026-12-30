@@ -25,6 +25,3 @@ spec:
     substitute:
       APP: *app
       NAMESPACE: *namespace
-      GATUS_INFRA_PORT: "9200"
-      GATUS_INFRA_NAME: Elasticsearch
-      GATUS_INFRA_APP: elasticsearch

@@ -112,6 +112,12 @@ metadata:
   namespace: network
   annotations:
     external-dns.kubernetes.io/target: "external.${HOME_DOMAIN}"
+    gatus.home-operations.com/endpoint: |-
+      group: External Apps
+      client:
+        dns-resolver: tcp://1.1.1.1:53
+      extra-labels:
+        alerting: "true"
 spec:
   gatewayClassName: envoy
   infrastructure:
@@ -149,6 +155,14 @@ metadata:
   namespace: network
   annotations:
     external-dns.kubernetes.io/target: "internal.${HOME_DOMAIN}"
+    gatus.home-operations.com/endpoint: |-
+      group: Internal Apps
+      guarded: true
+      ui:
+        hide-hostname: true
+        hide-url: true
+      extra-labels:
+        alerting: "true"
 spec:
   gatewayClassName: envoy
   infrastructure:
@@ -287,6 +301,8 @@ kind: HTTPRoute
 metadata:
   name: https-redirect
   namespace: network
+  annotations:
+    gatus.home-operations.com/enabled: "false"
 spec:
   parentRefs:
   - name: envoy-external

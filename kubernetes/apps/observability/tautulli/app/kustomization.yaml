@@ -6,7 +6,6 @@ resources:
 - ./helmrelease.yaml
 - ./kopiur-existing-originals.yaml
 - ./kopiur-sqlite-originals.yaml
-- ../../../../templates/gatus/guarded
 - ./kopiur-repository-nas-ro.yaml
 components:
 - ../../../../components/helmrelease-defaults

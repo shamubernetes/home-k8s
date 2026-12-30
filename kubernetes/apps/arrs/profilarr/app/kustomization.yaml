@@ -9,7 +9,6 @@ resources:
 - ./kopiur-existing-originals.yaml
 - ./kopiur-sqlite-originals.yaml
 - ./securitypolicy-hermes-machine.yaml
-- ../../../../templates/gatus/guarded
 components:
 - ../../../../components/helmrelease-defaults
 - ../../../../components/envoy-oidc-protected

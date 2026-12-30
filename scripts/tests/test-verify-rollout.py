@@ -202,6 +202,171 @@ class RolloutScopeTests(unittest.TestCase):
             self.assertEqual(targets[0].namespace, "flux-system")
             self.assertEqual(targets[0].target_namespace, "tools")
 
+    def test_discover_kustomization_targets_resolves_shared_component_and_template_consumers(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+
+            # Shared components: direct target, nested wrapper, and sibling-prefix component.
+            (root / "kubernetes/components/shared-base").mkdir(parents=True)
+            (root / "kubernetes/components/shared-base/kustomization.yaml").write_text(
+                "apiVersion: kustomize.config.k8s.io/v1alpha1\n"
+                "kind: Component\n"
+                "resources:\n"
+                "- ./base.yaml\n",
+                encoding="utf-8",
+            )
+            (root / "kubernetes/components/shared-base/base.yaml").write_text("", encoding="utf-8")
+
+            (root / "kubernetes/components/shared-wrapper").mkdir(parents=True)
+            (root / "kubernetes/components/shared-wrapper/kustomization.yaml").write_text(
+                "apiVersion: kustomize.config.k8s.io/v1alpha1\n"
+                "kind: Component\n"
+                "components:\n"
+                "- ../shared-base\n",
+                encoding="utf-8",
+            )
+
+            (root / "kubernetes/components/shared-base-extra").mkdir(parents=True)
+            (root / "kubernetes/components/shared-base-extra/kustomization.yaml").write_text(
+                "apiVersion: kustomize.config.k8s.io/v1alpha1\n"
+                "kind: Component\n",
+                encoding="utf-8",
+            )
+
+            # Shared template referenced via resources.
+            (root / "kubernetes/templates/common-template").mkdir(parents=True)
+            (root / "kubernetes/templates/common-template/kustomization.yaml").write_text(
+                "apiVersion: kustomize.config.k8s.io/v1beta1\n"
+                "kind: Kustomization\n"
+                "resources:\n"
+                "- ./template.yaml\n",
+                encoding="utf-8",
+            )
+            (root / "kubernetes/templates/common-template/template.yaml").write_text("", encoding="utf-8")
+
+            # Multi-KS app: only direct-app-backends references shared-base; direct-app uses shared-base-extra.
+            direct_root = root / "kubernetes/apps/media/direct-app"
+            (direct_root / "app").mkdir(parents=True)
+            (direct_root / "backends").mkdir(parents=True)
+            (direct_root / "ks.yaml").write_text(
+                "apiVersion: kustomize.toolkit.fluxcd.io/v1\n"
+                "kind: Kustomization\n"
+                "metadata:\n"
+                "  name: direct-app\n"
+                "  namespace: flux-system\n"
+                "spec:\n"
+                "  path: ./kubernetes/apps/media/direct-app/app\n"
+                "  targetNamespace: media\n"
+                "---\n"
+                "apiVersion: kustomize.toolkit.fluxcd.io/v1\n"
+                "kind: Kustomization\n"
+                "metadata:\n"
+                "  name: direct-app-backends\n"
+                "  namespace: flux-system\n"
+                "spec:\n"
+                "  path: ./kubernetes/apps/media/direct-app/backends\n"
+                "  targetNamespace: media\n",
+                encoding="utf-8",
+            )
+            (direct_root / "app/kustomization.yaml").write_text(
+                "apiVersion: kustomize.config.k8s.io/v1beta1\n"
+                "kind: Kustomization\n"
+                "components:\n"
+                "- ../../../../components/shared-base-extra\n",
+                encoding="utf-8",
+            )
+            (direct_root / "backends/kustomization.yaml").write_text(
+                "apiVersion: kustomize.config.k8s.io/v1beta1\n"
+                "kind: Kustomization\n"
+                "components:\n"
+                "- ../../../../components/shared-base\n",
+                encoding="utf-8",
+            )
+
+            # Nested consumer: references shared-base transitively via shared-wrapper.
+            nested_root = root / "kubernetes/apps/services/nested-app"
+            (nested_root / "app").mkdir(parents=True)
+            (nested_root / "ks.yaml").write_text(
+                "apiVersion: kustomize.toolkit.fluxcd.io/v1\n"
+                "kind: Kustomization\n"
+                "metadata:\n"
+                "  name: nested-app\n"
+                "  namespace: flux-system\n"
+                "spec:\n"
+                "  path: ./kubernetes/apps/services/nested-app/app\n"
+                "  targetNamespace: services\n",
+                encoding="utf-8",
+            )
+            (nested_root / "app/kustomization.yaml").write_text(
+                "apiVersion: kustomize.config.k8s.io/v1beta1\n"
+                "kind: Kustomization\n"
+                "components:\n"
+                "- ../../../../components/shared-wrapper\n",
+                encoding="utf-8",
+            )
+
+            # Template consumer: references common-template via resources.
+            template_root = root / "kubernetes/apps/tools/template-app"
+            (template_root / "app").mkdir(parents=True)
+            (template_root / "ks.yaml").write_text(
+                "apiVersion: kustomize.toolkit.fluxcd.io/v1\n"
+                "kind: Kustomization\n"
+                "metadata:\n"
+                "  name: template-app\n"
+                "  namespace: flux-system\n"
+                "spec:\n"
+                "  path: ./kubernetes/apps/tools/template-app/app\n"
+                "  targetNamespace: tools\n",
+                encoding="utf-8",
+            )
+            (template_root / "app/kustomization.yaml").write_text(
+                "apiVersion: kustomize.config.k8s.io/v1beta1\n"
+                "kind: Kustomization\n"
+                "resources:\n"
+                "- ../../../../templates/common-template\n",
+                encoding="utf-8",
+            )
+
+            # Unrelated app: references no shared component or template.
+            unrelated_root = root / "kubernetes/apps/tools/unrelated-app"
+            (unrelated_root / "app").mkdir(parents=True)
+            (unrelated_root / "ks.yaml").write_text(
+                "apiVersion: kustomize.toolkit.fluxcd.io/v1\n"
+                "kind: Kustomization\n"
+                "metadata:\n"
+                "  name: unrelated-app\n"
+                "  namespace: flux-system\n"
+                "spec:\n"
+                "  path: ./kubernetes/apps/tools/unrelated-app/app\n"
+                "  targetNamespace: tools\n",
+                encoding="utf-8",
+            )
+            (unrelated_root / "app/kustomization.yaml").write_text(
+                "apiVersion: kustomize.config.k8s.io/v1beta1\n"
+                "kind: Kustomization\n"
+                "resources:\n"
+                "- ./helmrelease.yaml\n",
+                encoding="utf-8",
+            )
+
+            component_targets = discover_kustomization_targets(
+                ["kubernetes/components/shared-base/base.yaml"],
+                root,
+            )
+            self.assertEqual(
+                [t.name for t in component_targets],
+                ["cluster-apps", "direct-app-backends", "nested-app"],
+            )
+
+            template_targets = discover_kustomization_targets(
+                ["kubernetes/templates/common-template/template.yaml"],
+                root,
+            )
+            self.assertEqual(
+                [t.name for t in template_targets],
+                ["cluster-apps", "template-app"],
+            )
+
 
 class VerifyRolloutTests(unittest.TestCase):
     def test_waits_past_stale_ready_revision_then_verifies_inventory_and_workloads(self) -> None:

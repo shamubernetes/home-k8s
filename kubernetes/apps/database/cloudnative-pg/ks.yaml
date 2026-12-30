@@ -65,6 +65,9 @@ spec:
       app.kubernetes.io/name: *app
   dependsOn:
   - name: cloudnative-pg-plugin
+  - name: prometheus-operator-crds
+  - name: rook-ceph-cluster
+  - name: snapshot-controller
   path: ./kubernetes/apps/database/cloudnative-pg/cluster
   prune: true
   sourceRef:

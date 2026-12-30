@@ -39,6 +39,8 @@ spec:
       app.kubernetes.io/name: *app
   dependsOn:
   - name: envoy-gateway
+  - name: envoy-gateway-certificates
+  - name: prometheus-operator-crds
   path: ./kubernetes/apps/network/envoy-gateway/config
   prune: true
   sourceRef:

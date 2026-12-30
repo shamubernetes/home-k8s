@@ -10,8 +10,11 @@ spec:
     labels:
       app.kubernetes.io/name: *app
   dependsOn:
-  - name: rook-ceph-cluster
+  - name: cloudnative-pg-cluster
   - name: external-secrets-secret-store
+  - name: kopiur
+  - name: pocket-id-kopiur-backends
+  - name: rook-ceph-cluster
   path: ./kubernetes/apps/security/pocket-id/app
   prune: true
   sourceRef:

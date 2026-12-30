@@ -14,7 +14,7 @@ spec:
   sourceRef:
     kind: GitRepository
     name: "${KS_GIT_REPO_NAME}"
-  wait: false
+  wait: true
   interval: "${KS_INTERVAL}"
   retryInterval: "${KS_RETRY_INTERVAL}"
   timeout: "${KS_TIMEOUT}"

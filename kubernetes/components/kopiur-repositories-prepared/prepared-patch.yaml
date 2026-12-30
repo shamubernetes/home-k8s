@@ -4,12 +4,6 @@ kind: Repository
 metadata:
   name: prepared
 spec:
-  health:
-    probe:
-      enabled: false
-      interval: null
-      failureThreshold: null
-      onFailure: null
   moverDefaults:
     securityContext:
       allowPrivilegeEscalation: false

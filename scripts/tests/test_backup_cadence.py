@@ -55,6 +55,7 @@ def iter_backup_kustomizations():
         'kind: SnapshotReplication',
         'kind: ScheduledBackup',
         'kopiur-policy-base',
+        'kopiur-repositories',
         'backup-native',
         'backup-candidate',
         'kopiur-nas',
@@ -305,6 +306,22 @@ class CadenceTests(unittest.TestCase):
         self.assertIsNotNone(capture_match, capture_storage)
         self.assertIsNotNone(deep_match, deep_capacity)
         self.assertGreaterEqual(int(deep_match[1]), int(capture_match[1]))
+
+    def test_live_repositories_probe_their_backend(self):
+        # Tunarr is frozen; its repositories only hold the retained rollback original.
+        frozen = {'tunarr-nas-smb', 'tunarr-r2'}
+        probe = {'enabled': True, 'interval': '5m', 'failureThreshold': 3, 'onFailure': 'Degrade'}
+        repositories = {}
+        for ks_path, target in iter_backup_kustomizations():
+            for doc in render_kustomize_docs(target, ks_path=ks_path):
+                if isinstance(doc, dict) and doc.get('kind') == 'Repository':
+                    repositories[doc['metadata']['name']] = doc['spec']
+        self.assertLessEqual(frozen | {'romm-r2', 'plex-nas-smb'}, set(repositories))
+        for name, spec in sorted(repositories.items()):
+            if name in frozen or spec.get('suspend') or spec.get('mode') == 'ReadOnly':
+                continue
+            with self.subTest(repo=name):
+                self.assertEqual((spec.get('health') or {}).get('probe'), probe)
 
     def test_homarr_retirement_holds_kopiur_work(self):
         app = ROOT / 'kubernetes/apps/services/homarr'

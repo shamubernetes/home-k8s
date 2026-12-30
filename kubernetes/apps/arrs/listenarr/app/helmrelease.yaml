@@ -68,11 +68,13 @@ spec:
         kubectl.kubernetes.io/restartedAt: "2026-08-10T19:15:43Z"
       securityContext:
         # Listenarr owns root-only 0600 dataprotection keys and 0700 Kopiur capture dir under /app/config.
+        # Always apply fsGroup so historical 568:568 02755/0644 state (including database/listenarr.db)
+        # stays group-writable by fsGroup 568 when CAP_DAC_OVERRIDE is dropped.
         runAsNonRoot: false
         runAsUser: 0
         runAsGroup: 0
         fsGroup: 568
-        fsGroupChangePolicy: OnRootMismatch
+        fsGroupChangePolicy: Always
         seccompProfile: {type: RuntimeDefault}
     service:
       app:

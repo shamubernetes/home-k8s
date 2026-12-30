@@ -17,7 +17,11 @@ count=$((count + 1))
 printf '%s\n' "$count" > "$FAKE_HELM_COUNT"
 printf 'attempt-%s\n' "$count"
 [[ -z ${FAKE_HELM_STDERR:-} ]] || printf '%s\n' "$FAKE_HELM_STDERR" >&2
-[[ -z ${FAKE_HELM_HANG:-} ]] || exec sleep 60
+if [[ -n ${FAKE_HELM_HANG:-} ]]; then
+  # A helper process holds Helm's stderr open and outlives a kill of Helm alone.
+  (sleep 5; touch "$FAKE_HELM_HANG")
+  exit 0
+fi
 if (( count < ${FAKE_HELM_SUCCEED_ON:-999} )); then
   exit "${FAKE_HELM_STATUS:-42}"
 fi
@@ -65,13 +69,17 @@ fi
 [[ $(< "$tmpdir/count") == 3 ]]
 
 set +e
-FAKE_HELM_HANG=true HELM_TEMPLATE_ATTEMPTS=1 HELM_TEMPLATE_TIMEOUT=1s \
+FAKE_HELM_HANG=$tmpdir/survived HELM_TEMPLATE_ATTEMPTS=1 HELM_TEMPLATE_TIMEOUT=1s \
   scripts/helm-template-retry --output "$tmpdir/failure.yaml" -- template test chart \
-  >/dev/null 2>"$tmpdir/timeout.err"
+  </dev/null >/dev/null 2>"$tmpdir/timeout.err"
 status=$?
 set -e
 [[ $status == 124 ]]
 grep -Fq 'helm timed out after 1s' "$tmpdir/timeout.err"
+[[ ! -e $tmpdir/survived ]] || {
+  echo 'the timeout waited for a process that Helm had started' >&2
+  exit 1
+}
 
 if HELM_TEMPLATE_ATTEMPTS=0 scripts/helm-template-retry \
   --output "$tmpdir/invalid.yaml" -- template test chart >/dev/null 2>&1; then

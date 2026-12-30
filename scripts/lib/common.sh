@@ -11,12 +11,14 @@ need() {
   done
 }
 
-# Run an external command under a hard deadline. --foreground keeps Ctrl-C and
-# credential prompts working when a person runs these scripts.
+# Run an external command under a hard deadline that also ends the processes it
+# started. At a terminal --foreground keeps Ctrl-C and credential prompts
+# working, which leaves those processes to the person running the script.
 run_with_timeout() {
-  local limit=$1 status=0
+  local limit=$1 status=0 options=(--kill-after=10)
   shift
-  timeout --foreground --kill-after=10 "$limit" "$@" || status=$?
+  [[ ! -t 0 ]] || options+=(--foreground)
+  timeout "${options[@]}" "$limit" "$@" || status=$?
   if (( status == 124 || status == 137 )); then
     printf '%s timed out after %s\n' "$1" "$limit" >&2
   fi

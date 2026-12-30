@@ -24,6 +24,12 @@ class RenovateCIQuotaHardeningTests(unittest.TestCase):
                 self.assertIn("concurrency:", text)
                 self.assertIn("cancel-in-progress: true", text)
 
+    def test_every_job_is_bounded(self) -> None:
+        for workflow in sorted(WORKFLOWS.glob("*.yaml")):
+            for name, job in load_yaml(workflow)["jobs"].items():
+                with self.subTest(workflow=workflow.name, job=name):
+                    self.assertIn("timeout-minutes", job)
+
     def test_registry_gate_uses_pull_request_concurrency(self) -> None:
         text = (WORKFLOWS / "image-gate.yaml").read_text()
         self.assertIn("github.event.pull_request.number", text)

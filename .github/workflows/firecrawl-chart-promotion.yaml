@@ -30,6 +30,7 @@ jobs:
   promote:
     name: Promote immutable Firecrawl chart
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
     - name: Validate trusted dispatch source
       if: ${{ github.event_name == 'repository_dispatch' }}

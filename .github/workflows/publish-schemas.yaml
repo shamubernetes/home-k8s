@@ -4,7 +4,8 @@ name: "Schedule - Publish Schemas"
 on:
   workflow_dispatch:
   schedule:
-  - cron: "0 0 * * 0"
+  # Midday, clear of the backups that run around midnight UTC on Sunday.
+  - cron: "0 12 * * 0"
   push:
     branches: ["main"]
     paths:
@@ -28,6 +29,7 @@ jobs:
   build-schemas:
     name: Build Schemas
     runs-on: ["ghar-set-zoo"]
+    timeout-minutes: 20
     permissions:
       contents: read
     steps:
@@ -87,6 +89,7 @@ jobs:
     needs:
     - build-schemas
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions: {}
     steps:
     - name: Download schemas artifact

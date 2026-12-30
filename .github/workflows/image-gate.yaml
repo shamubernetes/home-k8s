@@ -162,12 +162,20 @@ jobs:
         auth=$(printf '%s:%s' "$GHCR_USERNAME" "$GHCR_TOKEN" | base64 | tr -d '\n')
         jq -n --arg auth "$auth" '{auths:{"ghcr.io":{auth:$auth}}}' > "$registry_config"
 
+        pids=()
         for checkout in base head; do
           trusted/scripts/render-flate-image-inventory \
             --checkout "$checkout" \
             --registry-config "$registry_config" \
-            --output "$PWD/${checkout}-images.json"
+            --output "$PWD/${checkout}-images.json" &
+          pids+=("$!")
         done
+        # Wait for both before the trap removes the credentials they share.
+        status=0
+        for pid in "${pids[@]}"; do
+          wait "$pid" || status=$?
+        done
+        exit "$status"
 
     - name: Build and inspect commit-bound image plan
       if: steps.scope.outputs.applicable == 'true'

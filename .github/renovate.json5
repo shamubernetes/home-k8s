@@ -6,6 +6,12 @@
   },
   ignorePaths: [
     "kubernetes/apps/iot/zoo-fleet/app/ocirepository.yaml",
+    // Vendored upstream operator release manifests (K8S-220). Their CRDs, RBAC,
+    // and Deployment specs must be re-vendored together; kustomization.yaml
+    // pins the active image via its images transformer.
+    "kubernetes/apps/database/cloudnative-pg/plugin/manifest-v*.yaml",
+    "kubernetes/apps/database/rabbitmq/operator/cluster/cluster-operator-v*.yaml",
+    "kubernetes/apps/database/rabbitmq/operator/topology/messaging-topology-operator-v*.yaml",
   ],
   pruneStaleBranches: true,
   prHourlyLimit: 10,
@@ -34,6 +40,20 @@
       matchFileNames: ["kubernetes/apps/rook-ceph/rook-ceph/app/helmrelease.yaml"],
       matchPackageNames: ["quay.io/cephcsi/ceph-csi-operator"],
       allowedVersions: "<1.1.0",
+    },
+    {
+      // Calibre-Web-Automated v5.0.0 drops the LinuxServer s6 base (/init) in
+      // favor of /usr/local/bin/cwa-entrypoint, which breaks kopiur-startup-hold.py
+      // (os.execv('/init', ['/init'])) and requires a planned migration with backup
+      // and Kopiur native-originals updates. Remove after migrating CWA to v5.x.
+      description: "Hold Calibre-Web-Automated below v5.0.0 until Kopiur startup-hold migration",
+      matchDatasources: ["docker"],
+      matchFileNames: [
+        "kubernetes/apps/media/calibre-web-automated/app/helmrelease.yaml",
+        "kubernetes/apps/media/calibre-web-automated/app/kopiur-native-originals.yaml",
+      ],
+      matchPackageNames: ["ghcr.io/crocodilestick/calibre-web-automated"],
+      allowedVersions: "<5.0.0",
     },
     {
       description: "GitHub Actions tool inputs are version-only",

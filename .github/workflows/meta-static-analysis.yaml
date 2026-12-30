@@ -153,6 +153,7 @@ jobs:
       run: |
         python scripts/tests/test-ci-test-discovery.py
         python scripts/tests/test-yaml-schema-headers.py
+        python scripts/tests/test-flux-target-namespaces.py
         python scripts/tests/test-postgres-superuser-secret-isolation.py
         scripts/check-dragonfly-db-indices
         python scripts/tests/test-dragonfly-db-indices.py

@@ -40,6 +40,8 @@ spec:
       port: 10080
     - protocol: TCP
       port: 10443
+    - protocol: UDP
+      port: 10443
   - from:
     - ipBlock:
         cidr: 0.0.0.0/0
@@ -49,6 +51,8 @@ spec:
     - protocol: TCP
       port: 10080
     - protocol: TCP
+      port: 10443
+    - protocol: UDP
       port: 10443
   - from:
     - namespaceSelector:

@@ -1,0 +1,32 @@
+[pre-commit]
+parallel = true
+
+[pre-commit.commands.generated-secrets]
+run = "scripts/tests/test-generated-secrets.sh"
+
+[pre-commit.commands.yaml-schema-headers]
+glob = "{kubernetes,talos,.github}/{*.{yaml,yml},**/*.{yaml,yml}}"
+run = "python3 scripts/tests/test-yaml-schema-headers.py"
+
+[pre-commit.commands.bootstrap-helmfile]
+glob = "{talos/bootstrap-releases.yaml,talos/helmfile.yaml.gotmpl,scripts/talos-render-helmfile,kubernetes/apps/{observability/prometheus-operator-crds,kube-system/{cilium,coredns,kubelet-csr-approver,spegel},flux-system/{flux-operator,flux-instance}}/app/{ocirepository,helmrelease,kustomization,helm-values}.yaml}"
+run = "python3 scripts/tests/test-bootstrap-helmfile.py"
+
+[pre-commit.commands.shellcheck]
+glob = "{scripts/*,*.sh,**/*.sh}"
+run = "scripts/lint-shellcheck {staged_files}"
+
+[pre-commit.commands.actionlint]
+glob = ".github/workflows/*.{yaml,yml}"
+exclude = ".github/workflows/*/**"
+run = "actionlint {staged_files}"
+
+[pre-commit.commands.zizmor]
+glob = ".github/{workflows/*.{yaml,yml},actions/**/*.{yaml,yml}}"
+exclude = ".github/workflows/*/**"
+run = "zizmor --offline --strict-collection --min-severity high ."
+
+[pre-commit.commands.validate-yaml]
+glob = "{Taskfile.yaml,.yayamlls.yaml,.github/*.{yaml,yml},.github/workflows/*.{yaml,yml},.github/actions/**/*.{yaml,yml},.taskfiles/**/*.{yaml,yml},kubernetes/flux/*.{yaml,yml},kubernetes/flux/**/*.{yaml,yml},kubernetes/apps/**/{ks,kustomization,ocirepository}.yaml,talos/bootstrap-releases.yaml,talos/schematic.yaml,talos/nodes/*.yaml}"
+exclude = "{**/*.sops.yaml,.github/workflows/*/**}"
+run = "scripts/validate-yaml {staged_files}"

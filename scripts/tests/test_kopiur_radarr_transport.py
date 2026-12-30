@@ -138,6 +138,165 @@ class TransportTests(unittest.TestCase):
         self.assertIn("scripts/kopiur-identity-transport.py --app radarr --serve", source)
         self.assertIn("KUBECONFIG: /dev/null", source)
 
+    def test_drill_cleanup_ignores_missing_container_and_preserves_original_error(self):
+        import json
+
+        drill = M["Drill"]("radarr", self.fields("radarr"))
+        live = "k8s92-identity-" + drill.nonce + "-0"
+        missing = "k8s92-identity-" + drill.nonce + "-1"
+        drill.containers.extend([live, missing])
+        removed = []
+
+        def fake_run(args, *, stdin=None, check=True, timeout=180):
+            if args[:3] == ["docker", "container", "inspect"] or args[:2] == ["docker", "inspect"]:
+                target = args[-1]
+                if target == missing:
+                    if check:
+                        raise RuntimeError("inspect failed on missing container")
+                    return SimpleNamespace(returncode=1, stdout=b"", stderr=b"Error: No such container: " + target.encode())
+                if args[:3] == ["docker", "container", "inspect"]:
+                    payload = json.dumps([{"Config": {"Labels": {"k8s92.identity": drill.nonce}}}]).encode()
+                    return SimpleNamespace(returncode=0, stdout=payload, stderr=b"")
+                return SimpleNamespace(returncode=0, stdout=(drill.nonce + "\n").encode(), stderr=b"")
+            if args[:3] == ["docker", "rm", "-f"]:
+                removed.append(args[-1])
+                return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
+            if args[:3] == ["docker", "run", "-d"]:
+                raise RuntimeError("cleanup container failed")
+            return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
+
+        with patch.object(M["signal"], "signal"), \
+             patch.object(drill, "run", side_effect=fake_run):
+            with self.assertRaisesRegex(RuntimeError, "root exercise failure"):
+                try:
+                    raise RuntimeError("root exercise failure")
+                finally:
+                    drill.cleanup()
+        self.assertIn(live, removed)
+        self.assertNotIn(missing, drill.containers)
+
+    def test_serve_main_uses_unique_socket_dir_and_resets_send_timeout(self):
+        import json
+        import socket
+        import threading
+
+        globals_ = M["serve_main"].__globals__
+        with tempfile.TemporaryDirectory(dir="/tmp") as temporary:
+            stale = Path(temporary) / "k8s92-radarr-transport-channel"
+            stale.mkdir(mode=0o700)
+            ready_event = threading.Event()
+            announced = {}
+            received = {}
+            send_timeouts = []
+
+            def capture_print(*args, **kwargs):
+                line = " ".join(str(a) for a in args)
+                try:
+                    payload = json.loads(line)
+                except json.JSONDecodeError:
+                    return
+                if payload.get("radarr_transport_channel_ready"):
+                    announced.update(payload)
+                    ready_event.set()
+
+            real_socket = socket.socket
+
+            class _TrackingSocket(real_socket):
+                def accept(self):
+                    conn, addr = super().accept()
+
+                    class _ConnProxy:
+                        def __init__(self, inner):
+                            self._inner = inner
+
+                        def __enter__(self):
+                            self._inner.__enter__()
+                            return self
+
+                        def __exit__(self, *exc):
+                            return self._inner.__exit__(*exc)
+
+                        def settimeout(self, value):
+                            return self._inner.settimeout(value)
+
+                        def gettimeout(self):
+                            return self._inner.gettimeout()
+
+                        def recv(self, n):
+                            return self._inner.recv(n)
+
+                        def sendall(self, data):
+                            send_timeouts.append(self._inner.gettimeout())
+                            return self._inner.sendall(data)
+
+                    return _ConnProxy(conn), addr
+
+            def client():
+                if not ready_event.wait(timeout=5) or "socket" not in announced:
+                    return
+                with real_socket(socket.AF_UNIX) as sock:
+                    sock.settimeout(5)
+                    sock.connect(announced["socket"])
+                    sock.sendall(json.dumps({"app": "radarr", "fields": self.fields("radarr")}).encode())
+                    sock.shutdown(socket.SHUT_WR)
+                    received["data"] = json.loads(sock.recv(4096))
+
+            worker = threading.Thread(target=client)
+            worker.start()
+            try:
+                with patch.dict(M["os"].environ, {"RUNNER_NAME": "arc-test", "RUNNER_TEMP": temporary}), \
+                     patch.object(M["sys"], "platform", "linux"), \
+                     patch.object(M["socket"], "socket", _TrackingSocket), \
+                     patch.dict(globals_, {
+                         "exercise_payload": lambda payload, deadline, allowed_apps=None: {"app": payload["app"], "ok": True},
+                         "print": capture_print,
+                     }):
+                    M["serve_main"]("radarr", True)
+            finally:
+                ready_event.set()
+                worker.join(timeout=5)
+            self.assertFalse(worker.is_alive())
+            self.assertEqual(received.get("data"), {"app": "radarr", "ok": True})
+            self.assertEqual(send_timeouts, [30.0])
+            self.assertNotEqual(Path(announced["socket"]).parent, stale)
+            self.assertFalse(Path(announced["socket"]).parent.exists())
+
+    def test_main_resolves_unittest_tests_dir_relative_to_script_not_cwd(self):
+        globals_ = M["main"].__globals__
+        for app, pattern in (("grimmory", "test_kopiur_grimmory_original.py"),
+                             ("atproto-pds", "test_kopiur_pds_capture.py")):
+            captured = []
+
+            def fake_subproc(cmd, **kwargs):
+                captured.append(cmd)
+                return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
+
+            def fake_run(args, **kwargs):
+                if args[:3] == ["docker", "volume", "inspect"]:
+                    return SimpleNamespace(returncode=1, stdout=b"", stderr=b"Error: No such volume")
+                return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
+
+            with self.subTest(app=app), tempfile.TemporaryDirectory() as other_cwd:
+                prev = os.getcwd()
+                os.chdir(other_cwd)
+                try:
+                    with patch.dict(M["os"].environ, {"RUNNER_NAME": "arc-test", "RUNNER_TEMP": other_cwd}), \
+                         patch.object(M["sys"], "platform", "linux"), \
+                         patch.object(M["signal"], "signal"), \
+                         patch.object(M["subprocess"], "run", side_effect=fake_subproc), \
+                         patch.dict(globals_, {
+                             "run": fake_run,
+                             "serve_main": lambda *a: None,
+                         }):
+                        M["main"](["--app", app, "--serve"])
+                finally:
+                    os.chdir(prev)
+                self.assertEqual(len(captured), 1)
+                cmd = captured[0]
+                start_dir = cmd[cmd.index("-s") + 1]
+                self.assertEqual(Path(start_dir), ROOT / "scripts/tests")
+                self.assertEqual(cmd[cmd.index("-p") + 1], pattern)
+
 
 if __name__ == "__main__":
     unittest.main()

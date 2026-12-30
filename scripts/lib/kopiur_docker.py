@@ -7,7 +7,10 @@ import os
 from pathlib import Path
 import re
 import signal
+import socket
 import subprocess
+import sys
+import tempfile
 import time
 from typing import Any, Callable
 
@@ -202,6 +205,11 @@ def wait(
     raise timeout_exc(error_message)
 
 
+def _is_missing_resource(kind: str, stderr: str | bytes | None) -> bool:
+    stderr_lower = _decode_text(stderr).lower()
+    return f"no such {kind}" in stderr_lower or "no such object" in stderr_lower
+
+
 def inspect_owned(
     kind: str,
     name: str,
@@ -217,12 +225,7 @@ def inspect_owned(
     fn = docker_fn or docker
     result = fn(kind, "inspect", name, check=False)
     if result.returncode:
-        stderr_lower = _decode_text(result.stderr).lower()
-        if kind == "container":
-            missing = "no such container" in stderr_lower or "no such object" in stderr_lower
-        else:
-            missing = f"no such {kind}" in stderr_lower
-        if missing:
+        if _is_missing_resource(kind, result.stderr):
             return False
         raise RuntimeError(missing_error)
     info = json.loads(_decode_text(result.stdout))[0]
@@ -248,8 +251,10 @@ def cleanup(
     error_message: str = "owned cleanup incomplete",
     mismatch_exc: type[BaseException] = RuntimeError,
     timeout: float | None = None,
+    suppress_on_active_exception: bool = True,
 ) -> None:
     """Signal-safely remove owned Docker containers, networks, and volumes with optional ownership verification."""
+    active_exc = sys.exc_info()[1]
     guard = termination_signals_ignored(sig_module) if ignore_signals else contextlib.nullcontext()
     fn = docker_fn or docker
     failures: list[str] = []
@@ -274,11 +279,12 @@ def cleanup(
                     cmd = ("rm", rm_flag, name) if kind == "container" else (kind, "rm", name)
                     if timeout is not None:
                         result = fn(*cmd, check=False, timeout=timeout)
-                        if getattr(result, "returncode", 0):
-                            failures.append(kind)
-                            continue
                     else:
-                        fn(*cmd)
+                        result = fn(*cmd, check=False)
+                    if getattr(result, "returncode", 0):
+                        if not _is_missing_resource(kind, getattr(result, "stderr", None)):
+                            failures.append(kind)
+                        continue
                     if verify_absent:
                         if inspect_fn is not None:
                             if inspect_fn(kind, name, owner or ""):
@@ -295,8 +301,83 @@ def cleanup(
                                 failures.append(kind)
                 except Exception:
                     failures.append(kind)
-    if failures:
+    if failures and not (suppress_on_active_exception and active_exc is not None):
         raise RuntimeError(error_message)
+
+
+@contextlib.contextmanager
+def unix_channel(
+    prefix: str,
+    base_dir: str | os.PathLike[str] | None = None,
+    *,
+    socket_factory: Callable[..., Any] = socket.socket,
+):
+    """Allocate a unique per-run Unix-socket directory, bind a 0600 listener, and clean up safely."""
+    directory = Path(tempfile.mkdtemp(prefix=f"{prefix}-", dir=base_dir))
+    path = str(directory / "socket")
+    try:
+        with socket_factory(socket.AF_UNIX) as listener:
+            listener.bind(path)
+            os.chmod(path, 0o600)
+            listener.listen(1)
+            yield listener, path
+    finally:
+        if os.path.exists(path):
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
+        if directory.is_dir():
+            try:
+                directory.rmdir()
+            except OSError:
+                pass
+
+
+def receive_json_payload(
+    connection: Any,
+    deadline: float,
+    *,
+    max_bytes: int = 65536,
+    size_error: str = "transport payload exceeds bounds",
+    timeout_error: str = "transport receive deadline exceeded",
+    size_exc: type[BaseException] = RuntimeError,
+    timeout_exc: type[BaseException] = RuntimeError,
+    monotonic: Callable[[], float] = time.monotonic,
+) -> Any:
+    """Read a bounded JSON payload from a Unix-socket connection under an absolute deadline."""
+    data = bytearray()
+    while True:
+        remaining = deadline - monotonic()
+        if remaining <= 0:
+            raise timeout_exc(timeout_error)
+        connection.settimeout(max(0.01, remaining))
+        chunk = connection.recv(8192)
+        if not chunk:
+            break
+        data.extend(chunk)
+        if len(data) > max_bytes:
+            raise size_exc(size_error)
+        if monotonic() > deadline:
+            raise timeout_exc(timeout_error)
+    connection.settimeout(30)
+    return json.loads(data)
+
+
+def send_json_receipt(
+    connection: Any,
+    receipt: Any,
+    *,
+    timeout: float = 30.0,
+    print_before_send: bool = False,
+) -> str:
+    """Reset the socket timeout and send a JSON-encoded receipt to the connected client."""
+    encoded = json.dumps(receipt)
+    if print_before_send:
+        print(encoded, flush=True)
+    connection.settimeout(timeout)
+    connection.sendall(encoded.encode())
+    return encoded
 
 
 def cleanup_owned_container(

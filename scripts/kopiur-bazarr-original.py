@@ -255,19 +255,21 @@ def qualify(fields, app="bazarr"):
                 "independent_original_native_recovery": True, "nas_r2_native_data_equal": True,
                 "media_dependency_qualified": False, "legacy_retirement_authorized": False}
     finally:
-        for name in containers:
-            label = run("docker", "inspect", "-f", '{{ index .Config.Labels "k8s92.bazarr" }}', name).stdout.decode().strip()
-            if label != nonce:
-                raise RuntimeError("restorer ownership changed")
-            run("docker", "rm", "-fv", name)
-        run("docker", "volume", "rm", tools)
+        kopiur_docker.cleanup(
+            containers=containers,
+            volumes=[tools],
+            label_key="k8s92.bazarr",
+            owner=nonce,
+            docker_fn=lambda *a, **kw: run("docker", *a, **kw),
+            verify_absent=False,
+            force_volumes=True,
+            error_message="restorer cleanup failed",
+        )
 
 
 def deliver_receipt(connection, receipt):
     # CI logs must retain verified results even if the private client disconnected.
-    encoded = json.dumps(receipt)
-    print(encoded, flush=True)
-    connection.sendall(encoded.encode())
+    kopiur_docker.send_json_receipt(connection, receipt, timeout=30, print_before_send=True)
 
 
 def main():
@@ -285,33 +287,25 @@ def main():
         raise RuntimeError("original qualification interrupted")
     signal.signal(signal.SIGTERM, interrupted)
     signal.signal(signal.SIGINT, interrupted)
-    directory = Path(os.environ["RUNNER_TEMP"]) / ("k8s92-" + app + "-original-channel")
-    directory.mkdir(mode=0o700)
-    path = str(directory / "socket")
-    try:
-        with socket.socket(socket.AF_UNIX) as listener:
-            listener.bind(path)
-            os.chmod(path, 0o600)
-            listener.listen(1)
-            listener.settimeout(900)
-            print(json.dumps({"bazarr_original_channel_ready": True, "runner": os.environ["RUNNER_NAME"], "socket": path}), flush=True)
-            with listener.accept()[0] as connection:
-                deadline = time.monotonic() + 30
-                data = bytearray()
-                while True:
-                    connection.settimeout(max(0.01, deadline - time.monotonic()))
-                    chunk = connection.recv(8192)
-                    if not chunk:
-                        break
-                    data.extend(chunk)
-                    if len(data) > 65536 or time.monotonic() > deadline:
-                        raise ValueError("transport payload exceeds bounds")
-                receipt = qualify(json.loads(data), app)
-                deliver_receipt(connection, receipt)
-    finally:
-        if os.path.exists(path):
-            os.unlink(path)
-        directory.rmdir()
+    with kopiur_docker.unix_channel(
+        "k8s92-" + app + "-original-channel",
+        os.environ["RUNNER_TEMP"],
+        socket_factory=socket.socket,
+    ) as (listener, path):
+        listener.settimeout(900)
+        print(json.dumps({"bazarr_original_channel_ready": True, "runner": os.environ["RUNNER_NAME"], "socket": path}), flush=True)
+        with listener.accept()[0] as connection:
+            payload = kopiur_docker.receive_json_payload(
+                connection,
+                time.monotonic() + 30,
+                size_error="transport payload exceeds bounds",
+                timeout_error="transport payload exceeds bounds",
+                size_exc=ValueError,
+                timeout_exc=ValueError,
+                monotonic=time.monotonic,
+            )
+            receipt = qualify(payload, app)
+            deliver_receipt(connection, receipt)
 
 
 if __name__ == "__main__":

@@ -203,8 +203,15 @@ class OriginalTests(unittest.TestCase):
 
             def run(*args, **kwargs):
                 calls.append(args)
-                nonce = args[-1].split("-")[-2] if args[:2] == ("docker", "inspect") else ""
-                return SimpleNamespace(returncode=0, stdout=(nonce + "\n").encode())
+                if args[:3] == ("docker", "container", "inspect"):
+                    nonce = args[-1].split("-")[-2]
+                    payload = json.dumps([{"Config": {"Labels": {"k8s92.bazarr": nonce}}}]).encode()
+                    return SimpleNamespace(returncode=0, stdout=payload, stderr=b"")
+                if args[:3] == ("docker", "volume", "inspect"):
+                    nonce = args[-1].rsplit("-", 1)[-1]
+                    payload = json.dumps([{"Labels": {"k8s92.bazarr": nonce}}]).encode()
+                    return SimpleNamespace(returncode=0, stdout=payload, stderr=b"")
+                return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
 
             def at_transfer(*args, **kwargs):
                 transfer.update(kwargs)
@@ -320,6 +327,107 @@ class OriginalTests(unittest.TestCase):
         self.assertIn('"arrs/${app%-original}"', text)
         self.assertNotIn('upload-artifact', text)
         self.assertNotIn('pull_request:', text)
+
+    def test_deliver_receipt_resets_socket_timeout_before_sendall(self):
+        receipt = {"format": "synthetic-unit-receipt", "verified": True}
+        writer, reader = socket.socketpair()
+        output = io.StringIO()
+        with writer, reader, contextlib.redirect_stdout(output):
+            writer.settimeout(0.01)
+            M["deliver_receipt"](writer, receipt)
+            self.assertEqual(writer.gettimeout(), 30.0)
+            self.assertEqual(json.loads(reader.recv(4096)), receipt)
+
+    def test_qualify_cleanup_ignores_missing_container_removes_tools_and_preserves_root_error(self):
+        import tempfile
+        from types import SimpleNamespace
+        from unittest import mock
+
+        calls = []
+
+        def fake_run(*args, **kwargs):
+            calls.append(args)
+            if args[:3] == ("docker", "run", "-d"):
+                raise RuntimeError("root docker run failure")
+            if args[:3] == ("docker", "container", "inspect") or args[:2] == ("docker", "inspect"):
+                if kwargs.get("check", True):
+                    raise RuntimeError("inspect failed on missing container")
+                return SimpleNamespace(returncode=1, stdout=b"", stderr=b"Error: No such container: missing")
+            if args[:3] == ("docker", "volume", "inspect"):
+                nonce = args[-1].rsplit("-", 1)[-1]
+                payload = json.dumps([{"Labels": {"k8s92.bazarr": nonce}}]).encode()
+                return SimpleNamespace(returncode=0, stdout=payload, stderr=b"")
+            return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
+
+        scope = M["qualify"].__globals__
+        with tempfile.TemporaryDirectory() as temporary, \
+                mock.patch.dict(scope["os"].environ, {"RUNNER_TEMP": temporary}), \
+                mock.patch.dict(scope, {"validate_fields": lambda fields, app: None,
+                                       "originals_for": lambda app: {"nas": "a" * 32, "r2": "b" * 32},
+                                       "run": fake_run}):
+            with self.assertRaisesRegex(RuntimeError, "root docker run failure"):
+                M["qualify"](self.fields(), "bazarr")
+        self.assertTrue(any(args[:3] == ("docker", "volume", "rm") for args in calls))
+
+    def test_main_uses_unique_socket_dir_even_with_stale_channel_path(self):
+        import tempfile
+        import threading
+        from unittest import mock
+
+        scope = M["main"].__globals__
+        with tempfile.TemporaryDirectory(dir="/tmp") as temporary:
+            stale = Path(temporary) / "k8s92-bazarr-original-channel"
+            stale.mkdir(mode=0o700)
+            ready_event = threading.Event()
+            announced = {}
+            received = {}
+            orig_print = print
+
+            def capture_print(*args, **kwargs):
+                line = " ".join(str(a) for a in args)
+                try:
+                    payload = json.loads(line)
+                except json.JSONDecodeError:
+                    return
+                if payload.get("bazarr_original_channel_ready"):
+                    announced.update(payload)
+                    ready_event.set()
+
+            def client():
+                if not ready_event.wait(timeout=5) or "socket" not in announced:
+                    return
+                with socket.socket(socket.AF_UNIX) as sock:
+                    sock.settimeout(5)
+                    sock.connect(announced["socket"])
+                    sock.sendall(json.dumps({"hello": "world"}).encode())
+                    sock.shutdown(socket.SHUT_WR)
+                    received["data"] = json.loads(sock.recv(4096))
+
+            worker = threading.Thread(target=client)
+            worker.start()
+            try:
+                with mock.patch.dict(scope["os"].environ, {
+                    "RUNNER_NAME": "arc-test",
+                    "RUNNER_TEMP": temporary,
+                    "QUALIFICATION_COMMIT": "a" * 40,
+                }), \
+                     mock.patch.object(scope["sys"], "platform", "linux"), \
+                     mock.patch.object(scope["sys"], "argv", ["kopiur-bazarr-original.py", "--serve"]), \
+                     mock.patch.object(scope["signal"], "signal"), \
+                     mock.patch.dict(scope, {
+                         "run": lambda *a, **k: None,
+                         "qualify": lambda data, app: {"app": app, "ok": True},
+                         "print": capture_print,
+                     }):
+                    M["main"]()
+            finally:
+                ready_event.set()
+                worker.join(timeout=5)
+                _ = orig_print
+            self.assertFalse(worker.is_alive())
+            self.assertEqual(received.get("data"), {"app": "bazarr", "ok": True})
+            self.assertNotEqual(Path(announced["socket"]).parent, stale)
+            self.assertFalse(Path(announced["socket"]).parent.exists())
 
 
 if __name__ == "__main__":

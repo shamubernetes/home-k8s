@@ -39,6 +39,8 @@ def decode(data):
     def read_int(offset):
         n = shift = 0
         while True:
+            if offset >= len(data):
+                raise ValueError('truncated varint')
             b = data[offset]
             offset += 1
             n |= (b & 127) << shift
@@ -53,6 +55,8 @@ def decode(data):
             value, i = read_int(i)
         elif tag & 7 == 2:
             size, i = read_int(i)
+            if size < 0 or i + size > len(data):
+                raise ValueError('truncated length-delimited field')
             value = data[i:i + size]
             i += size
         else:
@@ -80,7 +84,8 @@ def read_frame(sock):
     first = exact(sock, 1)
     width = (first[0] & 3) + 1
     size = int.from_bytes(first + exact(sock, width - 1), 'little') >> 2
-    assert size < 1024 * 1024
+    if size >= 1024 * 1024:
+        raise RuntimeError(f'frame size exceeds limit: {size}')
     return exact(sock, size)
 
 
@@ -90,16 +95,20 @@ def tcp(host, port, request):
         return decode(read_frame(sock))
 
 
-def run(host, key, require_public=False, check_closed=False):
-    assert len(base64.b64decode(key, validate=True)) == 32, 'invalid public key'
+def run(host, key, require_public=False, check_closed=False, relay=None):
+    if len(base64.b64decode(key, validate=True)) != 32:
+        raise RuntimeError('invalid public key')
+    expected_relay = relay if relay is not None else f'{host}:21117'
     resolved = socket.gethostbyname(host)
     if require_public:
-        assert ipaddress.ip_address(resolved).is_global, resolved
+        if not ipaddress.ip_address(resolved).is_global:
+            raise RuntimeError(f'non-global target address: {resolved}')
     result = {'target': host, 'resolved_ipv4': resolved, 'tests': {}}
     if require_public:
         with urllib.request.urlopen('https://api.ipify.org', timeout=10) as response:
             origin = response.read(64).decode().strip()
-        assert ipaddress.ip_address(origin).is_global and origin != resolved, origin
+        if not (ipaddress.ip_address(origin).is_global and origin != resolved):
+            raise RuntimeError(f'invalid public probe origin: {origin}')
         result['source_public_ipv4'] = origin
     tests = result['tests']
     if check_closed:
@@ -110,11 +119,12 @@ def run(host, key, require_public=False, check_closed=False):
                 tests[f'optional_tcp_{port}_unreachable'] = {'pass': True}
             else:
                 connection.close()
-                raise AssertionError(f'optional TCP port {port} unexpectedly reachable')
+                raise RuntimeError(f'optional TCP port {port} unexpectedly reachable')
     for port in (21115, 21116):
         response = tcp(host, port, blob(20, b''))
         reflected = decode(response[21])[1]
-        assert 0 < reflected <= 65535
+        if not (0 < reflected <= 65535):
+            raise RuntimeError(f'invalid reflected port: {reflected}')
         tests[f'tcp_{port}_nat_response'] = {'pass': True, 'reflected_port': reflected}
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp:
         udp.settimeout(8)
@@ -124,24 +134,29 @@ def run(host, key, require_public=False, check_closed=False):
         udp.send(request)
         response = decode(udp.recv(65535))
         registered = decode(response[16])
-        assert registered.get(1, 0) == 0, registered
+        if registered.get(1, 0) != 0:
+            raise RuntimeError(f'udp register_pk failed: {registered}')
         tests['udp_register_pk'] = {'pass': True, 'peer_id': peer_id, 'keep_alive': registered.get(2, 0)}
         udp.send(blob(6, blob(1, peer_id)))
         response = decode(udp.recv(65535))
-        assert 7 in response and decode(response[7]).get(2, 0) == 0
+        if 7 not in response or decode(response[7]).get(2, 0) != 0:
+            raise RuntimeError(f'unexpected heartbeat response: {response}')
         tests['udp_registered_heartbeat'] = {'pass': True, 'request_pk': False}
         bad = tcp(host, 21116, blob(8, blob(1, peer_id) + blob(3, 'wrong-key')))
-        assert decode(bad[11]).get(3) == 3
+        if 11 not in bad or decode(bad[11]).get(3) != 3:
+            raise RuntimeError(f'hbbs did not reject wrong key: {bad}')
         tests['hbbs_rejects_wrong_key'] = {'pass': True, 'failure': 'LICENSE_MISMATCH'}
         # A symmetric-NAT peer request reaches the registered UDP peer.
         with socket.create_connection((host, 21116), timeout=8) as requester:
             requester.sendall(frame(blob(8, blob(1, peer_id) + number(2, 2) + blob(3, key) + blob(6, '1.4.4'))))
             incoming = decode(udp.recv(65535))
-            assert 9 in incoming or 12 in incoming, incoming
+            if 9 not in incoming and 12 not in incoming:
+                raise RuntimeError(f'unexpected punch response: {incoming}')
             # Same-source IP tests request local addresses instead of a punch.
             punch = decode(incoming.get(9, incoming.get(12)))
             advertised = punch[2].decode()
-            assert advertised == 'rustdesk.thezoo.house:21117', advertised
+            if advertised != expected_relay:
+                raise RuntimeError(f'unexpected advertised relay: {advertised!r} != {expected_relay!r}')
             tests['hbbs_advertises_relay'] = {'pass': True, 'relay': advertised}
     token = str(uuid.uuid4())
     relay_request = blob(18, blob(1, peer_id) + blob(2, token) + blob(6, key))
@@ -153,14 +168,21 @@ def run(host, key, require_public=False, check_closed=False):
             time.sleep(0.2)
             payload = os.urandom(4096)
             a.sendall(payload)
-            assert exact(b, len(payload)) == payload
+            if exact(b, len(payload)) != payload:
+                raise RuntimeError('hbbr forward relay payload mismatch')
             reverse = os.urandom(4096)
             b.sendall(reverse)
-            assert exact(a, len(reverse)) == reverse
+            if exact(a, len(reverse)) != reverse:
+                raise RuntimeError('hbbr reverse relay payload mismatch')
             tests['hbbr_bidirectional_raw_relay'] = {'pass': True, 'bytes_each_direction': 4096}
     with socket.create_connection((host, 21117), timeout=8) as bad:
         bad.sendall(frame(blob(18, blob(2, str(uuid.uuid4())) + blob(6, 'wrong-key'))))
-        assert bad.recv(1) == b''
+        try:
+            rejected = bad.recv(1)
+        except ConnectionResetError:
+            rejected = b''
+        if rejected != b'':
+            raise RuntimeError(f'hbbr did not reject wrong key: {rejected!r}')
         tests['hbbr_rejects_wrong_key'] = {'pass': True}
     return result
 
@@ -171,5 +193,6 @@ if __name__ == '__main__':
     parser.add_argument('public_key')
     parser.add_argument('--require-public', action='store_true')
     parser.add_argument('--check-closed', action='store_true')
+    parser.add_argument('--relay', default=None)
     args = parser.parse_args()
-    print(json.dumps(run(args.host, args.public_key, args.require_public, args.check_closed), indent=2))
+    print(json.dumps(run(args.host, args.public_key, args.require_public, args.check_closed, relay=args.relay), indent=2))

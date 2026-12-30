@@ -287,5 +287,33 @@ class OriginalTests(unittest.TestCase):
         self.assertNotIn('rclone purge', source)
         self.assertIn("'shared_books_bookdrop_qualified':False", source)
 
+    def test_mixed_db_test_handles_unset_tmpdir_and_retains_failure_log(self):
+        from unittest.mock import patch
+        from lib.test_helpers import REPO_ROOT, load_script_module
+
+        mixed = load_script_module('k8s92_mixed_db_test_unit', REPO_ROOT / 'scripts/k8s92-mixed-db-test.py')
+        with tempfile.TemporaryDirectory() as sandbox:
+            env = {k: v for k, v in os.environ.items() if k != 'TMPDIR'}
+            with patch.dict(os.environ, env, clear=True), \
+                 patch.object(mixed.tempfile, 'tempdir', sandbox), \
+                 patch.object(mixed.sys, 'argv', ['k8s92-mixed-db-test.py', '--app', 'grimmory']), \
+                 patch('runpy.run_path', return_value={'main': lambda: None}), \
+                 patch.object(mixed, 'grimmory', side_effect=lambda: mixed.run(sys.executable, '-c', 'import sys; sys.stderr.write("fixture-err"); sys.exit(1)')), \
+                 patch.object(mixed.kopiur_docker, 'cleanup'):
+                with self.assertRaisesRegex(RuntimeError, 'private fixture log retained'):
+                    mixed.main()
+            self.assertTrue((mixed.SCRATCH / 'failure.log').is_file())
+            self.assertIn(b'fixture-err', (mixed.SCRATCH / 'failure.log').read_bytes())
+
+            # On success without failure.log, SCRATCH is cleaned up.
+            with patch.dict(os.environ, env, clear=True), \
+                 patch.object(mixed.tempfile, 'tempdir', sandbox), \
+                 patch.object(mixed.sys, 'argv', ['k8s92-mixed-db-test.py', '--app', 'grimmory']), \
+                 patch('runpy.run_path', return_value={'main': lambda: None}), \
+                 patch.object(mixed, 'grimmory', return_value=None), \
+                 patch.object(mixed.kopiur_docker, 'cleanup'):
+                mixed.main()
+            self.assertFalse(mixed.SCRATCH.exists())
+
 
 if __name__ == '__main__':unittest.main()

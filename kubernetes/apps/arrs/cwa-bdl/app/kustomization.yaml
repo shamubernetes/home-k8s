@@ -43,12 +43,6 @@ patches:
     - op: replace
       path: /spec/rules/0/backendRefs/0/port
       value: 8084
-- target:
-    kind: HelmRelease
-  patch: |-
-    - op: replace
-      path: /spec/interval
-      value: 30m
 configMapGenerator:
 - name: k92-shared-sqlite-originals
   files:

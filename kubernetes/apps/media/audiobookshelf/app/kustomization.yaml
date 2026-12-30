@@ -46,9 +46,3 @@ patches:
       value:
         request: 0s
         backendRequest: 0s
-- target:
-    kind: HelmRelease
-  patch: |-
-    - op: replace
-      path: /spec/interval
-      value: 30m

@@ -16,7 +16,12 @@ import unittest
 from lib.test_helpers import REPO_ROOT as ROOT, load_yaml
 
 KUBE_PROM_HR = ROOT / "kubernetes/apps/observability/kube-prometheus-stack/app/helmrelease.yaml"
+ALERTMANAGER_CFG = ROOT / "kubernetes/apps/observability/kube-prometheus-stack/app/alertmanagerconfig.yaml"
 CNPG_RULES = ROOT / "kubernetes/apps/database/cloudnative-pg/cluster/prometheusrule.yaml"
+CERT_MANAGER_RULES = ROOT / "kubernetes/apps/cert-manager/cert-manager/app/prometheusrule.yaml"
+EXTERNAL_DNS_CF_RULES = ROOT / "kubernetes/apps/network/external-dns/cloudflare/prometheusrule.yaml"
+EXTERNAL_DNS_UNIFI_RULES = ROOT / "kubernetes/apps/network/external-dns/unifi/prometheusrule.yaml"
+FLUX_RULES = ROOT / "kubernetes/apps/flux-system/monitoring/app/prometheusrule.yaml"
 PROMTOOL = os.environ.get("PROMTOOL", "promtool")
 
 
@@ -393,6 +398,423 @@ class PrometheusAlertRuleTests(unittest.TestCase):
         ]
         result = run_promtool_suite(groups, tests)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_cert_manager_alerts(self) -> None:
+        self.assertTrue(CERT_MANAGER_RULES.exists(), f"missing {CERT_MANAGER_RULES}")
+        groups = load_yaml(CERT_MANAGER_RULES, expression=".spec.groups")
+        tests = [
+            {
+                "name": "CertManagerAbsent fires when job is missing and stays quiet when up",
+                "interval": "1m",
+                "input_series": [],
+                "alert_rule_test": [
+                    {"eval_time": "9m", "alertname": "CertManagerAbsent", "exp_alerts": []},
+                    {
+                        "eval_time": "11m",
+                        "alertname": "CertManagerAbsent",
+                        "exp_alerts": [
+                            {
+                                "exp_labels": {"severity": "critical"},
+                                "exp_annotations": {
+                                    "description": "New certificates will not be able to be minted, and existing ones can't be renewed until cert-manager is back.",
+                                    "summary": "cert-manager has disappeared from Prometheus service discovery.",
+                                },
+                            }
+                        ],
+                    },
+                ],
+            },
+            {
+                "name": "CertManagerCertNotReady fires only on condition!=True == 1",
+                "interval": "1m",
+                "input_series": [
+                    {
+                        "series": 'up{job="cert-manager",namespace="cert-manager"}',
+                        "values": "1+0x20",
+                    },
+                    {
+                        "series": 'certmanager_certificate_ready_status{condition="False",exported_namespace="network",name="broken-cert",namespace="cert-manager"}',
+                        "values": "1+0x20",
+                    },
+                    {
+                        "series": 'certmanager_certificate_ready_status{condition="True",exported_namespace="network",name="healthy-cert",namespace="cert-manager"}',
+                        "values": "1+0x20",
+                    },
+                    {
+                        "series": 'certmanager_certificate_ready_status{condition="False",exported_namespace="network",name="healthy-cert",namespace="cert-manager"}',
+                        "values": "0+0x20",
+                    },
+                ],
+                "alert_rule_test": [
+                    {"eval_time": "11m", "alertname": "CertManagerAbsent", "exp_alerts": []},
+                    {"eval_time": "9m", "alertname": "CertManagerCertNotReady", "exp_alerts": []},
+                    {
+                        "eval_time": "11m",
+                        "alertname": "CertManagerCertNotReady",
+                        "exp_alerts": [
+                            {
+                                "exp_labels": {
+                                    "severity": "critical",
+                                    "condition": "False",
+                                    "exported_namespace": "network",
+                                    "name": "broken-cert",
+                                    "namespace": "cert-manager",
+                                },
+                                "exp_annotations": {
+                                    "description": "This certificate has not been ready to serve traffic for at least 10m. If the cert is being renewed or there is another valid cert the ingress controller may be able to serve that instead.",
+                                    "summary": "The cert network/broken-cert is not ready to serve traffic.",
+                                },
+                            }
+                        ],
+                    },
+                ],
+            },
+            {
+                "name": "CertManagerHittingRateLimits fires on sustained HTTP 429 responses",
+                "interval": "1m",
+                "input_series": [
+                    {
+                        "series": 'certmanager_http_acme_client_request_count{host="acme-v02.api.letsencrypt.org",status="429"}',
+                        "values": "0+1x15",
+                    },
+                    {
+                        "series": 'certmanager_http_acme_client_request_count{host="acme-v02.api.letsencrypt.org",status="200"}',
+                        "values": "0+5x15",
+                    },
+                ],
+                "alert_rule_test": [
+                    {"eval_time": "4m", "alertname": "CertManagerHittingRateLimits", "exp_alerts": []},
+                    {
+                        "eval_time": "7m",
+                        "alertname": "CertManagerHittingRateLimits",
+                        "exp_alerts": [
+                            {
+                                "exp_labels": {
+                                    "severity": "critical",
+                                    "host": "acme-v02.api.letsencrypt.org",
+                                },
+                                "exp_annotations": {
+                                    "description": "Depending on the rate limit, cert-manager may be unable to generate certificates for up to a week.",
+                                    "summary": "Cert manager hitting LetsEncrypt rate limits.",
+                                },
+                            }
+                        ],
+                    },
+                ],
+            },
+        ]
+        result = run_promtool_suite(groups, tests)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_external_dns_alerts(self) -> None:
+        for path, job, absent_name, stalled_name in (
+            (
+                EXTERNAL_DNS_CF_RULES,
+                "external-dns-cloudflare",
+                "ExternalDNSCloudflareAbsent",
+                "ExternalDNSCloudflareSyncStalled",
+            ),
+            (
+                EXTERNAL_DNS_UNIFI_RULES,
+                "external-dns-unifi",
+                "ExternalDNSUnifiAbsent",
+                "ExternalDNSUnifiSyncStalled",
+            ),
+        ):
+            with self.subTest(job=job):
+                self.assertTrue(path.exists(), f"missing {path}")
+                groups = load_yaml(path, expression=".spec.groups")
+                tests = [
+                    {
+                        "name": f"{absent_name} fires when controller scrape target is missing",
+                        "interval": "1m",
+                        "input_series": [],
+                        "alert_rule_test": [
+                            {"eval_time": "14m", "alertname": absent_name, "exp_alerts": []},
+                            {
+                                "eval_time": "16m",
+                                "alertname": absent_name,
+                                "exp_alerts": [
+                                    {
+                                        "exp_labels": {
+                                            "severity": "critical",
+                                        },
+                                        "exp_annotations": {
+                                            "summary": f"{job} has disappeared from Prometheus target discovery.",
+                                        },
+                                    }
+                                ],
+                            },
+                        ],
+                    },
+                    {
+                        "name": f"{stalled_name} fires after 15m without sync and stays quiet when fresh",
+                        "interval": "1m",
+                        "input_series": [
+                            {
+                                "series": f'up{{job="{job}",namespace="network",container="external-dns"}}',
+                                "values": "1+0x30",
+                            },
+                            {
+                                "series": f'external_dns_controller_last_sync_timestamp_seconds{{job="{job}",namespace="network",container="external-dns"}}',
+                                "values": "60+0x30",
+                            },
+                        ],
+                        "alert_rule_test": [
+                            {"eval_time": "16m", "alertname": absent_name, "exp_alerts": []},
+                            {"eval_time": "15m", "alertname": stalled_name, "exp_alerts": []},
+                            {
+                                "eval_time": "22m",
+                                "alertname": stalled_name,
+                                "exp_alerts": [
+                                    {
+                                        "exp_labels": {
+                                            "severity": "warning",
+                                            "job": job,
+                                            "namespace": "network",
+                                        },
+                                        "exp_annotations": {
+                                            "description": f"{job} in namespace network has not completed a DNS sync in more than 15 minutes.",
+                                            "summary": f"{job} DNS reconciliation is stalled.",
+                                        },
+                                    }
+                                ],
+                            },
+                        ],
+                    },
+                    {
+                        "name": f"{stalled_name} stays quiet while sync timestamp advances",
+                        "interval": "1m",
+                        "input_series": [
+                            {
+                                "series": f'up{{job="{job}",namespace="network",container="external-dns"}}',
+                                "values": "1+0x25",
+                            },
+                            {
+                                "series": f'external_dns_controller_last_sync_timestamp_seconds{{job="{job}",namespace="network",container="external-dns"}}',
+                                "values": "0+60x25",
+                            },
+                        ],
+                        "alert_rule_test": [
+                            {"eval_time": "25m", "alertname": stalled_name, "exp_alerts": []},
+                        ],
+                    },
+                ]
+                result = run_promtool_suite(groups, tests)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_flux_instance_alerts(self) -> None:
+        groups = load_yaml(FLUX_RULES, expression=".spec.groups")
+        tests = [
+            {
+                "name": "FluxInstanceAbsent fires when flux_instance_info is missing",
+                "interval": "1m",
+                "input_series": [],
+                "alert_rule_test": [
+                    {"eval_time": "14m", "alertname": "FluxInstanceAbsent", "exp_alerts": []},
+                    {
+                        "eval_time": "16m",
+                        "alertname": "FluxInstanceAbsent",
+                        "exp_alerts": [
+                            {
+                                "exp_labels": {"severity": "critical"},
+                                "exp_annotations": {
+                                    "summary": "FluxInstance metric has disappeared from Prometheus target discovery.",
+                                },
+                            }
+                        ],
+                    },
+                ],
+            },
+            {
+                "name": "FluxInstanceNotReady fires on unready unsuspended instance and ignores healthy or suspended",
+                "interval": "1m",
+                "input_series": [
+                    {
+                        "series": 'flux_instance_info{exported_namespace="flux-system",name="flux",ready="False",reason="ReconciliationFailed",suspended="False"}',
+                        "values": "1+0x20",
+                    },
+                    {
+                        "series": 'flux_instance_info{exported_namespace="flux-system",name="flux-suspended",ready="False",reason="Suspended",suspended="True"}',
+                        "values": "1+0x20",
+                    },
+                    {
+                        "series": 'flux_instance_info{exported_namespace="flux-system",name="flux-healthy",ready="True",reason="ReconciliationSucceeded",suspended="False"}',
+                        "values": "1+0x20",
+                    },
+                ],
+                "alert_rule_test": [
+                    {"eval_time": "16m", "alertname": "FluxInstanceAbsent", "exp_alerts": []},
+                    {"eval_time": "14m", "alertname": "FluxInstanceNotReady", "exp_alerts": []},
+                    {
+                        "eval_time": "16m",
+                        "alertname": "FluxInstanceNotReady",
+                        "exp_alerts": [
+                            {
+                                "exp_labels": {
+                                    "severity": "critical",
+                                    "exported_namespace": "flux-system",
+                                    "name": "flux",
+                                    "reason": "ReconciliationFailed",
+                                },
+                                "exp_annotations": {
+                                    "summary": "FluxInstance flux-system/flux is not ready (ReconciliationFailed).",
+                                },
+                            }
+                        ],
+                    },
+                ],
+            },
+        ]
+        result = run_promtool_suite(groups, tests)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_network_receive_errors_and_link_flap(self) -> None:
+        groups = load_yaml(
+            KUBE_PROM_HR,
+            expression='.spec.values.additionalPrometheusRulesMap."network-rules".groups',
+        )
+        self.assertIsNotNone(groups, "missing network-rules in kube-prometheus-stack HelmRelease")
+        tests = [
+            {
+                "name": "NetworkReceiveErrors fires warning at >0.1/s, critical at >1/s, and ignores virtual devices",
+                "interval": "1m",
+                "input_series": [
+                    {
+                        "series": 'node_network_receive_errs_total{job="node-exporter",instance="10.100.47.35:9100",kubernetes_node="k8s-oceanus",device="enp2s0"}',
+                        "values": "0+30x15",
+                    },
+                    {
+                        "series": 'node_network_receive_errs_total{job="node-exporter",instance="10.100.47.48:9100",kubernetes_node="k8s-tethys",device="enp2s0"}',
+                        "values": "0+120x15",
+                    },
+                    {
+                        "series": 'node_network_receive_errs_total{job="node-exporter",instance="10.100.47.35:9100",kubernetes_node="k8s-oceanus",device="veth1234"}',
+                        "values": "0+300x15",
+                    },
+                ],
+                "alert_rule_test": [
+                    {"eval_time": "4m", "alertname": "NetworkReceiveErrors", "exp_alerts": []},
+                    {
+                        "eval_time": "10m",
+                        "alertname": "NetworkReceiveErrors",
+                        "exp_alerts": [
+                            {
+                                "exp_labels": {
+                                    "severity": "warning",
+                                    "job": "node-exporter",
+                                    "instance": "10.100.47.35:9100",
+                                    "kubernetes_node": "k8s-oceanus",
+                                    "device": "enp2s0",
+                                },
+                                "exp_annotations": {
+                                    "description": "Host NIC enp2s0 on k8s-oceanus is experiencing 0.50 receive errors/s over the last 5 minutes.",
+                                    "summary": "Host NIC enp2s0 on k8s-oceanus has elevated receive errors.",
+                                },
+                            },
+                            {
+                                "exp_labels": {
+                                    "severity": "warning",
+                                    "job": "node-exporter",
+                                    "instance": "10.100.47.48:9100",
+                                    "kubernetes_node": "k8s-tethys",
+                                    "device": "enp2s0",
+                                },
+                                "exp_annotations": {
+                                    "description": "Host NIC enp2s0 on k8s-tethys is experiencing 2.00 receive errors/s over the last 5 minutes.",
+                                    "summary": "Host NIC enp2s0 on k8s-tethys has elevated receive errors.",
+                                },
+                            },
+                            {
+                                "exp_labels": {
+                                    "severity": "critical",
+                                    "job": "node-exporter",
+                                    "instance": "10.100.47.48:9100",
+                                    "kubernetes_node": "k8s-tethys",
+                                    "device": "enp2s0",
+                                },
+                                "exp_annotations": {
+                                    "description": "Host NIC enp2s0 on k8s-tethys is experiencing 2.00 receive errors/s over the last 5 minutes.",
+                                    "summary": "Host NIC enp2s0 on k8s-tethys has critical receive errors.",
+                                },
+                            },
+                        ],
+                    },
+                ],
+            },
+            {
+                "name": "NetworkLinkFlap suppresses boot grace period and fires on post-boot physical link flaps",
+                "interval": "1m",
+                "input_series": [
+                    {
+                        "series": 'node_boot_time_seconds{job="node-exporter",instance="10.100.47.35:9100",kubernetes_node="k8s-oceanus"}',
+                        "values": "0+0x35",
+                    },
+                    {
+                        "series": 'node_network_carrier_changes_total{job="node-exporter",instance="10.100.47.35:9100",kubernetes_node="k8s-oceanus",device="enp2s0"}',
+                        "values": "0 2 4 6 6+0x20 8 10 10+0x10",
+                    },
+                    {
+                        "series": 'node_network_carrier_changes_total{job="node-exporter",instance="10.100.47.35:9100",kubernetes_node="k8s-oceanus",device="cilium_host"}',
+                        "values": "0+2x35",
+                    },
+                ],
+                "alert_rule_test": [
+                    {"eval_time": "10m", "alertname": "NetworkLinkFlap", "exp_alerts": []},
+                    {"eval_time": "20m", "alertname": "NetworkLinkFlap", "exp_alerts": []},
+                    {
+                        "eval_time": "28m",
+                        "alertname": "NetworkLinkFlap",
+                        "exp_alerts": [
+                            {
+                                "exp_labels": {
+                                    "severity": "warning",
+                                    "job": "node-exporter",
+                                    "instance": "10.100.47.35:9100",
+                                    "kubernetes_node": "k8s-oceanus",
+                                    "device": "enp2s0",
+                                },
+                                "exp_annotations": {
+                                    "description": "Host NIC enp2s0 on k8s-oceanus recorded 4 carrier state changes in the last 15 minutes.",
+                                    "summary": "Host NIC enp2s0 on k8s-oceanus is flapping.",
+                                },
+                            }
+                        ],
+                    },
+                ],
+            },
+        ]
+        result = run_promtool_suite(groups, tests)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_network_receive_errors_inhibit_rules(self) -> None:
+        inhibit_rules = load_yaml(ALERTMANAGER_CFG, expression=".spec.inhibitRules")
+        per_interface = [
+            rule
+            for rule in inhibit_rules
+            if rule.get("equal") == ["alertname", "instance", "device"]
+            and {"name": "alertname", "value": "NetworkReceiveErrors", "matchType": "="} in rule.get("sourceMatch", [])
+            and {"name": "severity", "value": "critical", "matchType": "="} in rule.get("sourceMatch", [])
+            and {"name": "alertname", "value": "NetworkReceiveErrors", "matchType": "="} in rule.get("targetMatch", [])
+            and {"name": "severity", "value": "warning", "matchType": "="} in rule.get("targetMatch", [])
+        ]
+        self.assertEqual(len(per_interface), 1, f"expected per-interface NetworkReceiveErrors inhibitRule, got {inhibit_rules}")
+
+        generic_ns = [
+            rule
+            for rule in inhibit_rules
+            if rule.get("equal") == ["alertname", "namespace"]
+            and {"name": "severity", "value": "critical", "matchType": "="} in rule.get("sourceMatch", [])
+        ]
+        self.assertEqual(len(generic_ns), 1)
+        self.assertIn(
+            {"name": "alertname", "value": "NetworkReceiveErrors", "matchType": "!="},
+            generic_ns[0].get("sourceMatch", []),
+        )
+        self.assertIn(
+            {"name": "alertname", "value": "NetworkReceiveErrors", "matchType": "!="},
+            generic_ns[0].get("targetMatch", []),
+        )
 
 
 if __name__ == "__main__":

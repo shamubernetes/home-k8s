@@ -34,3 +34,24 @@ spec:
       for: 15m
       labels:
         severity: critical
+    - alert: FluxInstanceAbsent
+      annotations:
+        summary: FluxInstance metric has disappeared from Prometheus target discovery.
+      expr: |
+        absent(flux_instance_info)
+      for: 15m
+      labels:
+        severity: critical
+    - alert: FluxInstanceNotReady
+      annotations:
+        summary: >-
+          FluxInstance {{ $labels.exported_namespace }}/{{ $labels.name }} is not ready
+          ({{ $labels.reason }}).
+      expr: |
+        max by (exported_namespace, name, reason) (
+          flux_instance_info{suspended!~"true|True",ready!="True"}
+        ) == 1
+      for: 15m
+      labels:
+        severity: critical
+

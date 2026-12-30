@@ -84,7 +84,28 @@ spec:
     - name: severity
       value: critical
       matchType: "="
+    - name: alertname
+      value: NetworkReceiveErrors
+      matchType: "!="
     targetMatch:
+    - name: severity
+      value: warning
+      matchType: "="
+    - name: alertname
+      value: NetworkReceiveErrors
+      matchType: "!="
+  - equal: ["alertname", "instance", "device"]
+    sourceMatch:
+    - name: alertname
+      value: NetworkReceiveErrors
+      matchType: "="
+    - name: severity
+      value: critical
+      matchType: "="
+    targetMatch:
+    - name: alertname
+      value: NetworkReceiveErrors
+      matchType: "="
     - name: severity
       value: warning
       matchType: "="

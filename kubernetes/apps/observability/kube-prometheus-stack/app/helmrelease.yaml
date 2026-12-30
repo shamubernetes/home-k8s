@@ -364,3 +364,37 @@ spec:
             expr: (increase(kube_pod_container_status_restarts_total[10m]) >= 1) and ignoring (reason) kube_pod_container_status_last_terminated_reason{reason="OOMKilled"} == 1
             labels:
               severity: critical
+      network-rules:
+        groups:
+        - name: network
+          rules:
+          - alert: NetworkReceiveErrors
+            annotations:
+              description: Host NIC {{ $labels.device }} on {{ $labels.kubernetes_node }} is experiencing {{ $value | printf "%.2f" }} receive errors/s over the last 5 minutes.
+              summary: Host NIC {{ $labels.device }} on {{ $labels.kubernetes_node }} has elevated receive errors.
+            expr: |-
+              rate(node_network_receive_errs_total{job="node-exporter", device!~"lo|cilium.*|lxc.*|veth.*|flannel.*|cali.*|docker.*|br-.*|cni.*|kube-ipvs.*|dummy.*|sit.*|tunl.*|ip6tnl.*|teql.*"}[5m]) > 0.1
+            for: 5m
+            labels:
+              severity: warning
+          - alert: NetworkReceiveErrors
+            annotations:
+              description: Host NIC {{ $labels.device }} on {{ $labels.kubernetes_node }} is experiencing {{ $value | printf "%.2f" }} receive errors/s over the last 5 minutes.
+              summary: Host NIC {{ $labels.device }} on {{ $labels.kubernetes_node }} has critical receive errors.
+            expr: |-
+              rate(node_network_receive_errs_total{job="node-exporter", device!~"lo|cilium.*|lxc.*|veth.*|flannel.*|cali.*|docker.*|br-.*|cni.*|kube-ipvs.*|dummy.*|sit.*|tunl.*|ip6tnl.*|teql.*"}[5m]) > 1
+            for: 5m
+            labels:
+              severity: critical
+          - alert: NetworkLinkFlap
+            annotations:
+              description: Host NIC {{ $labels.device }} on {{ $labels.kubernetes_node }} recorded {{ $value | printf "%.0f" }} carrier state changes in the last 15 minutes.
+              summary: Host NIC {{ $labels.device }} on {{ $labels.kubernetes_node }} is flapping.
+            expr: |-
+              increase(node_network_carrier_changes_total{job="node-exporter", device!~"lo|cilium.*|lxc.*|veth.*|flannel.*|cali.*|docker.*|br-.*|cni.*|kube-ipvs.*|dummy.*|sit.*|tunl.*|ip6tnl.*|teql.*"}[15m]) >= 4
+              and on (instance)
+              (time() - node_boot_time_seconds{job="node-exporter"} > 900)
+            for: 2m
+            labels:
+              severity: warning
+

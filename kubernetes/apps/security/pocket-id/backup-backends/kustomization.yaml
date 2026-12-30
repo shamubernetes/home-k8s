@@ -5,3 +5,5 @@ components:
   - ../../../../components/kopiur-secrets
   - ../../../../components/kopiur-repositories
   - ../../../../components/kopiur-repositories-prepared
+patches:
+  - path: ./repositories-patch.yaml

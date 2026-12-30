@@ -384,4 +384,63 @@ if $image_check "$cat_root" >/dev/null 2>&1; then
   exit 1
 fi
 
+while IFS= read -r rel_values; do
+  [[ -n $rel_values ]] || continue
+  values_file="${repo_root}/talos/${rel_values}"
+  [[ -f $values_file ]] || {
+    printf 'FAIL bootstrap helmfile values file missing: %s\n' "$values_file" >&2
+    exit 1
+  }
+  if grep -nE '\$\{[A-Za-z_][A-Za-z0-9_]*(:?[-+?]|=|\})' "$values_file" >&2; then
+    printf 'FAIL bootstrap helmfile values file contains unexpanded Flux placeholder: %s\n' "$values_file" >&2
+    exit 1
+  fi
+done < <(yq -r '.releases[].values[]? | select(tag == "!!str")' "${repo_root}/talos/helmfile.yaml")
+
+coredns_dir="${repo_root}/kubernetes/apps/kube-system/coredns/app"
+coredns_hr_image=$(yq -r '.spec.values.image // ""' "${coredns_dir}/helmrelease.yaml")
+assert_eq '' "$coredns_hr_image" 'CoreDNS HelmRelease must not duplicate image pin from helm-values.yaml'
+
+kubectl kustomize "${coredns_dir}" > "${tmpdir}/coredns-flux-kustomize.yaml"
+coredns_chart_meta=$("$resolver" "${tmpdir}/coredns-flux-kustomize.yaml" coredns kube-system)
+coredns_chart=$(jq -er '.chart' <<< "$coredns_chart_meta")
+coredns_version=$(jq -r '.version' <<< "$coredns_chart_meta")
+coredns_repo=$(jq -r '.repository_url' <<< "$coredns_chart_meta")
+coredns_helm_args=()
+[[ -n $coredns_version ]] && coredns_helm_args+=(--version "$coredns_version")
+[[ -n $coredns_repo ]] && coredns_helm_args+=(--repo "$coredns_repo")
+
+$helm_template_retry --output "${tmpdir}/coredns-bootstrap.yaml" -- \
+  template coredns "$coredns_chart" "${coredns_helm_args[@]}" \
+  --namespace kube-system \
+  -f "${coredns_dir}/helm-values.yaml"
+$document_check "${tmpdir}/coredns-bootstrap.yaml"
+$image_check "${tmpdir}/coredns-bootstrap.yaml"
+coredns_bootstrap_corefile=$(yq -r 'select(.kind == "ConfigMap" and .metadata.name == "coredns") | .data.Corefile' "${tmpdir}/coredns-bootstrap.yaml")
+# shellcheck disable=SC2016
+if [[ -z $coredns_bootstrap_corefile || $coredns_bootstrap_corefile == *'${'* ]]; then
+  echo 'FAIL CoreDNS bootstrap Corefile is empty or contains literal Flux placeholders' >&2
+  exit 1
+fi
+
+"$values_resolver" --offline "${tmpdir}/coredns-flux-kustomize.yaml" coredns kube-system "${tmpdir}/coredns-flux-values.yaml"
+$helm_template_retry --output "${tmpdir}/coredns-flux.yaml" -- \
+  template coredns "$coredns_chart" "${coredns_helm_args[@]}" \
+  --namespace kube-system \
+  -f "${tmpdir}/coredns-flux-values.yaml"
+$document_check "${tmpdir}/coredns-flux.yaml"
+$image_check "${tmpdir}/coredns-flux.yaml"
+coredns_flux_corefile=$(yq -r 'select(.kind == "ConfigMap" and .metadata.name == "coredns") | .data.Corefile' "${tmpdir}/coredns-flux.yaml")
+# Match literal Flux postBuild placeholders before substitution.
+# shellcheck disable=SC2016
+grep -Fq '${IPAM_IP_ENVOY_INTERNAL} pelican.${HOME_DOMAIN}' <<< "$coredns_flux_corefile" || {
+  echo 'FAIL CoreDNS Flux Corefile lost pelican hosts override' >&2
+  exit 1
+}
+# shellcheck disable=SC2016
+grep -Fq 'forward ${HOME_DOMAIN} ${IPAM_IP_GATEWAY}' <<< "$coredns_flux_corefile" || {
+  echo 'FAIL CoreDNS Flux Corefile lost split-horizon forward override' >&2
+  exit 1
+}
+
 printf 'ok: validation fixtures passed\n'

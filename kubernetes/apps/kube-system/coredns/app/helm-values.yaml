@@ -18,43 +18,7 @@ serviceAccount:
 service:
   name: kube-dns
   clusterIP: 10.96.0.10
-servers:
-- zones:
-  - zone: .
-    scheme: dns://
-    use_tcp: true
-  port: 53
-  plugins:
-  - name: errors
-  - name: health
-    configBlock: |-
-      lameduck 5s
-  - name: ready
-  - name: log
-    configBlock: |-
-      class error
-  - name: prometheus
-    parameters: 0.0.0.0:9153
-  - name: kubernetes
-    parameters: cluster.local in-addr.arpa ip6.arpa
-    configBlock: |-
-      pods insecure
-      fallthrough in-addr.arpa ip6.arpa
-  # Preserve the legacy name until it exists in gateway DNS.
-  - name: hosts
-    configBlock: |-
-      ${IPAM_IP_ENVOY_INTERNAL} pelican.${HOME_DOMAIN}
-      fallthrough
-  # Use gateway split-horizon DNS before the default upstream.
-  - name: forward
-    parameters: ${HOME_DOMAIN} ${IPAM_IP_GATEWAY}
-  - name: forward
-    parameters: . /etc/resolv.conf
-  - name: cache
-    parameters: 300
-  - name: loop
-  - name: reload
-  - name: loadbalance
+# Bootstrap uses the chart default Corefile; Flux-substituted split-horizon servers live in helmrelease.yaml.
 affinity:
   nodeAffinity:
     requiredDuringSchedulingIgnoredDuringExecution:

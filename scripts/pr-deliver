@@ -25,6 +25,8 @@ from lib.rollout_scope import (  # noqa: E402
     discover_kustomization_targets,
 )
 
+GH_TIMEOUT_SECONDS = float(os.environ.get("GH_TIMEOUT", "120"))
+TIMED_OUT = 124
 _SHA40_RE = re.compile(r"^[0-9a-f]{40}$")
 _PR_NUMBER_RE = re.compile(r"^#?(\d+)$")
 _PR_URL_RE = re.compile(r"^https?://[^/\s]+/([^/\s]+/[^/\s]+)/pull/(\d+)(?:[/?#].*)?$")
@@ -65,7 +67,8 @@ def parser() -> argparse.ArgumentParser:
     value = argparse.ArgumentParser(
         description=(
             "Watch required PR checks, enforce high-risk approval gates, wrap live merges "
-            "with bounded cluster-maintenance windows, and verify exact-revision Flux rollouts."
+            "with bounded cluster-maintenance windows, and verify exact-revision Flux rollouts. "
+            "GH_TIMEOUT bounds each other gh call in seconds (default: 120)."
         )
     )
     value.add_argument("pr", help="pull request number or URL")
@@ -81,6 +84,12 @@ def parser() -> argparse.ArgumentParser:
         "--auto",
         action="store_true",
         help="arm GitHub auto-merge for non-live PRs only (rejected for live cluster changes)",
+    )
+    value.add_argument(
+        "--watch-timeout",
+        type=int,
+        default=3600,
+        help="seconds to wait for required checks, across every head (default: 3600)",
     )
     value.add_argument("--merge-timeout", type=int, default=900)
     value.add_argument("--verify-timeout", type=int, default=900)
@@ -122,19 +131,42 @@ def run(
     *,
     capture: bool = False,
     env: dict[str, str] | None = None,
+    timeout: float | None = None,
 ) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        [binary, *arguments],
-        check=False,
-        text=True,
-        env=env,
-        stdout=subprocess.PIPE if capture else None,
-        stderr=subprocess.PIPE if capture else None,
-    )
+    try:
+        return subprocess.run(
+            [binary, *arguments],
+            check=False,
+            text=True,
+            env=env,
+            stdout=subprocess.PIPE if capture else None,
+            stderr=subprocess.PIPE if capture else None,
+            timeout=timeout,
+        )
+    except subprocess.TimeoutExpired:
+        message = f"{Path(binary).name} {' '.join(arguments[:2])} timed out after {timeout:g}s\n"
+        if not capture:
+            sys.stderr.write(message)
+        return subprocess.CompletedProcess([binary, *arguments], TIMED_OUT, "", message)
+
+
+def run_gh(
+    gh: str, arguments: list[str], *, capture: bool = False, timeout: float = GH_TIMEOUT_SECONDS
+) -> subprocess.CompletedProcess[str]:
+    return run(gh, arguments, capture=capture, timeout=timeout)
+
+
+def merge_exact_head(gh: str, arguments: list[str]) -> int:
+    """Request the merge. A timed-out request may still have merged, so the caller confirms it."""
+    returncode = run_gh(gh, arguments).returncode
+    if returncode == TIMED_OUT:
+        print("pr-deliver: merge request timed out; checking whether the PR merged", file=sys.stderr)
+        return 0
+    return returncode
 
 
 def value(gh: str, arguments: list[str]) -> str:
-    completed = run(gh, arguments, capture=True)
+    completed = run_gh(gh, arguments, capture=True)
     if completed.returncode:
         sys.stderr.write(completed.stderr)
         raise RuntimeError(f"gh command failed: {' '.join(arguments)}")
@@ -174,7 +206,7 @@ def fetch_pr_metadata(gh: str, pr: str, repo: str) -> dict[str, Any]:
 
 
 def fetch_pr_diff(gh: str, pr: str, repo: str) -> str:
-    completed = run(gh, ["pr", "diff", pr, "--repo", repo], capture=True)
+    completed = run_gh(gh, ["pr", "diff", pr, "--repo", repo], capture=True)
     if completed.returncode:
         sys.stderr.write(completed.stderr)
         raise RuntimeError(f"gh pr diff failed for {repo}#{pr}")
@@ -284,8 +316,11 @@ def main(argv: list[str] | None = None) -> int:
     if args.interval < 1:
         print("--interval must be at least one second", file=sys.stderr)
         return 2
-    if args.merge_timeout < 1 or args.verify_timeout < 1:
-        print("--merge-timeout and --verify-timeout must be at least one second", file=sys.stderr)
+    if args.watch_timeout < 1 or args.merge_timeout < 1 or args.verify_timeout < 1:
+        print(
+            "--watch-timeout, --merge-timeout and --verify-timeout must be at least one second",
+            file=sys.stderr,
+        )
         return 2
 
     gh = os.environ.get("GH_BIN", "gh")
@@ -317,6 +352,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"another watcher already owns {repo}#{pr_ref}", file=sys.stderr)
         return 2
 
+    watch_deadline = time.monotonic() + args.watch_timeout
     try:
         while True:
             try:
@@ -328,7 +364,7 @@ def main(argv: list[str] | None = None) -> int:
                 print(exc, file=sys.stderr)
                 return 1
             print(f"watching {repo}#{pr_ref} at {before[:12]}", flush=True)
-            checks = run(
+            checks = run_gh(
                 gh,
                 [
                     "pr",
@@ -341,7 +377,15 @@ def main(argv: list[str] | None = None) -> int:
                     "--interval",
                     str(args.interval),
                 ],
+                timeout=max(watch_deadline - time.monotonic(), 0),
             )
+            if checks.returncode == TIMED_OUT:
+                print(
+                    f"pr-deliver: required checks of {repo}#{pr_ref} did not finish within "
+                    f"{args.watch_timeout}s",
+                    file=sys.stderr,
+                )
+                return TIMED_OUT
             try:
                 after = value(
                     gh,
@@ -424,7 +468,7 @@ def main(argv: list[str] | None = None) -> int:
             ]
             if not args.keep_branch:
                 merge_cmd.append("--delete-branch")
-            return run(gh, merge_cmd).returncode
+            return run_gh(gh, merge_cmd).returncode
 
         # --merge path
         if not classification.is_live:
@@ -440,9 +484,9 @@ def main(argv: list[str] | None = None) -> int:
             ]
             if not args.keep_branch:
                 merge_cmd.append("--delete-branch")
-            merge_result = run(gh, merge_cmd)
-            if merge_result.returncode:
-                return merge_result.returncode
+            merge_status = merge_exact_head(gh, merge_cmd)
+            if merge_status:
+                return merge_status
             try:
                 merge_sha = wait_for_merge_commit(gh, pr_ref, repo, after, args.interval, args.merge_timeout)
             except RuntimeError as exc:
@@ -512,8 +556,8 @@ def main(argv: list[str] | None = None) -> int:
         if not args.keep_branch:
             merge_cmd.append("--delete-branch")
 
-        merge_result = run(gh, merge_cmd)
-        if merge_result.returncode:
+        merge_status = merge_exact_head(gh, merge_cmd)
+        if merge_status:
             cleanup = end_maintenance(maintenance_bin, silence_id, maint_env)
             if cleanup.returncode != 0:
                 print(
@@ -522,7 +566,7 @@ def main(argv: list[str] | None = None) -> int:
                 )
             else:
                 print(f"pr-deliver: merge failed; released unused silence {silence_id}", file=sys.stderr)
-            return merge_result.returncode
+            return merge_status
 
         try:
             merge_sha = wait_for_merge_commit(gh, pr_ref, repo, after, args.interval, args.merge_timeout)

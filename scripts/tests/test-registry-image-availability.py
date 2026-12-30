@@ -17,13 +17,21 @@ from pathlib import Path
 command, image = sys.argv[1:3]
 log = Path(os.environ['LOG'])
 lines = log.read_text().splitlines() if log.exists() else []
-log.write_text('\\n'.join([*lines, ' '.join(sys.argv[1:])]) + '\\n')
+with log.open('a') as stream:
+    stream.write(' '.join(sys.argv[1:]) + '\\n')
 mode = os.environ['MODE']
 if mode in ('missing', 'auth') or mode == 'retry' and not lines:
     print('registry denied or missing', file=sys.stderr)
     sys.exit(1)
 if mode == 'timeout':
     time.sleep(2)
+if mode == 'overlap' and command == 'digest':
+    # Wait for the other image's first call, which a serial check never makes.
+    deadline = time.monotonic() + 4
+    while len({line.split()[1] for line in log.read_text().splitlines()}) < 2:
+        if time.monotonic() > deadline:
+            sys.exit('the other image was never inspected beside this one')
+        time.sleep(0.02)
 if command == 'digest':
     print('sha256:' + ('b' if mode == 'mismatch' else 'a') * 64)
 elif mode == 'malformed':
@@ -109,6 +117,13 @@ class AvailabilityTests(unittest.TestCase):
                 result, calls = self.run_gate(images=images)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertEqual(calls, [])
+
+    def test_images_are_inspected_in_parallel_and_reported_in_order(self):
+        other = IMAGE.replace('/app:', '/other:')
+        result, _ = self.run_gate('overlap', [other, IMAGE])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        reported = [line for line in result.stdout.splitlines() if line.startswith('available')]
+        self.assertEqual(reported, [f'available linux/amd64: {image}' for image in (IMAGE, other)])
 
     def test_every_new_image_checked_and_duplicates_deduplicated(self):
         result, calls = self.run_gate(images=[IMAGE, IMAGE.replace('/app:', '/other:'), IMAGE])

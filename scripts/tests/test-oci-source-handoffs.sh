@@ -142,6 +142,25 @@ git -C "$fixture" add .
 git -C "$fixture" commit -qm 'base HTTP chart'
 base=$(git -C "$fixture" rev-parse HEAD)
 
+# A change without a handoff passes without extracting the base tree.
+mkdir -p "${tmpdir}/no-archive"
+real_git=$(command -v git)
+cat > "${tmpdir}/no-archive/git" <<SH
+#!/usr/bin/env bash
+if [[ " \$* " == *' archive '* ]]; then
+  echo 'unexpected git archive' >&2
+  exit 1
+fi
+exec "${real_git}" "\$@"
+SH
+chmod +x "${tmpdir}/no-archive/git"
+INTERVAL=30m yq -i '.spec.interval = strenv(INTERVAL)' \
+  "${fixture}/kubernetes/apps/media/pasta/app/helmrelease.yaml"
+(
+  cd "$fixture"
+  PATH="${tmpdir}/no-archive:${PATH}" scripts/check-oci-source-handoffs "$base" >/dev/null
+)
+
 # A chart template is intentionally invalid as raw YAML. Changing it alongside
 # a handoff must not make the guard feed Helm template syntax to yq.
 cat > "${fixture}/kubernetes/apps/media/pasta/app/chart/templates/configmap.yaml" <<'YAML'

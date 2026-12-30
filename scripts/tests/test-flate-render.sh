@@ -14,6 +14,7 @@ printf '%s\n' \
   '#!/usr/bin/env bash' \
   'set -euo pipefail' \
   'case "${FAKE_MODE:-expected}" in' \
+  '  hang) exec sleep 60 ;;' \
   '  empty-exit-1) printf "Error: unknown flag --bogus\\n"; exit 1 ;;' \
   'esac' \
   'printf "  ✗  HelmRelease     test/example  expected offline failure\\n"' \
@@ -56,6 +57,14 @@ printf 'failed\tHelmRelease\ttest/example\texpected offline failure\n' > "${base
 printf 'failed\tHelmRelease\ttest/stale\texpected offline failure\n' > "${baseline}"
 if run_check expected; then
   echo 'Flate baseline check accepted a stale baseline' >&2
+  exit 1
+fi
+
+status=0
+FAKE_MODE=hang FLATE_TIMEOUT=1s FLATE_BIN=${fake} FLATE_BASELINE=${baseline} FLATE_PATH=${tmp} \
+  "${repo_root}/scripts/check-flate-render" >/dev/null 2>"${tmp}/hang.err" || status=$?
+if [[ ${status} != 2 ]] || ! grep -Fq 'Flate timed out after 1s' "${tmp}/hang.err"; then
+  echo 'Flate baseline check did not stop a hung Flate process' >&2
   exit 1
 fi
 

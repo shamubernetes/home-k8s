@@ -39,15 +39,20 @@ git -C "$repo_root" cat-file -e "${base}^{commit}"
 tmpdir=$(mktemp -d)
 trap 'rm -rf "$tmpdir"' EXIT
 base_root="${tmpdir}/base"
-mkdir -p "$base_root"
-archive_paths=(kubernetes/apps kubernetes/flux/repositories/helm)
-for extra_dir in kubernetes/components kubernetes/templates; do
-  if git -C "$repo_root" cat-file -e "${base}:${extra_dir}" 2>/dev/null; then
-    archive_paths+=("$extra_dir")
-  fi
-done
-git -C "$repo_root" archive "$base" "${archive_paths[@]}" \
-  | tar -x -C "$base_root"
+
+# Most changes contain no handoff and never need the base tree.
+extract_base_tree() {
+  local archive_paths=(kubernetes/apps kubernetes/flux/repositories/helm) extra_dir
+  [[ ! -d $base_root ]] || return 0
+  for extra_dir in kubernetes/components kubernetes/templates; do
+    if git -C "$repo_root" cat-file -e "${base}:${extra_dir}" 2>/dev/null; then
+      archive_paths+=("$extra_dir")
+    fi
+  done
+  mkdir -p "$base_root"
+  git -C "$repo_root" archive "$base" "${archive_paths[@]}" \
+    | tar -x -C "$base_root"
+}
 
 changed_yaml=()
 while IFS= read -r path; do
@@ -91,6 +96,7 @@ for path in ${changed_yaml[@]+"${changed_yaml[@]}"}; do
   fi
 
   handoffs=$((handoffs + 1))
+  extract_base_tree
   release_name=$(yq -r 'select(.kind == "HelmRelease") | .metadata.name' "$head_doc")
   base_release_name=$(yq -r 'select(.kind == "HelmRelease") | .metadata.name' "$base_doc")
   if [[ -z $release_name || $release_name != "$base_release_name" ]]; then

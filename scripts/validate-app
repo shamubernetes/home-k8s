@@ -17,6 +17,10 @@ Validates a GitOps app without applying it:
 --offline skips cluster reads and server-side dry-runs. All required valuesFrom
 resources must then be present in the rendered app context.
 
+HELM_SOURCES_FILE names a pre-rendered kubernetes/flux/repositories/helm, so a
+caller validating many apps renders it once. KUBECTL_TIMEOUT, FLUX_TIMEOUT and
+HELM_TEMPLATE_TIMEOUT bound each external command.
+
 Runtime app secrets should normally be ExternalSecret resources backed by
 op-secret-store. SOPS Secret manifests are skipped during local dry-run because
 this host may not have the Flux age identity.
@@ -37,7 +41,7 @@ script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 # shellcheck source=scripts/lib/common.sh
 source "${script_dir}/lib/common.sh"
 
-need kubectl helm jq yq python3 flux
+need kubectl helm jq yq python3 flux timeout
 
 repo_root=$(git rev-parse --show-toplevel)
 input=${1#kubernetes/apps/}
@@ -91,7 +95,7 @@ recursive_keys="${tmpdir}/recursive-substitution-keys.json"
 ks_subst="${tmpdir}/kustomization-substitute.json"
 
 printf '==> kustomize %s\n' "$app_path"
-kubectl kustomize "$abs_app_path" > "$app_rendered"
+bounded_kubectl kustomize "$abs_app_path" > "$app_rendered"
 
 jq -n --arg app "$app_name" --arg namespace "$namespace" \
   '{APP: $app, NAMESPACE: $namespace}' > "$subst_file"
@@ -108,7 +112,7 @@ add_cm_subst() {
   local name=$1
   local raw="${tmpdir}/cm-${name}.raw.json"
   local patch="${tmpdir}/cm-${name}.json"
-  kubectl -n flux-system get cm "$name" -o json > "$raw"
+  bounded_kubectl -n flux-system get cm "$name" -o json > "$raw"
   jq '(.data // {}) | with_entries(.value |= tostring)' "$raw" > "$patch"
   merge_subst_json "$patch"
 }
@@ -116,7 +120,7 @@ add_secret_subst() {
   local name=$1
   local raw="${tmpdir}/secret-${name}.raw.json"
   local patch="${tmpdir}/secret-${name}.json"
-  kubectl -n flux-system get secret "$name" -o json > "$raw"
+  bounded_kubectl -n flux-system get secret "$name" -o json > "$raw"
   python3 -c '
 import base64
 import json
@@ -158,6 +162,7 @@ substitute_file() {
   local in=$1 out=$2
   python3 - "$subst_file" "$recursive_keys" "$in" "$out" "$offline" <<'PY'
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -176,50 +181,98 @@ recursive_keys = set(json.loads(Path(sys.argv[2]).read_text()))
 managed_keys = [k for k in environment if k in recursive_keys]
 
 offline = sys.argv[5] == 'true'
+flux_timeout = float(os.environ.get('FLUX_TIMEOUT', '60'))
+MARKER = '# validate-app envsubst boundary\n'
 
-def render_text(text):
-    substitution_environment = environment.copy()
-    if offline:
-        for name in re.findall(r'(?<!\$)\$\{([A-Za-z_][A-Za-z0-9_]*)\}', text):
-            substitution_environment.setdefault(name, '${' + name + '}')
-    return subprocess.run(
-        [flux_bin, 'envsubst'],
-        input=text,
-        text=True,
-        stdout=subprocess.PIPE,
-        env=substitution_environment,
-        check=True,
-    ).stdout
+
+def envsubst(texts, preserved):
+    """Render texts in one flux envsubst process, keeping preserved names literal."""
+    # flux envsubst always ends its output with a newline, so give every text one
+    # and take it off again.
+    padded = [text if text.endswith('\n') else text + '\n' for text in texts]
+    try:
+        output = subprocess.run(
+            [flux_bin, 'envsubst'],
+            input=MARKER.join(padded),
+            text=True,
+            stdout=subprocess.PIPE,
+            env={**{name: '${' + name + '}' for name in preserved}, **environment},
+            check=True,
+            timeout=flux_timeout,
+        ).stdout
+    except subprocess.TimeoutExpired:
+        raise SystemExit(f'flux envsubst timed out after {flux_timeout:g}s') from None
+    parts = output.split(MARKER)
+    if len(parts) != len(texts):
+        raise SystemExit(f'flux envsubst returned {len(parts)} of {len(texts)} documents')
+    return [
+        part if text.endswith('\n') else part.removesuffix('\n')
+        for text, part in zip(texts, parts)
+    ]
+
+
+def render_texts(texts):
+    """Substitute independent texts, sharing flux processes between them.
+
+    Offline, a text's plain ${NAME} stays literal when NAME is unknown, while
+    ${NAME:-default} in a text without a plain ${NAME} takes its default. Texts
+    that need one name both ways cannot share an environment, so they go to
+    separate batches.
+    """
+    rendered = list(texts)
+    batches = []
+    for index, text in enumerate(texts):
+        if '$' not in text:
+            continue
+        preserved, unset = set(), set()
+        if offline:
+            preserved = set(
+                re.findall(r'(?<!\$)\$\{([A-Za-z_][A-Za-z0-9_]*)\}', text)
+            ) - environment.keys()
+            unset = set(
+                re.findall(r'\$\{#?([A-Za-z_][A-Za-z0-9_]*)', text)
+            ) - environment.keys() - preserved
+        for batch in batches:
+            if not (preserved & batch['unset'] or unset & batch['preserved']):
+                break
+        else:
+            batch = {'indexes': [], 'preserved': set(), 'unset': set()}
+            batches.append(batch)
+        batch['indexes'].append(index)
+        batch['preserved'] |= preserved
+        batch['unset'] |= unset
+    for batch in batches:
+        outputs = envsubst([texts[i] for i in batch['indexes']], batch['preserved'])
+        for index, output in zip(batch['indexes'], outputs):
+            rendered[index] = output
+    return rendered
+
 
 # Parent Kustomizations can substitute variables inside a child
 # Kustomization's postBuild.substitute values before the child object exists.
+# Each pass resolves one more level of nesting for every key at once.
 for _ in range(len(managed_keys) + 1):
-    changed = False
-    for key in managed_keys:
-        original = environment[key]
-        value = render_text(original)
-        if not original.endswith('\n') and value.endswith('\n'):
-            value = value[:-1]
-        if value != original:
-            environment[key] = value
-            changed = True
-    if not changed:
+    originals = [environment[key] for key in managed_keys]
+    values = render_texts(originals)
+    if values == originals:
         break
+    environment.update(zip(managed_keys, values))
+# Keep the resolved values so the next file does not resolve them again.
+Path(sys.argv[1]).write_text(json.dumps(environment))
 
-source = Path(sys.argv[3]).read_text()
-documents = re.split(r'(?m)^---[ \t]*\n', source)
-rendered = []
-for document in documents:
-    if re.search(
+documents = re.split(r'(?m)^---[ \t]*\n', Path(sys.argv[3]).read_text())
+enabled = [
+    index
+    for index, document in enumerate(documents)
+    if not re.search(
         r'(?m)^\s*kustomize\.toolkit\.fluxcd\.io/substitute:\s*(?:"disabled"|disabled)\s*$',
         document,
-    ):
-        rendered.append(document)
-        continue
+    )
+]
+for index, output in zip(enabled, render_texts([documents[i] for i in enabled])):
+    documents[index] = output
 
-    rendered.append(render_text(document))
-
-Path(sys.argv[4]).write_text('---\n'.join(rendered))
+Path(sys.argv[4]).write_text('---\n'.join(documents))
 PY
 }
 substitute_file "$app_rendered" "$app_substituted"
@@ -238,18 +291,26 @@ if [[ $offline == false ]]; then
   printf '==> server dry-run app manifests, skipping raw Secret docs\n'
   yq 'select(.kind != "Secret")' "$app_substituted" > "$non_secret"
   if [[ -s "$non_secret" ]]; then
-    kubectl apply --dry-run=server -f "$non_secret" >/dev/null
+    bounded_kubectl apply --dry-run=server -f "$non_secret" >/dev/null
   fi
 fi
 "${repo_root}/scripts/check-image-pins" "$app_substituted"
 
-render_flux_helm_repos "$repo_root" "$helm_sources"
+if [[ -n ${HELM_SOURCES_FILE:-} ]]; then
+  [[ -s $HELM_SOURCES_FILE ]] || {
+    printf 'HELM_SOURCES_FILE is missing or empty: %s\n' "$HELM_SOURCES_FILE" >&2
+    exit 1
+  }
+  helm_sources=$HELM_SOURCES_FILE
+else
+  render_flux_helm_repos "$repo_root" "$helm_sources"
+fi
 
 IFS=$'\t' read -r git_source_name git_source_namespace < <(
   resolve_flux_git_source_identity "$repo_root"
 )
 if [[ $offline == false ]]; then
-  kubectl -n "$git_source_namespace" get gitrepository "$git_source_name" -o yaml > "$current_git_source"
+  bounded_kubectl -n "$git_source_namespace" get gitrepository "$git_source_name" -o yaml > "$current_git_source"
 else
   GIT_SOURCE_NAME="$git_source_name" GIT_SOURCE_NAMESPACE="$git_source_namespace" \
     yq '
@@ -347,7 +408,7 @@ while IFS= read -r release_name; do
     image_status=1
   fi
   if [[ $offline == false ]]; then
-    kubectl apply --dry-run=server -n "$target_namespace" -f "$rendered_valid" >/dev/null
+    bounded_kubectl apply --dry-run=server -n "$target_namespace" -f "$rendered_valid" >/dev/null
   fi
   idx=$((idx + 1))
 done < "$hr_names"

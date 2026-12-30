@@ -384,6 +384,38 @@ if $image_check "$cat_root" >/dev/null 2>&1; then
   exit 1
 fi
 
+# A parent that only lists scanned directories and image-free files is not
+# rendered again. Its own workload, or a leaf that cannot be read, still fails.
+cp "$fixtures/images-pinned.yaml" "${cat_root}/demo/app/workload.yaml"
+mkdir -p "${tmpdir}/kubectl-log"
+real_kubectl=$(command -v kubectl)
+cat > "${tmpdir}/kubectl-log/kubectl" <<SH
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "${tmpdir}/kubectl-log/calls"
+exec "${real_kubectl}" "\$@"
+SH
+chmod +x "${tmpdir}/kubectl-log/kubectl"
+PATH="${tmpdir}/kubectl-log:${PATH}" $image_check "$cat_root"
+assert_eq "kustomize ${cat_root}/demo/app" "$(< "${tmpdir}/kubectl-log/calls")" \
+  'only the leaf kustomization is rendered'
+
+cp "$fixtures/images-unpinned.yaml" "${cat_root}/own-workload.yaml"
+printf '%s\n' '- ./own-workload.yaml' >> "${cat_root}/kustomization.yaml"
+if $image_check "$cat_root" >/dev/null 2>&1; then
+  echo 'FAIL parent kustomization with its own unpinned workload was skipped' >&2
+  exit 1
+fi
+cp "$fixtures/images-pinned.yaml" "${cat_root}/own-workload.yaml"
+printf 'kind: [\n' > "${cat_root}/demo/app/workload.yaml"
+if $image_check "$cat_root" >/dev/null 2>&1; then
+  echo 'FAIL check-image-pins accepted a kustomization it could not render' >&2
+  exit 1
+fi
+if $image_check "${cat_root}/demo/app/workload.yaml" >/dev/null 2>&1; then
+  echo 'FAIL check-image-pins accepted a manifest it could not parse' >&2
+  exit 1
+fi
+
 while IFS= read -r rel_values; do
   [[ -n $rel_values ]] || continue
   values_file="${repo_root}/talos/${rel_values}"

@@ -188,6 +188,10 @@ config:
 apiVersion: v1alpha1
 kind: KubeAPIServerConfig
 image: registry.k8s.io/kube-apiserver:{{ kubernetesVersion }}
+certExtraSANs:
+{%- for san in certSANs %}
+  - {{ san }}
+{%- endfor %}
 extraArgs:
   event-ttl: "30m" # Default is 1h, reduces event storage by 50%
   audit-log-path: /var/log/audit/kube/kube-apiserver.log

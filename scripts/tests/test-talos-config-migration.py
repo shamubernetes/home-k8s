@@ -518,6 +518,8 @@ class RepositoryRenderTests(unittest.TestCase):
                 self.assertTrue(self.machine(node)["ca"]["key"])
                 self.assertTrue(self.cluster_doc(node)["ca"]["crt"])
                 self.assertTrue(self.cluster_doc(node)["ca"]["key"])
+                (apiserver,) = self.documents(node, "KubeAPIServerConfig")
+                self.assertEqual(apiserver["certExtraSANs"], self.cluster["certSANs"])
 
     def test_nodes_keep_the_kernel_link_name_their_live_address_uses(self):
         links = {

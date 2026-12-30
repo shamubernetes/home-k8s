@@ -22,6 +22,7 @@ ALLOWED_REGISTRIES = {
     "docker.elastic.co",
     "docker.io",
     "ghcr.io",
+    "gsoci.azurecr.io",
     "quay.io",
     "reg.kyverno.io",
     "registry.k8s.io",

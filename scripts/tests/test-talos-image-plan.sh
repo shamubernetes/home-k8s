@@ -86,6 +86,18 @@ scripts/talos-image-plan build \
   --output "$tmpdir/plan.json"
 grep -Fq 'docker.io/example/app' "$tmpdir/plan.json"
 
+printf '%s\n' '["gsoci.azurecr.io/giantswarm/silence-operator:0.23.0@sha256:d4fc0f8c1b55bec5ff4367338067b20ee29e1878e9ea9649578fa19f5d0b653c"]' > "$tmpdir/head.json"
+scripts/talos-image-plan build \
+  --base-inventory "$tmpdir/base.json" \
+  --head-inventory "$tmpdir/head.json" \
+  --repository shamubernetes/home-k8s \
+  --pull-request 42 \
+  --base-sha "$base_sha" \
+  --head-sha "$head_sha" \
+  --trigger-id "$trigger_id" \
+  --output "$tmpdir/plan.json"
+grep -Fq 'gsoci.azurecr.io/giantswarm/silence-operator:0.23.0@sha256:' "$tmpdir/plan.json"
+
 printf '%s\n' '["ghcr.io/example/app:v2"]' > "$tmpdir/head.json"
 if scripts/talos-image-plan build \
   --base-inventory "$tmpdir/base.json" \

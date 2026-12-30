@@ -322,6 +322,8 @@ while IFS= read -r release_name; do
   "${repo_root}/scripts/resolve-helmrelease-values" ${value_args[@]+"${value_args[@]}"} \
     "$chart_context" "$release_name" "$namespace_for_hr" "$values"
   substitute_file "$values" "$values_subst"
+  python3 "${script_dir}/lib/check_helmrelease_image_overrides.py" \
+    --helmrelease "$hr" --values "$values_subst" --label "${app_path} (${release_name})"
 
   printf '    %s -> %s (%s)\n' "$release_name" "$chart_ref" "${version:-no explicit version}"
   helm_args=(template "$release_name" "$chart_ref" -n "$target_namespace" -f "$values_subst")

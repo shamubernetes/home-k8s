@@ -428,6 +428,223 @@ def verify_httproute(namespace: str, obj: dict[str, Any]) -> str:
     return f"HTTPRoute/{namespace}/{name}"
 
 
+def _parse_label_selector(raw: Any) -> dict[str, str]:
+    if not isinstance(raw, str):
+        return {}
+    labels: dict[str, str] = {}
+    for part in raw.split(","):
+        item = part.strip()
+        if not item or "=" not in item:
+            continue
+        key, val = item.split("=", 1)
+        key = key.strip()
+        val = val.strip()
+        if key:
+            labels[key] = val
+    return labels
+
+
+def verify_cnpg_cluster(kubectl_bin: str, namespace: str, obj: dict[str, Any]) -> str:
+    meta = obj.get("metadata") or {}
+    spec = obj.get("spec") or {}
+    status = obj.get("status") or {}
+    name = meta.get("name") or "<unknown>"
+    stage = f"cluster:{namespace}/{name}"
+
+    phase = (status.get("phase") or "").strip()
+    phase_reason = (status.get("phaseReason") or "").strip()
+    phase_suffix = f" (phase={phase!r})" if phase else ""
+
+    ok, detail = condition_summary(obj, "Ready")
+    if not ok:
+        msg = f"{detail}{phase_suffix}" if phase and phase not in detail else detail
+        raise RolloutCheckPending(stage, msg)
+
+    if phase and phase != "Cluster in healthy state":
+        reason_suffix = f" ({phase_reason})" if phase_reason else ""
+        raise RolloutCheckPending(stage, f"phase={phase!r}{reason_suffix}")
+
+    desired = spec.get("instances")
+    if desired is None:
+        desired = 1
+    ready = status.get("readyInstances") or 0
+    if ready != desired:
+        raise RolloutCheckPending(stage, f"readyInstances {ready} != desired {desired}{phase_suffix}")
+
+    current_primary = (status.get("currentPrimary") or "").strip()
+    target_primary = (status.get("targetPrimary") or "").strip()
+    if desired > 0:
+        if not current_primary or not target_primary or current_primary != target_primary:
+            raise RolloutCheckPending(
+                stage,
+                f"currentPrimary {current_primary!r} != targetPrimary {target_primary!r}{phase_suffix}",
+            )
+        selector = _parse_label_selector(status.get("selector")) or {
+            "cnpg.io/cluster": name,
+            "cnpg.io/podRole": "instance",
+        }
+        check_workload_pods(kubectl_bin, namespace, selector, f"cluster/{name}")
+        return f"Cluster/{namespace}/{name} ({ready}/{desired}, primary={current_primary})"
+    return f"Cluster/{namespace}/{name} ({ready}/{desired})"
+
+
+def verify_cnpg_pooler(
+    kubectl_bin: str,
+    namespace: str,
+    obj: dict[str, Any],
+    seen_workloads: set[tuple[str, str, str]],
+) -> str:
+    meta = obj.get("metadata") or {}
+    spec = obj.get("spec") or {}
+    status = obj.get("status") or {}
+    name = meta.get("name") or "<unknown>"
+    stage = f"pooler:{namespace}/{name}"
+
+    error = (status.get("error") or "").strip()
+    if error:
+        raise RolloutCheckPending(stage, f"error: {error}")
+
+    phase = (status.get("phase") or "").strip()
+    phase_reason = (status.get("phaseReason") or "").strip()
+    if phase.lower() != "active":
+        reason_suffix = f" ({phase_reason})" if phase_reason else ""
+        raise RolloutCheckPending(stage, f"phase={phase!r}{reason_suffix}")
+
+    desired = spec.get("instances")
+    if desired is None:
+        desired = 1
+    status_instances = status.get("instances") or 0
+    if status_instances != desired:
+        raise RolloutCheckPending(stage, f"status.instances {status_instances} != desired {desired}")
+
+    dep = kubectl_get_json(kubectl_bin, "deployment", namespace, name, stage=stage)
+    dep_desired = (dep.get("spec") or {}).get("replicas")
+    if dep_desired is None:
+        dep_desired = 1
+    if dep_desired != desired:
+        raise RolloutCheckPending(stage, f"deployment {name} spec.replicas {dep_desired} != desired {desired}")
+    try:
+        verify_deployment(kubectl_bin, namespace, dep)
+    except RolloutCheckPending as exc:
+        raise RolloutCheckPending(stage, f"deployment {name}: {exc.detail}") from exc
+    seen_workloads.add(("deployments", namespace, name))
+    return f"Pooler/{namespace}/{name} ({desired}/{desired})"
+
+
+def _verify_owned_statefulset(
+    kubectl_bin: str,
+    namespace: str,
+    sts_name: str,
+    desired: int,
+    stage: str,
+    seen_workloads: set[tuple[str, str, str]],
+    *,
+    require_updated_revision: bool = False,
+) -> None:
+    sts = kubectl_get_json(kubectl_bin, "statefulset", namespace, sts_name, stage=stage)
+    sts_desired = (sts.get("spec") or {}).get("replicas")
+    if sts_desired is None:
+        sts_desired = 1
+    if sts_desired != desired:
+        raise RolloutCheckPending(stage, f"statefulset {sts_name} spec.replicas {sts_desired} != desired {desired}")
+    try:
+        verify_statefulset(kubectl_bin, namespace, sts)
+    except RolloutCheckPending as exc:
+        raise RolloutCheckPending(stage, f"statefulset {sts_name}: {exc.detail}") from exc
+    if require_updated_revision and desired > 0:
+        sts_status = sts.get("status") or {}
+        cur_rev = sts_status.get("currentRevision")
+        upd_rev = sts_status.get("updateRevision")
+        if upd_rev and cur_rev != upd_rev:
+            raise RolloutCheckPending(
+                stage, f"statefulset {sts_name} currentRevision {cur_rev} != updateRevision {upd_rev}"
+            )
+        updated = sts_status.get("updatedReplicas")
+        if updated is not None and updated != desired:
+            raise RolloutCheckPending(
+                stage, f"statefulset {sts_name} updatedReplicas {updated} != desired {desired}"
+            )
+    seen_workloads.add(("statefulsets", namespace, sts_name))
+
+
+def verify_dragonfly(
+    kubectl_bin: str,
+    namespace: str,
+    obj: dict[str, Any],
+    seen_workloads: set[tuple[str, str, str]],
+) -> str:
+    meta = obj.get("metadata") or {}
+    spec = obj.get("spec") or {}
+    status = obj.get("status") or {}
+    name = meta.get("name") or "<unknown>"
+    stage = f"dragonfly:{namespace}/{name}"
+
+    phase = (status.get("phase") or "").strip()
+    if status.get("isRollingUpdate"):
+        raise RolloutCheckPending(stage, f"isRollingUpdate=True (phase={phase!r})")
+    if phase.lower() != "ready":
+        raise RolloutCheckPending(stage, f"phase={phase!r} != 'Ready'")
+
+    desired = spec.get("replicas")
+    if desired is None:
+        desired = 1
+
+    _verify_owned_statefulset(
+        kubectl_bin,
+        namespace,
+        name,
+        desired,
+        stage,
+        seen_workloads,
+        require_updated_revision=True,
+    )
+    return f"Dragonfly/{namespace}/{name} ({desired}/{desired})"
+
+
+def verify_rabbitmq_cluster(
+    kubectl_bin: str,
+    namespace: str,
+    obj: dict[str, Any],
+    seen_workloads: set[tuple[str, str, str]],
+) -> str:
+    meta = obj.get("metadata") or {}
+    spec = obj.get("spec") or {}
+    status = obj.get("status") or {}
+    name = meta.get("name") or "<unknown>"
+    stage = f"rabbitmqcluster:{namespace}/{name}"
+
+    gen = meta.get("generation")
+    obs = status.get("observedGeneration")
+    if isinstance(gen, int) and obs != gen:
+        raise RolloutCheckPending(stage, f"observedGeneration {obs} != generation {gen}")
+
+    desired = spec.get("replicas")
+    if desired is None:
+        desired = 1
+
+    required_conditions = ("ReconcileSuccess", "AllReplicasReady")
+    if desired > 0:
+        required_conditions = ("ReconcileSuccess", "ClusterAvailable", "AllReplicasReady")
+    for cond_type in required_conditions:
+        ok, detail = condition_summary(obj, cond_type)
+        if not ok:
+            raise RolloutCheckPending(stage, detail)
+
+    quorum = (status.get("quorumStatus") or "").strip()
+    if desired > 0 and quorum and quorum != "ok":
+        raise RolloutCheckPending(stage, f"quorumStatus={quorum!r}")
+
+    _verify_owned_statefulset(
+        kubectl_bin,
+        namespace,
+        f"{name}-server",
+        desired,
+        stage,
+        seen_workloads,
+    )
+    return f"RabbitmqCluster/{namespace}/{name} ({desired}/{desired})"
+
+
 def verify_job(namespace: str, obj: dict[str, Any]) -> str:
     meta = obj.get("metadata") or {}
     spec = obj.get("spec") or {}
@@ -752,6 +969,42 @@ def verify_once(
                         stage=f"httproute:{eff_ns}/{res_name}",
                     )
                     verified_children.append(verify_httproute(eff_ns, obj))
+                elif res_kind == "Cluster" and res_group == "postgresql.cnpg.io":
+                    obj = kubectl_get_json(
+                        kubectl_bin,
+                        "cluster.postgresql.cnpg.io",
+                        eff_ns,
+                        res_name,
+                        stage=f"cluster:{eff_ns}/{res_name}",
+                    )
+                    verified_children.append(verify_cnpg_cluster(kubectl_bin, eff_ns, obj))
+                elif res_kind == "Pooler" and res_group == "postgresql.cnpg.io":
+                    obj = kubectl_get_json(
+                        kubectl_bin,
+                        "pooler.postgresql.cnpg.io",
+                        eff_ns,
+                        res_name,
+                        stage=f"pooler:{eff_ns}/{res_name}",
+                    )
+                    verified_children.append(verify_cnpg_pooler(kubectl_bin, eff_ns, obj, seen_workloads))
+                elif res_kind == "Dragonfly" and res_group == "dragonflydb.io":
+                    obj = kubectl_get_json(
+                        kubectl_bin,
+                        "dragonfly.dragonflydb.io",
+                        eff_ns,
+                        res_name,
+                        stage=f"dragonfly:{eff_ns}/{res_name}",
+                    )
+                    verified_children.append(verify_dragonfly(kubectl_bin, eff_ns, obj, seen_workloads))
+                elif res_kind == "RabbitmqCluster" and res_group == "rabbitmq.com":
+                    obj = kubectl_get_json(
+                        kubectl_bin,
+                        "rabbitmqcluster.rabbitmq.com",
+                        eff_ns,
+                        res_name,
+                        stage=f"rabbitmqcluster:{eff_ns}/{res_name}",
+                    )
+                    verified_children.append(verify_rabbitmq_cluster(kubectl_bin, eff_ns, obj, seen_workloads))
 
         ks_results.append({
             "name": target.name,

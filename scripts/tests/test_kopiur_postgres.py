@@ -337,12 +337,11 @@ class ManifestTests(unittest.TestCase):
         with self.assertRaises(AssertionError):
             self.assert_capture_activation("whisparr", policy, schedule, replication)
 
-    def test_radarr_primary_has_proved_online_daily_cadence_and_inactive_history(self):
+    def test_radarr_primary_is_the_only_schedule_with_proved_online_daily_cadence(self):
         directory = REPO / "kubernetes/apps/arrs/radarr/app"
         docs = render_kustomize_docs(directory)
         schedules = {doc["metadata"]["name"]: doc for doc in docs if doc["kind"] == "SnapshotSchedule"}
-        self.assertEqual(set(schedules), {"radarr-daily", "radarr-primary"})
-        self.assertTrue(schedules["radarr-daily"]["spec"]["schedule"]["suspend"])
+        self.assertEqual(set(schedules), {"radarr-primary"})
         primary = schedules["radarr-primary"]["spec"]["schedule"]
         self.assertFalse(primary["suspend"])
         self.assertEqual(primary["cron"], "40 1 * * *")

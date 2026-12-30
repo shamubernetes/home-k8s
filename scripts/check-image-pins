@@ -8,7 +8,8 @@ Usage: scripts/check-image-pins [manifest-or-kustomization ...]
 Checks effective Kubernetes PodSpecs for container images that are not pinned to
 an immutable sha256 digest. Files are read as rendered YAML. Directories are
 rendered with kubectl kustomize. Raw Helm values and disabled chart defaults are
-ignored because they do not create workloads.
+ignored because they do not create workloads. IMAGE_PIN_JOBS bounds concurrent
+renders (default 8).
 USAGE
 }
 
@@ -21,7 +22,7 @@ script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 # shellcheck source=scripts/lib/common.sh
 source "${script_dir}/lib/common.sh"
 
-need kubectl yq
+need kubectl timeout yq
 
 if (( $# == 0 )); then
   set -- kubernetes/apps
@@ -31,9 +32,14 @@ tmpdir=$(mktemp -d)
 trap 'rm -rf "$tmpdir"' EXIT
 status=0
 index=0
+workers=${IMAGE_PIN_JOBS:-8}
+[[ $workers =~ ^[1-9][0-9]*$ ]] || {
+  printf 'IMAGE_PIN_JOBS must be a positive integer: %s\n' "$workers" >&2
+  exit 1
+}
 
 check_manifest() {
-  local manifest=$1 label=$2 image images
+  local manifest=$1 label=$2 image images unpinned=0
   images=$(
     yq -r -N '
       (
@@ -44,19 +50,57 @@ check_manifest() {
       (.initContainers[]?, .containers[]?, .ephemeralContainers[]?) |
       .image // ""
     ' "$manifest"
-  )
+  ) || return 1
   while IFS= read -r image; do
     [[ -n $image && $image != null ]] || continue
     if [[ ! $image =~ @sha256:[[:xdigit:]]{64}$ ]]; then
       printf '%s: workload image is not digest pinned: %s\n' "$label" "$image" >&2
-      status=1
+      unpinned=1
     fi
   done <<< "$images"
+  return "$unpinned"
+}
+
+# Print the kustomizations whose render cannot add a finding: they only list
+# nested kustomizations, which are scanned by themselves, and the namespace.yaml
+# and *ks.yaml files that connect them to Flux. Anything else is rendered, so a
+# leaf that no longer builds still fails.
+list_redundant_kustomizations() {
+  local list=$1 resources="${tmpdir}/resources" needed="${tmpdir}/needed"
+  local kustomization resource target name nested
+  tr '\n' '\0' < "$list" | xargs -0 yq -r -N '
+    select((keys - ["apiVersion", "kind", "resources"]) | length == 0) |
+    .resources[] | filename + "\t" + .
+  ' > "$resources"
+  while IFS=$'\t' read -r kustomization resource; do
+    target="$(dirname "$kustomization")/${resource}"
+    nested=false
+    if [[ $resource != *..* && ! -L $target ]]; then
+      if [[ -f $target && ( $target == *ks.yaml || $target == */namespace.yaml ) ]]; then
+        grep -q image "$target" || [[ $? != 1 ]] || nested=true
+      else
+        for name in kustomization.yaml kustomization.yml Kustomization; do
+          [[ -L ${target}/${name} || ! -f ${target}/${name} ]] || nested=true
+        done
+      fi
+    fi
+    [[ $nested == true ]] || printf '%s\n' "$kustomization"
+  done < "$resources" > "$needed"
+  cut -f1 "$resources" | sort -u | { grep -Fxv -f "$needed" || true; }
+}
+
+check_directory() {
+  local directory=$1 slot=$2 rc=0
+  {
+    bounded_kubectl kustomize "$directory" > "${slot}.yaml" &&
+      check_manifest "${slot}.yaml" "$directory"
+  } 2> "${slot}.log" || rc=$?
+  printf '%s\n' "$rc" > "${slot}.rc"
 }
 
 for input in "$@"; do
   if [[ -f $input ]]; then
-    check_manifest "$input" "$input"
+    check_manifest "$input" "$input" || status=1
     continue
   fi
 
@@ -66,7 +110,6 @@ for input in "$@"; do
     continue
   fi
 
-  found=false
   kustomizations="${tmpdir}/kustomizations-${index}.list"
   if ! find -H "$input" -type f \
     \( -name kustomization.yaml -o -name kustomization.yml -o -name Kustomization \) \
@@ -75,19 +118,27 @@ for input in "$@"; do
     status=1
     continue
   fi
-  while IFS= read -r kustomization; do
-    [[ -n $kustomization ]] || continue
-    found=true
-    rendered="${tmpdir}/render-${index}.yaml"
-    kubectl kustomize "$(dirname "$kustomization")" > "$rendered"
-    check_manifest "$rendered" "$(dirname "$kustomization")"
-    index=$((index + 1))
-  done < "$kustomizations"
-
-  if [[ $found == false ]]; then
+  if [[ ! -s $kustomizations ]]; then
     printf 'no kustomization found under: %s\n' "$input" >&2
     status=1
+    continue
   fi
+  redundant="${tmpdir}/redundant"
+  list_redundant_kustomizations "$kustomizations" > "$redundant"
+  while IFS= read -r kustomization; do
+    if grep -Fxq "$kustomization" "$redundant"; then
+      continue
+    fi
+    wait_for_job_slot "$workers"
+    check_directory "$(dirname "$kustomization")" "${tmpdir}/render-${index}" &
+    index=$((index + 1))
+  done < "$kustomizations"
+done
+wait
+
+for (( slot = 0; slot < index; slot++ )); do
+  cat "${tmpdir}/render-${slot}.log" >&2
+  [[ $(< "${tmpdir}/render-${slot}.rc") == 0 ]] || status=1
 done
 
 exit "$status"

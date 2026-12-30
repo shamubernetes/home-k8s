@@ -2,14 +2,35 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
-# Vendored from https://github.com/cloudnative-pg/plugin-barman-cloud/releases/download/v0.11.0/manifest.yaml
-# Version: v0.11.0 | Upstream SHA-256: fe0df1b3407a85ad0cff23fabf959e75421c0bd5e2c0f10d6b06f32bc30d833e
-- ./manifest-v0.11.0.yaml
+# Vendored from https://github.com/cloudnative-pg/plugin-barman-cloud/releases/download/v0.16.0/manifest.yaml
+# Version: v0.16.0 | Upstream SHA-256: aee614683892dd4b44ff9f7afaca55254f1c28de17abbaa0552bf2e1228f7155
+- ./manifest-v0.16.0.yaml
+- ./pdb.yaml
 # Override namespace to database (where CNPG operator is installed)
 namespace: database
 images:
 - name: ghcr.io/cloudnative-pg/plugin-barman-cloud
   newName: ghcr.io/cloudnative-pg/plugin-barman-cloud
-  newTag: v0.11.0
-  digest: sha256:c2788d1560118926302a21159b4b0452fc133df1a3f957c1b2ed6b41834ee571
-
+  newTag: v0.16.0
+  digest: sha256:6404a416718bd7aad943c67a25a7bb20d0558b43edfeab0bf167f013ca435882
+patches:
+# plugin-barman-cloud >= v0.16.0 serves gRPC on every replica while keeping
+# ObjectStore reconciliation leader-elected; keep Recreate per upstream guidance.
+- target:
+    group: apps
+    version: v1
+    kind: Deployment
+    name: barman-cloud
+  patch: |-
+    - op: replace
+      path: /spec/replicas
+      value: 2
+    - op: add
+      path: /spec/template/spec/topologySpreadConstraints
+      value:
+      - maxSkew: 1
+        topologyKey: kubernetes.io/hostname
+        whenUnsatisfiable: DoNotSchedule
+        labelSelector:
+          matchLabels:
+            app: barman-cloud

@@ -18,8 +18,18 @@ spec:
   uninstall:
     keepHistory: false
   values:
+    global:
+      topologySpreadConstraints:
+      - maxSkew: 1
+        topologyKey: kubernetes.io/hostname
+        whenUnsatisfiable: DoNotSchedule
     installCRDs: true
+    leaderElect: true
+    replicaCount: 2
     priorityClassName: system-cluster-critical
+    podDisruptionBudget:
+      enabled: true
+      minAvailable: 1
     resources:
       requests:
         cpu: 25m
@@ -27,7 +37,11 @@ spec:
       limits:
         memory: 512Mi
     webhook:
+      replicaCount: 2
       priorityClassName: system-cluster-critical
+      podDisruptionBudget:
+        enabled: true
+        minAvailable: 1
       resources:
         requests:
           cpu: 10m
@@ -35,7 +49,11 @@ spec:
         limits:
           memory: 256Mi
     certController:
+      replicaCount: 2
       priorityClassName: system-cluster-critical
+      podDisruptionBudget:
+        enabled: true
+        minAvailable: 1
       resources:
         requests:
           cpu: 10m

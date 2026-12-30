@@ -31,6 +31,26 @@ spec:
             envFrom:
             - secretRef:
                 name: profilarr-secret
+            probes:
+              liveness: &probes
+                enabled: true
+                custom: true
+                spec:
+                  httpGet: &healthCheck
+                    path: /api/v1/health
+                    port: &port 6868
+                  periodSeconds: 10
+                  timeoutSeconds: 5
+                  failureThreshold: 5
+              readiness: *probes
+              startup:
+                enabled: true
+                custom: true
+                spec:
+                  httpGet: *healthCheck
+                  periodSeconds: 5
+                  timeoutSeconds: 5
+                  failureThreshold: 60
             resources:
               requests:
                 cpu: 15m
@@ -57,7 +77,7 @@ spec:
         controller: *app
         ports:
           http:
-            port: 6868
+            port: *port
     persistence:
       config:
         existingClaim: *app

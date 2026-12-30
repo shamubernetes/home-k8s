@@ -7,7 +7,6 @@ resources:
 - ./externalsecret.yaml
 - ./primary-pvc.yaml
 - ./priorityclass.yaml
-- ./poddisruptionbudget.yaml
 - ./pvc.yaml
 - ./networkattachmentdefinition.yaml
 - ./helmrelease.yaml

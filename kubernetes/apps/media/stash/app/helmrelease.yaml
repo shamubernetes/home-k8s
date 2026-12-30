@@ -44,6 +44,15 @@ spec:
                     path: /healthz
                     port: *port
               readiness: *probe
+              startup:
+                enabled: true
+                custom: true
+                spec:
+                  httpGet:
+                    path: /healthz
+                    port: *port
+                  periodSeconds: 5
+                  failureThreshold: 60
             securityContext:
               allowPrivilegeEscalation: false
               readOnlyRootFilesystem: true
@@ -76,6 +85,9 @@ spec:
       cache:
         type: emptyDir
         sizeLimit: 2Gi
+      tmp:
+        type: emptyDir
+        sizeLimit: 1Gi
       config:
         existingClaim: *app
       data:

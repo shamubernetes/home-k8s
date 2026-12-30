@@ -27,6 +27,26 @@ spec:
               UV_CACHE_DIR: /tmp/uv-cache
               XDG_CACHE_HOME: /tmp/.cache
               PYTHONDONTWRITEBYTECODE: "1"
+            probes:
+              liveness: &probes
+                enabled: true
+                custom: true
+                spec:
+                  httpGet: &healthCheck
+                    path: /health
+                    port: &port 5690
+                  periodSeconds: 10
+                  timeoutSeconds: 5
+                  failureThreshold: 5
+              readiness: *probes
+              startup:
+                enabled: true
+                custom: true
+                spec:
+                  httpGet: *healthCheck
+                  periodSeconds: 5
+                  timeoutSeconds: 5
+                  failureThreshold: 60
             securityContext:
               allowPrivilegeEscalation: false
               readOnlyRootFilesystem: true
@@ -54,7 +74,7 @@ spec:
         controller: *app
         ports:
           http:
-            port: 5690
+            port: *port
     persistence:
       config:
         existingClaim: *app

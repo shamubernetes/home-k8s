@@ -42,7 +42,7 @@ spec:
                     httpHeaders:
                     - name: Host
                       value: tube.${HOME_DOMAIN}
-                  initialDelaySeconds: 60
+                  initialDelaySeconds: 0
                   periodSeconds: 30
                   timeoutSeconds: 10
                   failureThreshold: 5

@@ -2450,7 +2450,7 @@ spec:
         - --health-probe-bind-address=:8081
         command:
         - /manager
-        image: ghcr.io/rabbitmq/messaging-topology-operator:1.19.3@sha256:f25d18710bceafc71e48da68a3712d7ca3377d4bf4ee04ba67fc5c2b8422f796
+        image: ghcr.io/rabbitmq/messaging-topology-operator:1.20.6@sha256:81a514ceff7eb4cf02cd7aacacdfcde7585599e646814db6676e7316e88c8b31
         livenessProbe:
           httpGet:
             path: /healthz

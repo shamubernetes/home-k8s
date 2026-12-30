@@ -2,7 +2,7 @@ apiVersion: v1alpha1
 kind: RegistryAuthConfig
 name: ghcr.io
 username: ENC[AES256_GCM,data:CnpY5vjdHRIvtt8=,iv:NfqfKCpLI67FRxq04+jAmtujxeecKDgu08Av2hFhlHk=,tag:FMEhAa1bCTyPjumyZvFc0w==,type:str]
-password: ENC[AES256_GCM,data:2Sh7+5wetU+/BxT93R6hXEZJQGj6pgXANniEuX8rWkMOfbyvWH9FDQ==,iv:54JtJiE7rxIe3npuBX5LkV1hDiScM8EiOApDKYF3G2M=,tag:kDljldk3Zed4ajSuPQcbIw==,type:str]
+password: ENC[AES256_GCM,data:7Ml4KYC0w9usqjTYxKVSxb7YkNLAV9JXK0ino6256bGSryKLhzIWoQ==,iv:yju9NxU8XbScCNTASovVIQtD24Q0uwOzKFx2xAr6Uss=,tag:Y2k0s0bKhhUFCKkRE4sj4w==,type:str]
 sops:
     age:
         - enc: |
@@ -15,6 +15,6 @@ sops:
             -----END AGE ENCRYPTED FILE-----
           recipient: age1tk7tw0625mspavxe8lvv348p58ydqw6r04sxcjq76m98nan2lsnq3dhvxd
     encrypted_regex: ^(username|password)$
-    lastmodified: "2026-07-29T02:12:51Z"
-    mac: ENC[AES256_GCM,data:iWqa+vKfwjVyVqQ1exacbAy5sdMLDwuB99WIU8ST2kSK5BPH8GULO8uCgRpN0pkEEQKTKZo0fZWVJLuxX6CI+1pkUmWiTAux5tg256G7ruJkZJmm1KAtuHgZptZP44938+BtlS09KTomlw4Hv4L31z46W24pWqBMNTnC/QzIqTM=,iv:HAVgvXPQKY4KUazXRe3D+IHDQLk3fqSiXlC7ueSFoaQ=,tag:rT1ngwA5v9Mpq2YlV4svIw==,type:str]
+    lastmodified: "2026-12-30T17:03:07Z"
+    mac: ENC[AES256_GCM,data:O51CG0MgmiYPvk5LZjiCYQyH9C1fSit/s0CgRq+MbDXXHux2hbqLc79Ae1tihhu1ujjy2NhgAhAOUvUCU05w+LFC0/xwgJo7RaHJ2oM7noWQuo6urUgc+80YaeKOmCoB8krLlrqfbeisN7ehIp+Huf0WasBAV0u3AKxxbtlooUA=,iv:pbmMmapHJ3y5iadNQ7xUFb9Rccj6/KPwXvmc6p/kfSY=,tag:84wCKrKsKtQUB7vdAPmfSw==,type:str]
     version: 3.13.1

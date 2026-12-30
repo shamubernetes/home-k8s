@@ -4,17 +4,9 @@ kind: HelmRelease
 metadata:
   name: smtp-relay
 spec:
-  interval: 1h
   chartRef:
     kind: OCIRepository
     name: smtp-relay
-  install:
-    remediation:
-      retries: -1
-  upgrade:
-    cleanupOnFail: true
-    remediation:
-      retries: 3
   values:
     controllers:
       smtp-relay:

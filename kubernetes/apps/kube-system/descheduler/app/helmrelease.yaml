@@ -4,17 +4,9 @@ kind: HelmRelease
 metadata:
   name: descheduler
 spec:
-  interval: 10m
   chartRef:
     kind: OCIRepository
     name: descheduler
-  install:
-    remediation:
-      retries: 3
-  upgrade:
-    cleanupOnFail: true
-    remediation:
-      retries: 3
   values:
     image:
       repository: registry.k8s.io/descheduler/descheduler

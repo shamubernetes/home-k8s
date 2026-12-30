@@ -4,17 +4,9 @@ kind: HelmRelease
 metadata:
   name: cilium
 spec:
-  interval: 10m
   chartRef:
     kind: OCIRepository
     name: cilium
-  install:
-    remediation:
-      retries: 3
-  upgrade:
-    cleanupOnFail: true
-    remediation:
-      retries: 3
   valuesFrom:
   - kind: ConfigMap
     name: cilium-helm-values

@@ -4,18 +4,10 @@ kind: HelmRelease
 metadata:
   name: &app etcd-defrag
 spec:
-  interval: 10m
   chartRef:
     kind: OCIRepository
     name: etcd-defrag
   maxHistory: 2
-  install:
-    remediation:
-      retries: 3
-  upgrade:
-    cleanupOnFail: true
-    remediation:
-      retries: 3
   uninstall:
     keepHistory: false
   values:

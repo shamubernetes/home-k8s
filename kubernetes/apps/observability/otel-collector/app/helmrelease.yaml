@@ -4,6 +4,8 @@ kind: HelmRelease
 metadata:
   name: otel-collector
 spec:
+  # HTTP HelmRepository exception (AGENTS.md OCI Helm Chart Sources policy):
+  # upstream open-telemetry/opentelemetry-helm-charts does not publish public OCI chart packages.
   chart:
     spec:
       chart: opentelemetry-collector

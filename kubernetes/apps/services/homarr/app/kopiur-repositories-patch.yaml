@@ -4,7 +4,13 @@ kind: Repository
 metadata:
   name: ${APP}-nas-smb
 spec:
+  # Retired archive. Suspend also holds restores: set it to false before recovering.
+  suspend: true
+  health:
+    probe:
+      enabled: false
   maintenance:
+    enabled: false
     schedule:
       quick:
         cron: 30 */6 * * *
@@ -23,7 +29,13 @@ kind: Repository
 metadata:
   name: ${APP}-r2
 spec:
+  # Retired archive. Suspend also holds restores: set it to false before recovering.
+  suspend: true
+  health:
+    probe:
+      enabled: false
   maintenance:
+    enabled: false
     schedule:
       quick:
         cron: 45 */6 * * *

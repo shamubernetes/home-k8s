@@ -306,6 +306,23 @@ class CadenceTests(unittest.TestCase):
         self.assertIsNotNone(deep_match, deep_capacity)
         self.assertGreaterEqual(int(deep_match[1]), int(capture_match[1]))
 
+    def test_homarr_retirement_holds_kopiur_work(self):
+        app = ROOT / 'kubernetes/apps/services/homarr'
+        docs = render_kustomize_docs(app / 'app', ks_path=app / 'ks.yaml')
+        specs = {(d['kind'], d['metadata']['name']): d['spec'] for d in docs if 'spec' in d}
+        held = {('Repository', 'homarr-nas-smb'), ('Repository', 'homarr-r2')}
+        for key in sorted(held):
+            with self.subTest(repo=key[1]):
+                self.assertIs(specs[key].get('suspend'), True)
+                self.assertIs(specs[key]['health']['probe']['enabled'], False)
+                self.assertIs(specs[key]['maintenance']['enabled'], False)
+        self.assertNotIn('verification', specs['SnapshotPolicy', 'homarr'])
+        # Kopiur reports a suspended Repository, and a policy on one, as Ready=False,
+        # so a Flux health check on either would never pass.
+        flux, = load_yaml_docs(app / 'ks.yaml')
+        checked = {(c['kind'], c['name']) for c in flux['spec']['healthChecks']}
+        self.assertEqual(checked & (held | {('SnapshotPolicy', 'homarr')}), set())
+
     def test_active_backup_schedules_are_staggered_with_jitter(self):
         active_jobs = []
         missing_or_zero_jitter = []

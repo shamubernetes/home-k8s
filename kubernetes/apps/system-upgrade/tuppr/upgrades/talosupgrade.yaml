@@ -29,7 +29,8 @@ spec:
       (object.metadata.name.endsWith('-discovery') &&
        has(object.metadata.ownerReferences) &&
        object.metadata.ownerReferences.exists(o, o.kind in ['Repository', 'ClusterRepository']) &&
-       object.spec.template.spec.volumes.all(v, !has(v.persistentVolumeClaim) && !has(v.hostPath)))
+       (!has(object.spec.template.spec.volumes) ||
+        object.spec.template.spec.volumes.all(v, !has(v.persistentVolumeClaim) && !has(v.hostPath))))
   - apiVersion: apps/v1
     kind: StatefulSet
     name: alertmanager-kube-prometheus-stack

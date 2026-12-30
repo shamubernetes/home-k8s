@@ -9,11 +9,12 @@ import shlex
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
-from lib.test_helpers import REPO_ROOT, clean_subprocess_env, isolated_bin_dir, write_executable
+from lib.test_helpers import REPO_ROOT, clean_subprocess_env, isolated_bin_dir, load_yaml, write_executable
 
 
 class DeploymentToolingTest(unittest.TestCase):
@@ -1667,59 +1668,182 @@ with Path(os.environ["FAKE_KUBECTL_LOG"]).open("a") as stream:
                 token_thread.join(timeout=5)
                 registry_thread.join(timeout=5)
 
-    def test_plex_check_passes_tautulli_api_key_via_curl_stdin(self) -> None:
+    def _run_plex_check(
+        self,
+        *,
+        hour: str = "12",
+        tautulli_stdout: str = '{"response":{"result":"success","data":{"stream_count":"0"}}}',
+        tautulli_exit: int = 0,
+        api_key: str | None = "super-secret-tautulli-key",
+    ) -> tuple[subprocess.CompletedProcess[str], list[dict[str, object]]]:
         script_path = self.repo / "kubernetes/apps/observability/kuberhealthy/checks/scripts/plex-check.sh"
         rendered = script_path.read_text(encoding="utf-8").replace("$$", "$")
-        secret_key = "super-secret-tautulli-key"
 
         with tempfile.TemporaryDirectory() as raw:
             temp = Path(raw)
             rendered_script = temp / "plex-check.sh"
             rendered_script.write_text(rendered, encoding="utf-8")
-            bin_dir = temp / "bin"
-            bin_dir.mkdir()
+            bin_dir = isolated_bin_dir(temp / "bin", ["awk", "grep"])
             curl_log = temp / "curl.jsonl"
-            write_executable(bin_dir / "date", "#!/bin/sh\nprintf '12\\n'\n")
+            write_executable(bin_dir / "date", f"#!/bin/sh\nprintf '{hour}\\n'\n")
             write_executable(
                 bin_dir / "curl",
-                """#!/usr/bin/env python3
+                f"""#!{sys.executable}
 import json, os, sys
 from pathlib import Path
+
 args = sys.argv[1:]
 stdin_data = sys.stdin.read() if "-K" in args else ""
 with Path(os.environ["FAKE_CURL_LOG"]).open("a", encoding="utf-8") as stream:
-    stream.write(json.dumps({"argv": args, "stdin": stdin_data}) + "\\n")
+    stream.write(json.dumps({{"argv": args, "stdin": stdin_data}}) + "\\n")
 if "-X" in args and "POST" in args:
     print("ok")
-else:
-    print('{"response":{"data":{"stream_count": "0"}}}')
+    sys.exit(0)
+sys.stdout.write(os.environ["FAKE_TAUTULLI_STDOUT"])
+sys.exit(int(os.environ["FAKE_TAUTULLI_EXIT"]))
 """,
             )
+            extra_env = {
+                "FAKE_CURL_LOG": str(curl_log),
+                "FAKE_TAUTULLI_STDOUT": tautulli_stdout,
+                "FAKE_TAUTULLI_EXIT": str(tautulli_exit),
+                "KH_REPORTING_URL": "http://kh.local/report",
+            }
+            if api_key is not None:
+                extra_env["TAUTULLI_API_KEY"] = api_key
             result = subprocess.run(
                 ["/bin/sh", str(rendered_script)],
                 cwd=temp,
-                env=clean_subprocess_env(
-                    bin_dir,
-                    {
-                        "FAKE_CURL_LOG": str(curl_log),
-                        "KH_REPORTING_URL": "http://kh.local/report",
-                        "TAUTULLI_API_KEY": secret_key,
-                    },
-                ),
+                env=clean_subprocess_env(bin_dir, extra_env, isolate_path=True),
                 text=True,
                 capture_output=True,
             )
+            calls = (
+                [json.loads(line) for line in curl_log.read_text(encoding="utf-8").splitlines()]
+                if curl_log.exists()
+                else []
+            )
+            return result, calls
+
+    @staticmethod
+    def _parse_kuberhealthy_report(call: dict[str, object]) -> dict[str, object]:
+        argv = call["argv"]
+        assert isinstance(argv, list)
+        idx = argv.index("-d")
+        return json.loads(str(argv[idx + 1]))
+
+    def test_plex_check_passes_tautulli_api_key_via_curl_stdin(self) -> None:
+        secret_key = "super-secret-tautulli-key"
+        result, calls = self._run_plex_check(
+            tautulli_stdout='{"response":{"data":{"stream_count": "0"}}}',
+            api_key=secret_key,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(calls), 2, calls)
+        tautulli_call, report_call = calls
+        self.assertIn("-K", tautulli_call["argv"])
+        self.assertIn("-", tautulli_call["argv"])
+        self.assertNotIn(secret_key, " ".join(tautulli_call["argv"]))
+        self.assertIn(secret_key, tautulli_call["stdin"])
+        self.assertIn("http://tautulli.observability.svc.cluster.local/api/v2", tautulli_call["stdin"])
+        self.assertIn("cmd=get_activity", tautulli_call["stdin"])
+        self.assertEqual(self._parse_kuberhealthy_report(report_call), {"Errors": [], "OK": True})
+
+    def test_plex_check_fails_closed_on_tautulli_errors_and_active_streams(self) -> None:
+        ok_cases = [
+            ("string-zero", '{"response":{"result":"success","data":{"stream_count":"0","sessions":[]}}}'),
+            ("int-zero", '{"response":{"result":"success","data":{"stream_count":0,"sessions":[]}}}'),
+            (
+                "nested-session-noise-with-zero",
+                '{"response":{"result":"success","data":{"sessions":[{"title":"Caf\\u00e9","note":"\\"stream_count\\": \\"9\\""}],"stream_count":"0"}}}',
+            ),
+        ]
+        for label, body in ok_cases:
+            with self.subTest(case=label):
+                result, calls = self._run_plex_check(tautulli_stdout=body)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(len(calls), 2, calls)
+                self.assertEqual(self._parse_kuberhealthy_report(calls[1]), {"Errors": [], "OK": True})
+
+        fail_cases = [
+            ("active-stream-string", '{"response":{"result":"success","data":{"stream_count":"2"}}}', 0),
+            ("active-stream-int", '{"response":{"result":"success","data":{"stream_count":1}}}', 0),
+            ("http-500-curl-22", "", 22),
+            ("network-timeout-curl-28", "", 28),
+            ("empty-body", "", 0),
+            ("html-error-page", "<html><body>502 Bad Gateway</body></html>", 0),
+            ("truncated-json", '{"response":{"result":"success","data":{"stream_count":"0"}', 0),
+            ("trailing-garbage", '{"response":{"result":"success","data":{"stream_count":"0"}}}junk', 0),
+            ("tautulli-api-error", '{"response":{"result":"error","message":"Invalid apikey","data":{}}}', 0),
+            ("missing-stream-count", '{"response":{"result":"success","data":{"sessions":[]}}}', 0),
+            (
+                "nested-fake-zero-without-real-stream-count",
+                '{"response":{"result":"success","data":{"sessions":[{"note":"\\"stream_count\\": \\"0\\""}]}}}',
+                0,
+            ),
+            ("top-level-stream-count-only", '{"stream_count":"0"}', 0),
+            ("non-numeric-stream-count", '{"response":{"result":"success","data":{"stream_count":"abc"}}}', 0),
+            ("null-stream-count", '{"response":{"result":"success","data":{"stream_count":null}}}', 0),
+        ]
+        for label, body, exit_code in fail_cases:
+            with self.subTest(case=label):
+                result, calls = self._run_plex_check(tautulli_stdout=body, tautulli_exit=exit_code)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(len(calls), 2, calls)
+                report = self._parse_kuberhealthy_report(calls[1])
+                self.assertFalse(report["OK"], f"{label} must fail closed, got {report}")
+                self.assertTrue(report["Errors"], f"{label} must report a non-empty error list")
+
+        with self.subTest(case="missing-api-key"):
+            result, calls = self._run_plex_check(api_key="")
             self.assertEqual(result.returncode, 0, result.stderr)
-            calls = [json.loads(line) for line in curl_log.read_text(encoding="utf-8").splitlines()]
-            self.assertEqual(len(calls), 2, calls)
-            tautulli_call, report_call = calls
-            self.assertIn("-K", tautulli_call["argv"])
-            self.assertIn("-", tautulli_call["argv"])
-            self.assertNotIn(secret_key, " ".join(tautulli_call["argv"]))
-            self.assertIn(secret_key, tautulli_call["stdin"])
-            self.assertIn("http://tautulli.observability.svc.cluster.local/api/v2", tautulli_call["stdin"])
-            self.assertIn("cmd=get_activity", tautulli_call["stdin"])
-            self.assertIn('"OK":true', " ".join(report_call["argv"]))
+            self.assertEqual(len(calls), 1, calls)
+            report = self._parse_kuberhealthy_report(calls[0])
+            self.assertFalse(report["OK"])
+            self.assertTrue(report["Errors"])
+
+        with self.subTest(case="maintenance-window-bypasses-tautulli"):
+            result, calls = self._run_plex_check(hour="05", tautulli_exit=22)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(len(calls), 1, calls)
+            self.assertEqual(self._parse_kuberhealthy_report(calls[0]), {"Errors": [], "OK": True})
+
+    def test_renovate_helmrelease_enables_all_container_probes(self) -> None:
+        hr = load_yaml(self.repo / "kubernetes/apps/renovate/renovate/app/helmrelease.yaml")
+        probes = hr["spec"]["values"]["controllers"]["renovate"]["containers"]["app"]["probes"]
+        for name in ("liveness", "readiness", "startup"):
+            with self.subTest(probe=name):
+                self.assertIs(probes[name].get("enabled"), True, f"renovate {name} probe must set enabled: true")
+                self.assertEqual(probes[name].get("type"), "HTTP")
+                self.assertEqual(probes[name].get("path"), "/health")
+
+    def test_tuppr_upgrade_healthchecks_guard_volumes_and_align_gates(self) -> None:
+        for filename in ("talosupgrade.yaml", "kubernetesupgrade.yaml"):
+            doc = load_yaml(self.repo / "kubernetes/apps/system-upgrade/tuppr/upgrades" / filename)
+            checks = doc["spec"]["healthChecks"]
+
+            job_checks = [c for c in checks if c.get("kind") == "Job"]
+            self.assertEqual(len(job_checks), 1, f"{filename} must define one Kopiur Job healthCheck")
+            job_expr = " ".join(str(job_checks[0]["expr"]).split())
+            with self.subTest(file=filename, check="job-cel"):
+                self.assertIn("!has(status.active) || status.active == 0", job_expr)
+                self.assertIn("has(object.spec.suspend) && object.spec.suspend", job_expr)
+                self.assertIn("object.metadata.ownerReferences.exists(", job_expr)
+                self.assertIn("!has(object.spec.template.spec.volumes) || object.spec.template.spec.volumes.all(", job_expr)
+                self.assertIn("!has(v.persistentVolumeClaim) && !has(v.hostPath)", job_expr)
+
+            sts_checks = [
+                c for c in checks
+                if c.get("kind") == "StatefulSet"
+                and c.get("name") == "alertmanager-kube-prometheus-stack"
+                and c.get("namespace") == "observability"
+            ]
+            with self.subTest(file=filename, check="alertmanager-ha"):
+                self.assertEqual(len(sts_checks), 1, f"{filename} must check alertmanager-kube-prometheus-stack HA")
+                sts_expr = " ".join(str(sts_checks[0]["expr"]).split())
+                self.assertIn("status.readyReplicas >= 2", sts_expr)
+                self.assertIn("status.observedGeneration == object.metadata.generation", sts_expr)
+                self.assertIn("status.currentRevision == status.updateRevision", sts_expr)
 
     def test_meta_flux_diff_uses_random_github_output_delimiter(self) -> None:
         workflow_path = self.repo / ".github/workflows/meta-flux-diff.yaml"

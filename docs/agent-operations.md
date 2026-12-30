@@ -118,10 +118,10 @@ live verification and maintenance closure succeed.
        report `Ready=True` at current `observedGeneration` and a
        `lastAppliedRevision` matching `<merge-sha>` (or a proven Git descendant).
      - Every `ExternalSecret`, `OCIRepository`, `HelmRelease`, `HTTPRoute`,
-       `Deployment`, `StatefulSet`, `DaemonSet`, and `Job` in the Kustomization
-       inventory (and Helm-managed workloads) converged cleanly with no
-       `CrashLoopBackOff`, `ImagePullBackOff`, `ErrImagePull`, or container
-       config errors.
+       `Deployment`, `StatefulSet`, `DaemonSet`, `Job`, CNPG `Cluster`/`Pooler`,
+       `Dragonfly`, and `RabbitmqCluster` in the Kustomization inventory (and
+       Helm-managed workloads) converged cleanly with no `CrashLoopBackOff`,
+       `ImagePullBackOff`, `ErrImagePull`, or container config errors.
      - Renews the owned silence automatically if 10 minutes or less remain while
        convergence continues.
    - Closes the silence via `scripts/cluster-maintenance end --id <silence-id>`,

@@ -1291,6 +1291,382 @@ raise SystemExit(2)
             self.assertIn("Job failed: BackoffLimitExceeded", result.stderr)
             self.assertFalse(any("events" in call for call in calls))
 
+    def _run_operator_fixture(
+        self,
+        *,
+        inventory_entries: list[dict],
+        resources: dict[tuple[str, str], dict],
+        pods_by_selector: dict[str, list[dict]] | None = None,
+        timeout: int = 1,
+    ) -> subprocess.CompletedProcess[str]:
+        with tempfile.TemporaryDirectory() as raw:
+            temp = _make_app_repo(Path(raw))
+            bin_dir = temp / "bin"
+            bin_dir.mkdir()
+            sha = "5" * 40
+            fixture_path = temp / "fixture.json"
+            fixture_path.write_text(
+                json.dumps({
+                    "sha": sha,
+                    "entries": inventory_entries,
+                    "resources": {f"{kind}:{name}": obj for (kind, name), obj in resources.items()},
+                    "podsBySelector": pods_by_selector or {},
+                }),
+                encoding="utf-8",
+            )
+            write_executable(
+                bin_dir / "kubectl",
+                """#!/usr/bin/env python3
+import json, os, sys
+from pathlib import Path
+
+fixture = json.loads(Path(os.environ["FAKE_FIXTURE"]).read_text(encoding="utf-8"))
+args = sys.argv[1:]
+sha = fixture["sha"]
+
+def out(obj):
+    print(json.dumps(obj))
+    raise SystemExit(0)
+
+if "gitrepository.source.toolkit.fluxcd.io" in args:
+    out({
+        "metadata": {"name": "home-kubernetes", "generation": 1},
+        "status": {
+            "observedGeneration": 1,
+            "artifact": {"revision": f"main@sha1:{sha}"},
+            "conditions": [{"type": "Ready", "status": "True", "observedGeneration": 1}],
+        },
+    })
+
+if "kustomization.kustomize.toolkit.fluxcd.io" in args:
+    out({
+        "metadata": {"name": "demo", "generation": 1},
+        "spec": {"targetNamespace": "database"},
+        "status": {
+            "observedGeneration": 1,
+            "lastAppliedRevision": f"main@sha1:{sha}",
+            "conditions": [{"type": "Ready", "status": "True", "observedGeneration": 1}],
+            "inventory": {"entries": fixture["entries"]},
+        },
+    })
+
+get_idx = args.index("get")
+kind = args[get_idx + 1]
+if kind == "pods":
+    sel_idx = args.index("-l")
+    selector = args[sel_idx + 1]
+    out({"items": fixture["podsBySelector"].get(selector, [])})
+
+name = args[get_idx + 2]
+key = f"{kind}:{name}"
+if key in fixture["resources"]:
+    out(fixture["resources"][key])
+
+print(f"not found: {key}", file=sys.stderr)
+raise SystemExit(1)
+""",
+            )
+            return subprocess.run(
+                [
+                    str(VERIFY_SCRIPT),
+                    "--commit",
+                    sha,
+                    "--changed-file",
+                    "kubernetes/apps/tools/demo/ks.yaml",
+                    "--interval",
+                    "1",
+                    "--timeout",
+                    str(timeout),
+                    "--json",
+                ],
+                cwd=temp,
+                env=clean_subprocess_env(bin_dir, {"FAKE_FIXTURE": str(fixture_path)}),
+                text=True,
+                capture_output=True,
+            )
+
+    @staticmethod
+    def _ready_operator_resources() -> tuple[list[dict], dict[tuple[str, str], dict], dict[str, list[dict]]]:
+        entries = [
+            {"id": "database_postgres17_postgresql.cnpg.io_Cluster"},
+            {"id": "database_postgres17-pooler_postgresql.cnpg.io_Pooler"},
+            {"id": "database_dragonfly_dragonflydb.io_Dragonfly"},
+            {"id": "database_rabbitmq_rabbitmq.com_RabbitmqCluster"},
+        ]
+        resources = {
+            ("cluster.postgresql.cnpg.io", "postgres17"): {
+                "metadata": {"name": "postgres17", "generation": 5},
+                "spec": {"instances": 2},
+                "status": {
+                    "phase": "Cluster in healthy state",
+                    "instances": 2,
+                    "readyInstances": 2,
+                    "currentPrimary": "postgres17-2",
+                    "targetPrimary": "postgres17-2",
+                    "selector": "cnpg.io/cluster=postgres17,cnpg.io/podRole=instance",
+                    "conditions": [
+                        {
+                            "type": "Ready",
+                            "status": "True",
+                            "observedGeneration": 5,
+                            "reason": "ClusterIsReady",
+                            "message": "Cluster is Ready",
+                        }
+                    ],
+                },
+            },
+            ("pooler.postgresql.cnpg.io", "postgres17-pooler"): {
+                "metadata": {"name": "postgres17-pooler", "generation": 2},
+                "spec": {
+                    "instances": 2,
+                    "template": {
+                        "spec": {
+                            "containers": [
+                                {
+                                    "name": "pgbouncer",
+                                    "resources": {
+                                        "requests": {"cpu": "50m", "memory": "64Mi"},
+                                        "limits": {"memory": "128Mi"},
+                                    },
+                                }
+                            ]
+                        }
+                    },
+                },
+                "status": {
+                    "phase": "active",
+                    "instances": 2,
+                    "image": "ghcr.io/cloudnative-pg/pgbouncer:1.26.1",
+                },
+            },
+            ("deployment", "postgres17-pooler"): {
+                "metadata": {"name": "postgres17-pooler", "generation": 7},
+                "spec": {
+                    "replicas": 2,
+                    "selector": {"matchLabels": {"cnpg.io/poolerName": "postgres17-pooler"}},
+                    "template": {
+                        "spec": {
+                            "containers": [
+                                {
+                                    "name": "pgbouncer",
+                                    "image": "ghcr.io/cloudnative-pg/pgbouncer:1.26.1",
+                                    "resources": {
+                                        "requests": {"cpu": "50m", "memory": "64Mi"},
+                                        "limits": {"memory": "128Mi"},
+                                    },
+                                }
+                            ]
+                        }
+                    },
+                },
+                "status": {
+                    "observedGeneration": 7,
+                    "updatedReplicas": 2,
+                    "readyReplicas": 2,
+                    "availableReplicas": 2,
+                },
+            },
+            ("dragonfly.dragonflydb.io", "dragonfly"): {
+                "metadata": {"name": "dragonfly", "generation": 22},
+                "spec": {
+                    "replicas": 3,
+                    "image": "ghcr.io/dragonflydb/dragonfly:v2.2.1@sha256:aaa",
+                    "args": ["--proactor_threads=2"],
+                    "env": [{"name": "MAX_MEMORY", "value": "512"}],
+                    "resources": {
+                        "requests": {"cpu": "250m", "memory": "512Mi"},
+                        "limits": {"memory": "1Gi"},
+                    },
+                },
+                "status": {"phase": "Ready"},
+            },
+            ("statefulset", "dragonfly"): {
+                "metadata": {"name": "dragonfly", "generation": 96},
+                "spec": {
+                    "replicas": 3,
+                    "updateStrategy": {"type": "OnDelete"},
+                    "selector": {"matchLabels": {"app": "dragonfly"}},
+                    "template": {
+                        "spec": {
+                            "containers": [
+                                {
+                                    "name": "dragonfly",
+                                    "image": "ghcr.io/dragonflydb/dragonfly:v2.2.1@sha256:aaa",
+                                    "args": ["--alsologtostderr", "--proactor_threads=2"],
+                                    "env": [
+                                        {"name": "MAX_MEMORY", "value": "512"},
+                                        {"name": "HEALTHCHECK_PORT", "value": "9999"},
+                                    ],
+                                    "resources": {
+                                        "requests": {"cpu": "250m", "memory": "512Mi"},
+                                        "limits": {"memory": "1024Mi"},
+                                    },
+                                }
+                            ]
+                        }
+                    },
+                },
+                "status": {
+                    "observedGeneration": 96,
+                    "readyReplicas": 3,
+                    "updatedReplicas": 3,
+                    "currentRevision": "dragonfly-rev1",
+                    "updateRevision": "dragonfly-rev1",
+                },
+            },
+            ("rabbitmqcluster.rabbitmq.com", "rabbitmq"): {
+                "metadata": {"name": "rabbitmq", "generation": 5},
+                "spec": {"replicas": 1},
+                "status": {
+                    "observedGeneration": 5,
+                    "quorumStatus": "ok",
+                    "conditions": [
+                        {"type": "ReconcileSuccess", "status": "True", "reason": "Success"},
+                        {"type": "ClusterAvailable", "status": "True", "reason": "AtLeastOneEndpointAvailable"},
+                        {"type": "AllReplicasReady", "status": "True", "reason": "AllPodsAreReady"},
+                    ],
+                },
+            },
+            ("statefulset", "rabbitmq-server"): {
+                "metadata": {"name": "rabbitmq-server", "generation": 8},
+                "spec": {
+                    "replicas": 1,
+                    "updateStrategy": {"type": "RollingUpdate"},
+                    "selector": {"matchLabels": {"app.kubernetes.io/name": "rabbitmq"}},
+                },
+                "status": {
+                    "observedGeneration": 8,
+                    "readyReplicas": 1,
+                    "currentRevision": "rabbitmq-server-rev1",
+                    "updateRevision": "rabbitmq-server-rev1",
+                },
+            },
+        }
+        healthy_pod = lambda name: {
+            "metadata": {"name": name},
+            "status": {
+                "phase": "Running",
+                "containerStatuses": [{"name": "main", "ready": True, "state": {"running": {}}}],
+            },
+        }
+        pods = {
+            "cnpg.io/cluster=postgres17,cnpg.io/podRole=instance": [
+                healthy_pod("postgres17-1"),
+                healthy_pod("postgres17-2"),
+            ],
+            "cnpg.io/poolerName=postgres17-pooler": [
+                healthy_pod("postgres17-pooler-0"),
+                healthy_pod("postgres17-pooler-1"),
+            ],
+            "app=dragonfly": [
+                healthy_pod("dragonfly-0"),
+                healthy_pod("dragonfly-1"),
+                healthy_pod("dragonfly-2"),
+            ],
+            "app.kubernetes.io/name=rabbitmq": [healthy_pod("rabbitmq-server-0")],
+        }
+        return entries, resources, pods
+
+    def test_verifies_ready_cnpg_dragonfly_and_rabbitmq_resources(self) -> None:
+        entries, resources, pods = self._ready_operator_resources()
+        result = self._run_operator_fixture(
+            inventory_entries=entries,
+            resources=resources,
+            pods_by_selector=pods,
+            timeout=5,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        payload = json.loads(result.stdout)
+        verified = payload["kustomizations"][0]["verifiedResources"]
+        self.assertIn("Cluster/database/postgres17 (2/2, primary=postgres17-2)", verified)
+        self.assertIn("Pooler/database/postgres17-pooler (2/2)", verified)
+        self.assertIn("Dragonfly/database/dragonfly (3/3)", verified)
+        self.assertIn("RabbitmqCluster/database/rabbitmq (1/1)", verified)
+
+    def test_fails_when_cnpg_dragonfly_or_rabbitmq_resources_are_not_ready(self) -> None:
+        def mutate_cluster_restarting(res: dict) -> None:
+            st = res[("cluster.postgresql.cnpg.io", "postgres17")]["status"]
+            st["phase"] = "Setting up primary"
+            st["conditions"][0].update({"status": "False", "reason": "ClusterIsNotReady", "message": "Restarting"})
+
+        def mutate_cluster_short_instances(res: dict) -> None:
+            res[("cluster.postgresql.cnpg.io", "postgres17")]["status"]["readyInstances"] = 1
+
+        def mutate_cluster_mid_switchover(res: dict) -> None:
+            st = res[("cluster.postgresql.cnpg.io", "postgres17")]["status"]
+            st["currentPrimary"] = "postgres17-1"
+            st["targetPrimary"] = "postgres17-2"
+
+        def mutate_cluster_stale_gen(res: dict) -> None:
+            res[("cluster.postgresql.cnpg.io", "postgres17")]["status"]["conditions"][0]["observedGeneration"] = 4
+
+        def mutate_pooler_not_active(res: dict) -> None:
+            res[("pooler.postgresql.cnpg.io", "postgres17-pooler")]["status"]["phase"] = "setting up"
+
+        def mutate_pooler_deployment_rolling(res: dict) -> None:
+            res[("deployment", "postgres17-pooler")]["status"]["readyReplicas"] = 1
+
+        def mutate_pooler_spec_drift_resources(res: dict) -> None:
+            res[("pooler.postgresql.cnpg.io", "postgres17-pooler")]["spec"]["template"]["spec"]["containers"][0][
+                "resources"
+            ]["limits"]["memory"] = "256Mi"
+
+        def mutate_dragonfly_rolling(res: dict) -> None:
+            st = res[("dragonfly.dragonflydb.io", "dragonfly")]["status"]
+            st["isRollingUpdate"] = True
+            st["phase"] = "configuring-replication"
+
+        def mutate_dragonfly_sts_not_ready(res: dict) -> None:
+            res[("statefulset", "dragonfly")]["status"]["readyReplicas"] = 2
+
+        def mutate_dragonfly_spec_drift_image(res: dict) -> None:
+            res[("dragonfly.dragonflydb.io", "dragonfly")]["spec"]["image"] = (
+                "ghcr.io/dragonflydb/dragonfly:v2.2.2@sha256:bbb"
+            )
+
+        def mutate_dragonfly_spec_drift_resources(res: dict) -> None:
+            res[("dragonfly.dragonflydb.io", "dragonfly")]["spec"]["resources"]["limits"]["memory"] = "2Gi"
+
+        def mutate_rabbitmq_stale_gen(res: dict) -> None:
+            res[("rabbitmqcluster.rabbitmq.com", "rabbitmq")]["status"]["observedGeneration"] = 4
+
+        def mutate_rabbitmq_not_ready(res: dict) -> None:
+            conds = res[("rabbitmqcluster.rabbitmq.com", "rabbitmq")]["status"]["conditions"]
+            for cond in conds:
+                if cond["type"] == "AllReplicasReady":
+                    cond["status"] = "False"
+                    cond["reason"] = "NotAllPodsReady"
+
+        cases = [
+            ("cnpg-cluster-restarting", "database_postgres17_postgresql.cnpg.io_Cluster", mutate_cluster_restarting, "postgres17", "Setting up primary"),
+            ("cnpg-cluster-short-instances", "database_postgres17_postgresql.cnpg.io_Cluster", mutate_cluster_short_instances, "postgres17", "readyInstances 1 != desired 2"),
+            ("cnpg-cluster-mid-switchover", "database_postgres17_postgresql.cnpg.io_Cluster", mutate_cluster_mid_switchover, "postgres17", "currentPrimary 'postgres17-1' != targetPrimary 'postgres17-2'"),
+            ("cnpg-cluster-stale-generation", "database_postgres17_postgresql.cnpg.io_Cluster", mutate_cluster_stale_gen, "postgres17", "observedGeneration 4 != generation 5"),
+            ("cnpg-pooler-not-active", "database_postgres17-pooler_postgresql.cnpg.io_Pooler", mutate_pooler_not_active, "postgres17-pooler", "setting up"),
+            ("cnpg-pooler-deployment-rolling", "database_postgres17-pooler_postgresql.cnpg.io_Pooler", mutate_pooler_deployment_rolling, "postgres17-pooler", "ready=1"),
+            ("cnpg-pooler-spec-drift-resources", "database_postgres17-pooler_postgresql.cnpg.io_Pooler", mutate_pooler_spec_drift_resources, "postgres17-pooler", "resources do not reflect desired spec"),
+            ("dragonfly-rolling", "database_dragonfly_dragonflydb.io_Dragonfly", mutate_dragonfly_rolling, "dragonfly", "isRollingUpdate"),
+            ("dragonfly-sts-not-ready", "database_dragonfly_dragonflydb.io_Dragonfly", mutate_dragonfly_sts_not_ready, "dragonfly", "readyReplicas 2 != desired 3"),
+            ("dragonfly-spec-drift-image", "database_dragonfly_dragonflydb.io_Dragonfly", mutate_dragonfly_spec_drift_image, "dragonfly", "v2.2.2@sha256:bbb"),
+            ("dragonfly-spec-drift-resources", "database_dragonfly_dragonflydb.io_Dragonfly", mutate_dragonfly_spec_drift_resources, "dragonfly", "resources do not reflect desired spec"),
+            ("rabbitmq-stale-generation", "database_rabbitmq_rabbitmq.com_RabbitmqCluster", mutate_rabbitmq_stale_gen, "rabbitmq", "observedGeneration 4 != generation 5"),
+            ("rabbitmq-not-ready", "database_rabbitmq_rabbitmq.com_RabbitmqCluster", mutate_rabbitmq_not_ready, "rabbitmq", "AllReplicasReady=False"),
+        ]
+
+        for case_id, entry_id, mutator, expected_name, expected_status in cases:
+            with self.subTest(case=case_id):
+                _, resources, pods = self._ready_operator_resources()
+                mutator(resources)
+                result = self._run_operator_fixture(
+                    inventory_entries=[{"id": entry_id}],
+                    resources=resources,
+                    pods_by_selector=pods,
+                    timeout=1,
+                )
+                self.assertNotEqual(result.returncode, 0, f"{case_id} unexpectedly succeeded: {result.stdout}")
+                self.assertIn(expected_name, result.stderr)
+                self.assertIn(expected_status, result.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

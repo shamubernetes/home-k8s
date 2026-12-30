@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 from datetime import datetime, timezone
+from decimal import Decimal, InvalidOperation
 import json
 import os
 from pathlib import Path
@@ -11,7 +12,7 @@ import re
 import subprocess
 import sys
 import time
-from typing import Any
+from typing import Any, Callable
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 REPO_ROOT = SCRIPT_DIR.parent
@@ -29,6 +30,25 @@ from lib.rollout_scope import (  # noqa: E402
 )
 
 _SHA40_RE = re.compile(r"^[0-9a-f]{40}$")
+_K8S_QTY_RE = re.compile(r"^([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)(Ki|Mi|Gi|Ti|Pi|Ei|n|u|m|k|M|G|T|P|E)?$")
+_K8S_QTY_FACTORS: dict[str | None, Decimal] = {
+    None: Decimal(1),
+    "n": Decimal("1e-9"),
+    "u": Decimal("1e-6"),
+    "m": Decimal("1e-3"),
+    "k": Decimal("1e3"),
+    "M": Decimal("1e6"),
+    "G": Decimal("1e9"),
+    "T": Decimal("1e12"),
+    "P": Decimal("1e15"),
+    "E": Decimal("1e18"),
+    "Ki": Decimal(1024),
+    "Mi": Decimal(1024**2),
+    "Gi": Decimal(1024**3),
+    "Ti": Decimal(1024**4),
+    "Pi": Decimal(1024**5),
+    "Ei": Decimal(1024**6),
+}
 _BAD_WAITING_REASONS = frozenset({
     "CrashLoopBackOff",
     "CreateContainerConfigError",
@@ -428,6 +448,430 @@ def verify_httproute(namespace: str, obj: dict[str, Any]) -> str:
     return f"HTTPRoute/{namespace}/{name}"
 
 
+def _parse_label_selector(raw: Any) -> dict[str, str]:
+    if not isinstance(raw, str):
+        return {}
+    labels: dict[str, str] = {}
+    for part in raw.split(","):
+        item = part.strip()
+        if not item or "=" not in item:
+            continue
+        key, val = item.split("=", 1)
+        key = key.strip()
+        val = val.strip()
+        if key:
+            labels[key] = val
+    return labels
+
+
+def verify_cnpg_cluster(kubectl_bin: str, namespace: str, obj: dict[str, Any]) -> str:
+    meta = obj.get("metadata") or {}
+    spec = obj.get("spec") or {}
+    status = obj.get("status") or {}
+    name = meta.get("name") or "<unknown>"
+    stage = f"cluster:{namespace}/{name}"
+
+    phase = (status.get("phase") or "").strip()
+    phase_reason = (status.get("phaseReason") or "").strip()
+    phase_suffix = f" (phase={phase!r})" if phase else ""
+
+    ok, detail = condition_summary(obj, "Ready")
+    if not ok:
+        msg = f"{detail}{phase_suffix}" if phase and phase not in detail else detail
+        raise RolloutCheckPending(stage, msg)
+
+    if phase and phase != "Cluster in healthy state":
+        reason_suffix = f" ({phase_reason})" if phase_reason else ""
+        raise RolloutCheckPending(stage, f"phase={phase!r}{reason_suffix}")
+
+    desired = spec.get("instances")
+    if desired is None:
+        desired = 1
+    ready = status.get("readyInstances") or 0
+    if ready != desired:
+        raise RolloutCheckPending(stage, f"readyInstances {ready} != desired {desired}{phase_suffix}")
+
+    current_primary = (status.get("currentPrimary") or "").strip()
+    target_primary = (status.get("targetPrimary") or "").strip()
+    if desired > 0:
+        if not current_primary or not target_primary or current_primary != target_primary:
+            raise RolloutCheckPending(
+                stage,
+                f"currentPrimary {current_primary!r} != targetPrimary {target_primary!r}{phase_suffix}",
+            )
+        selector = _parse_label_selector(status.get("selector")) or {
+            "cnpg.io/cluster": name,
+            "cnpg.io/podRole": "instance",
+        }
+        check_workload_pods(kubectl_bin, namespace, selector, f"cluster/{name}")
+        return f"Cluster/{namespace}/{name} ({ready}/{desired}, primary={current_primary})"
+    return f"Cluster/{namespace}/{name} ({ready}/{desired})"
+
+
+def _parse_k8s_quantity(raw: Any) -> Decimal | str:
+    text = str(raw).strip()
+    match = _K8S_QTY_RE.fullmatch(text)
+    if not match:
+        return text
+    num_str, suffix = match.group(1), match.group(2)
+    try:
+        return Decimal(num_str) * _K8S_QTY_FACTORS[suffix]
+    except (InvalidOperation, KeyError):
+        return text
+
+
+def _is_subset(desired: Any, actual: Any) -> bool:
+    if isinstance(desired, dict):
+        if not isinstance(actual, dict):
+            return False
+        return all(k in actual and _is_subset(v, actual[k]) for k, v in desired.items())
+    if isinstance(desired, list):
+        if not isinstance(actual, list) or len(desired) != len(actual):
+            return False
+        return all(_is_subset(d, a) for d, a in zip(desired, actual))
+    return desired == actual
+
+
+def _is_subsequence(desired: list[Any], actual: list[Any]) -> bool:
+    it = iter(actual)
+    return all(any(item == target for item in it) for target in desired)
+
+
+def _resources_match(desired: dict[str, Any], actual: dict[str, Any]) -> bool:
+    for section in ("requests", "limits"):
+        desired_sec = desired.get(section)
+        if not isinstance(desired_sec, dict):
+            continue
+        actual_sec = actual.get(section)
+        if not isinstance(actual_sec, dict):
+            return False
+        for res_key, res_val in desired_sec.items():
+            if res_key not in actual_sec:
+                return False
+            if _parse_k8s_quantity(actual_sec[res_key]) != _parse_k8s_quantity(res_val):
+                return False
+    return True
+
+
+def _env_matches(desired_env: list[Any], actual_env: list[Any]) -> bool:
+    by_name = {
+        item.get("name"): item
+        for item in actual_env
+        if isinstance(item, dict) and item.get("name")
+    }
+    for entry in desired_env:
+        if not isinstance(entry, dict) or not entry.get("name"):
+            continue
+        actual_entry = by_name.get(entry["name"])
+        if actual_entry is None or not _is_subset(entry, actual_entry):
+            return False
+    return True
+
+
+def _find_container(pod_spec: dict[str, Any], name: str) -> dict[str, Any] | None:
+    containers = [c for c in (pod_spec.get("containers") or []) if isinstance(c, dict)]
+    for container in containers:
+        if container.get("name") == name:
+            return container
+    return containers[0] if containers else None
+
+
+def _verify_pod_spec_fields(
+    stage: str,
+    workload_label: str,
+    desired_spec: dict[str, Any],
+    actual_pod_spec: dict[str, Any],
+    *,
+    security_context_key: str = "securityContext",
+) -> None:
+    for field in ("nodeSelector", "affinity", "priorityClassName", "serviceAccountName"):
+        desired_val = desired_spec.get(field)
+        if desired_val and not _is_subset(desired_val, actual_pod_spec.get(field)):
+            raise RolloutCheckPending(stage, f"{workload_label} {field} does not reflect desired spec")
+    desired_sc = desired_spec.get(security_context_key)
+    if desired_sc and not _is_subset(desired_sc, actual_pod_spec.get("securityContext")):
+        raise RolloutCheckPending(stage, f"{workload_label} pod securityContext does not reflect desired spec")
+    for list_field in ("topologySpreadConstraints", "tolerations", "imagePullSecrets"):
+        desired_items = desired_spec.get(list_field) or []
+        if not desired_items:
+            continue
+        actual_items = actual_pod_spec.get(list_field) or []
+        if not all(any(_is_subset(item, actual) for actual in actual_items) for item in desired_items):
+            raise RolloutCheckPending(stage, f"{workload_label} {list_field} does not reflect desired spec")
+
+
+def _verify_container_fields(
+    stage: str,
+    workload_label: str,
+    desired: dict[str, Any],
+    actual: dict[str, Any],
+    *,
+    security_context_key: str = "securityContext",
+) -> None:
+    if desired.get("image") and actual.get("image") != desired["image"]:
+        raise RolloutCheckPending(
+            stage,
+            f"{workload_label} image {actual.get('image')!r} != desired {desired['image']!r}",
+        )
+    if desired.get("imagePullPolicy") and actual.get("imagePullPolicy") != desired["imagePullPolicy"]:
+        raise RolloutCheckPending(
+            stage,
+            f"{workload_label} imagePullPolicy {actual.get('imagePullPolicy')!r} != desired {desired['imagePullPolicy']!r}",
+        )
+    desired_args = desired.get("args") or []
+    if desired_args and not _is_subsequence(desired_args, actual.get("args") or []):
+        raise RolloutCheckPending(stage, f"{workload_label} args do not reflect desired spec")
+    desired_env = desired.get("env") or []
+    if desired_env and not _env_matches(desired_env, actual.get("env") or []):
+        raise RolloutCheckPending(stage, f"{workload_label} env does not reflect desired spec")
+    desired_resources = desired.get("resources")
+    if isinstance(desired_resources, dict) and desired_resources:
+        if not _resources_match(desired_resources, actual.get("resources") or {}):
+            raise RolloutCheckPending(stage, f"{workload_label} resources do not reflect desired spec")
+    desired_sc = desired.get(security_context_key)
+    if desired_sc and not _is_subset(desired_sc, actual.get("securityContext")):
+        raise RolloutCheckPending(stage, f"{workload_label} container securityContext does not reflect desired spec")
+
+
+def _verify_dragonfly_spec_applied(
+    stage: str,
+    df_spec: dict[str, Any],
+    sts: dict[str, Any],
+    sts_name: str,
+) -> None:
+    template = (sts.get("spec") or {}).get("template") or {}
+    pod_meta = template.get("metadata") or {}
+    pod_spec = template.get("spec") or {}
+    workload_label = f"statefulset {sts_name}"
+
+    if df_spec.get("annotations") and not _is_subset(df_spec["annotations"], pod_meta.get("annotations")):
+        raise RolloutCheckPending(stage, f"{workload_label} pod annotations do not reflect desired spec")
+    if df_spec.get("labels") and not _is_subset(df_spec["labels"], pod_meta.get("labels")):
+        raise RolloutCheckPending(stage, f"{workload_label} pod labels do not reflect desired spec")
+
+    _verify_pod_spec_fields(stage, workload_label, df_spec, pod_spec, security_context_key="podSecurityContext")
+
+    container_keys = ("image", "imagePullPolicy", "args", "env", "resources", "containerSecurityContext")
+    if any(df_spec.get(key) for key in container_keys):
+        container = _find_container(pod_spec, "dragonfly")
+        if container is None:
+            raise RolloutCheckPending(stage, f"{workload_label} missing dragonfly container")
+        _verify_container_fields(
+            stage,
+            workload_label,
+            df_spec,
+            container,
+            security_context_key="containerSecurityContext",
+        )
+
+
+def _verify_pooler_spec_applied(
+    stage: str,
+    pooler_spec: dict[str, Any],
+    pooler_status: dict[str, Any],
+    dep: dict[str, Any],
+    dep_name: str,
+) -> None:
+    template = (dep.get("spec") or {}).get("template") or {}
+    pod_meta = template.get("metadata") or {}
+    pod_spec = template.get("spec") or {}
+    workload_label = f"deployment {dep_name}"
+
+    status_image = (pooler_status.get("image") or "").strip()
+    if status_image:
+        pgbouncer = _find_container(pod_spec, "pgbouncer")
+        if pgbouncer is None:
+            raise RolloutCheckPending(stage, f"{workload_label} missing pgbouncer container")
+        if pgbouncer.get("image") != status_image:
+            raise RolloutCheckPending(
+                stage,
+                f"{workload_label} image {pgbouncer.get('image')!r} != status.image {status_image!r}",
+            )
+
+    desired_tmpl = pooler_spec.get("template") or {}
+    desired_meta = desired_tmpl.get("metadata") or {}
+    if desired_meta.get("annotations") and not _is_subset(desired_meta["annotations"], pod_meta.get("annotations")):
+        raise RolloutCheckPending(stage, f"{workload_label} pod annotations do not reflect desired spec")
+
+    desired_pod_spec = desired_tmpl.get("spec") or {}
+    _verify_pod_spec_fields(stage, workload_label, desired_pod_spec, pod_spec)
+
+    actual_containers = {
+        c.get("name"): c
+        for c in (pod_spec.get("containers") or [])
+        if isinstance(c, dict) and c.get("name")
+    }
+    for desired_c in desired_pod_spec.get("containers") or []:
+        if not isinstance(desired_c, dict) or not desired_c.get("name"):
+            continue
+        actual_c = actual_containers.get(desired_c["name"])
+        if actual_c is None:
+            raise RolloutCheckPending(stage, f"{workload_label} missing container {desired_c['name']!r}")
+        _verify_container_fields(stage, workload_label, desired_c, actual_c)
+
+
+def verify_cnpg_pooler(
+    kubectl_bin: str,
+    namespace: str,
+    obj: dict[str, Any],
+    seen_workloads: set[tuple[str, str, str]],
+) -> str:
+    meta = obj.get("metadata") or {}
+    spec = obj.get("spec") or {}
+    status = obj.get("status") or {}
+    name = meta.get("name") or "<unknown>"
+    stage = f"pooler:{namespace}/{name}"
+
+    error = (status.get("error") or "").strip()
+    if error:
+        raise RolloutCheckPending(stage, f"error: {error}")
+
+    phase = (status.get("phase") or "").strip()
+    phase_reason = (status.get("phaseReason") or "").strip()
+    if phase.lower() != "active":
+        reason_suffix = f" ({phase_reason})" if phase_reason else ""
+        raise RolloutCheckPending(stage, f"phase={phase!r}{reason_suffix}")
+
+    desired = spec.get("instances")
+    if desired is None:
+        desired = 1
+    status_instances = status.get("instances") or 0
+    if status_instances != desired:
+        raise RolloutCheckPending(stage, f"status.instances {status_instances} != desired {desired}")
+
+    dep = kubectl_get_json(kubectl_bin, "deployment", namespace, name, stage=stage)
+    dep_desired = (dep.get("spec") or {}).get("replicas")
+    if dep_desired is None:
+        dep_desired = 1
+    if dep_desired != desired:
+        raise RolloutCheckPending(stage, f"deployment {name} spec.replicas {dep_desired} != desired {desired}")
+    _verify_pooler_spec_applied(stage, spec, status, dep, name)
+    try:
+        verify_deployment(kubectl_bin, namespace, dep)
+    except RolloutCheckPending as exc:
+        raise RolloutCheckPending(stage, f"deployment {name}: {exc.detail}") from exc
+    seen_workloads.add(("deployments", namespace, name))
+    return f"Pooler/{namespace}/{name} ({desired}/{desired})"
+
+
+def _verify_owned_statefulset(
+    kubectl_bin: str,
+    namespace: str,
+    sts_name: str,
+    desired: int,
+    stage: str,
+    seen_workloads: set[tuple[str, str, str]],
+    *,
+    require_updated_revision: bool = False,
+    check_spec: Callable[[dict[str, Any]], None] | None = None,
+) -> None:
+    sts = kubectl_get_json(kubectl_bin, "statefulset", namespace, sts_name, stage=stage)
+    sts_desired = (sts.get("spec") or {}).get("replicas")
+    if sts_desired is None:
+        sts_desired = 1
+    if sts_desired != desired:
+        raise RolloutCheckPending(stage, f"statefulset {sts_name} spec.replicas {sts_desired} != desired {desired}")
+    if check_spec is not None:
+        check_spec(sts)
+    try:
+        verify_statefulset(kubectl_bin, namespace, sts)
+    except RolloutCheckPending as exc:
+        raise RolloutCheckPending(stage, f"statefulset {sts_name}: {exc.detail}") from exc
+    if require_updated_revision and desired > 0:
+        sts_status = sts.get("status") or {}
+        cur_rev = sts_status.get("currentRevision")
+        upd_rev = sts_status.get("updateRevision")
+        if upd_rev and cur_rev != upd_rev:
+            raise RolloutCheckPending(
+                stage, f"statefulset {sts_name} currentRevision {cur_rev} != updateRevision {upd_rev}"
+            )
+        updated = sts_status.get("updatedReplicas")
+        if updated is not None and updated != desired:
+            raise RolloutCheckPending(
+                stage, f"statefulset {sts_name} updatedReplicas {updated} != desired {desired}"
+            )
+    seen_workloads.add(("statefulsets", namespace, sts_name))
+
+
+def verify_dragonfly(
+    kubectl_bin: str,
+    namespace: str,
+    obj: dict[str, Any],
+    seen_workloads: set[tuple[str, str, str]],
+) -> str:
+    meta = obj.get("metadata") or {}
+    spec = obj.get("spec") or {}
+    status = obj.get("status") or {}
+    name = meta.get("name") or "<unknown>"
+    stage = f"dragonfly:{namespace}/{name}"
+
+    phase = (status.get("phase") or "").strip()
+    if status.get("isRollingUpdate"):
+        raise RolloutCheckPending(stage, f"isRollingUpdate=True (phase={phase!r})")
+    if phase.lower() != "ready":
+        raise RolloutCheckPending(stage, f"phase={phase!r} != 'Ready'")
+
+    desired = spec.get("replicas")
+    if desired is None:
+        desired = 1
+
+    _verify_owned_statefulset(
+        kubectl_bin,
+        namespace,
+        name,
+        desired,
+        stage,
+        seen_workloads,
+        require_updated_revision=True,
+        check_spec=lambda sts: _verify_dragonfly_spec_applied(stage, spec, sts, name),
+    )
+    return f"Dragonfly/{namespace}/{name} ({desired}/{desired})"
+
+
+def verify_rabbitmq_cluster(
+    kubectl_bin: str,
+    namespace: str,
+    obj: dict[str, Any],
+    seen_workloads: set[tuple[str, str, str]],
+) -> str:
+    meta = obj.get("metadata") or {}
+    spec = obj.get("spec") or {}
+    status = obj.get("status") or {}
+    name = meta.get("name") or "<unknown>"
+    stage = f"rabbitmqcluster:{namespace}/{name}"
+
+    gen = meta.get("generation")
+    obs = status.get("observedGeneration")
+    if isinstance(gen, int) and obs != gen:
+        raise RolloutCheckPending(stage, f"observedGeneration {obs} != generation {gen}")
+
+    desired = spec.get("replicas")
+    if desired is None:
+        desired = 1
+
+    required_conditions = ("ReconcileSuccess", "AllReplicasReady")
+    if desired > 0:
+        required_conditions = ("ReconcileSuccess", "ClusterAvailable", "AllReplicasReady")
+    for cond_type in required_conditions:
+        ok, detail = condition_summary(obj, cond_type)
+        if not ok:
+            raise RolloutCheckPending(stage, detail)
+
+    quorum = (status.get("quorumStatus") or "").strip()
+    if desired > 0 and quorum and quorum != "ok":
+        raise RolloutCheckPending(stage, f"quorumStatus={quorum!r}")
+
+    _verify_owned_statefulset(
+        kubectl_bin,
+        namespace,
+        f"{name}-server",
+        desired,
+        stage,
+        seen_workloads,
+    )
+    return f"RabbitmqCluster/{namespace}/{name} ({desired}/{desired})"
+
+
 def verify_job(namespace: str, obj: dict[str, Any]) -> str:
     meta = obj.get("metadata") or {}
     spec = obj.get("spec") or {}
@@ -752,6 +1196,42 @@ def verify_once(
                         stage=f"httproute:{eff_ns}/{res_name}",
                     )
                     verified_children.append(verify_httproute(eff_ns, obj))
+                elif res_kind == "Cluster" and res_group == "postgresql.cnpg.io":
+                    obj = kubectl_get_json(
+                        kubectl_bin,
+                        "cluster.postgresql.cnpg.io",
+                        eff_ns,
+                        res_name,
+                        stage=f"cluster:{eff_ns}/{res_name}",
+                    )
+                    verified_children.append(verify_cnpg_cluster(kubectl_bin, eff_ns, obj))
+                elif res_kind == "Pooler" and res_group == "postgresql.cnpg.io":
+                    obj = kubectl_get_json(
+                        kubectl_bin,
+                        "pooler.postgresql.cnpg.io",
+                        eff_ns,
+                        res_name,
+                        stage=f"pooler:{eff_ns}/{res_name}",
+                    )
+                    verified_children.append(verify_cnpg_pooler(kubectl_bin, eff_ns, obj, seen_workloads))
+                elif res_kind == "Dragonfly" and res_group == "dragonflydb.io":
+                    obj = kubectl_get_json(
+                        kubectl_bin,
+                        "dragonfly.dragonflydb.io",
+                        eff_ns,
+                        res_name,
+                        stage=f"dragonfly:{eff_ns}/{res_name}",
+                    )
+                    verified_children.append(verify_dragonfly(kubectl_bin, eff_ns, obj, seen_workloads))
+                elif res_kind == "RabbitmqCluster" and res_group == "rabbitmq.com":
+                    obj = kubectl_get_json(
+                        kubectl_bin,
+                        "rabbitmqcluster.rabbitmq.com",
+                        eff_ns,
+                        res_name,
+                        stage=f"rabbitmqcluster:{eff_ns}/{res_name}",
+                    )
+                    verified_children.append(verify_rabbitmq_cluster(kubectl_bin, eff_ns, obj, seen_workloads))
 
         ks_results.append({
             "name": target.name,

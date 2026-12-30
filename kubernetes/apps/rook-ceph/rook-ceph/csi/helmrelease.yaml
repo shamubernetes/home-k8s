@@ -30,7 +30,23 @@ spec:
           priorityClassName: system-cluster-critical
           replicas: 2
           deploymentStrategy:
-            type: Recreate
+            type: RollingUpdate
+            rollingUpdate:
+              maxSurge: 0
+              maxUnavailable: 1
+          affinity:
+            podAntiAffinity:
+              preferredDuringSchedulingIgnoredDuringExecution:
+              - weight: 100
+                podAffinityTerm:
+                  labelSelector:
+                    matchExpressions:
+                    - key: app
+                      operator: In
+                      values:
+                      - rook-ceph.rbd.csi.ceph.com-ctrlplugin
+                      - rook-ceph.cephfs.csi.ceph.com-ctrlplugin
+                  topologyKey: kubernetes.io/hostname
     drivers:
       rbd:
         enabled: true
@@ -40,9 +56,29 @@ spec:
         imageSet:
           name: rook-csi-operator-image-set-configmap
         snapshotPolicy: volumeSnapshot
+        # The chart defaults drivers.*.controllerPlugin.replicas to 1, overriding
+        # driverSpecDefaults.controllerPlugin.replicas unless set explicitly.
+        controllerPlugin:
+          replicas: 2
+          affinity:
+            podAntiAffinity:
+              requiredDuringSchedulingIgnoredDuringExecution:
+              - labelSelector:
+                  matchLabels:
+                    app: rook-ceph.rbd.csi.ceph.com-ctrlplugin
+                topologyKey: kubernetes.io/hostname
       cephfs:
         enabled: true
         name: rook-ceph.cephfs.csi.ceph.com
+        controllerPlugin:
+          replicas: 2
+          affinity:
+            podAntiAffinity:
+              requiredDuringSchedulingIgnoredDuringExecution:
+              - labelSelector:
+                  matchLabels:
+                    app: rook-ceph.cephfs.csi.ceph.com-ctrlplugin
+                topologyKey: kubernetes.io/hostname
       nfs:
         enabled: false
         name: rook-ceph.nfs.csi.ceph.com

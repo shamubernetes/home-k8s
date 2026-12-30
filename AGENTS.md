@@ -125,7 +125,8 @@ Intentional legacy placements (keep in place; do not relocate live workloads dur
 
 ## Tooling and Python
 
-- Use the tools declared in `.mise.toml` for this repo: `kubectl`, `sops`, `age`, `task`, `flux2`, `minijinja-cli`, `talosctl`, `krew`, Renovate, `yayamlls`, and Python.
+- Use the tools declared in `.mise.toml` for this repo: `kubectl`, `sops`, `age`, `task`, `flux2`, `minijinja-cli`, `talosctl`, `krew`, Renovate, `yayamlls`, `lefthook`, and Python.
+- Repo-managed Git pre-commit hooks are configured in `.lefthook.toml` and installed automatically outside CI by Mise's `postinstall` hook (`lefthook install`). Run `lefthook run pre-commit --all-files` to check the full repository manually. Hooks run fast staged-file validators non-interactively; set `LEFTHOOK=0` only when committing from an environment without the pinned Mise tools on `PATH`.
 - Python is pinned through Mise for standard-library-only validation helpers. The repository does not declare third-party Python dependencies such as PyYAML.
 - For YAML inspection and transformation, prefer `yq`, `kubectl kustomize`, `helm template`, and the scripts under `scripts/`.
 - Use `yayamlls` for focused schema and language-server validation. It does not format YAML; preserve the repository's existing YAML style when editing.
@@ -220,6 +221,7 @@ explicit owner instruction may change this capacity requirement.
 - Native multi-document templates: `talos/cluster.yaml.j2`, `talos/controlplane.yaml.j2`, `talos/worker.yaml.j2`
 - Per-node native patches: `talos/nodes/<hostname>.yaml`
 - Rendered per-node configs (gitignored): `talos/clusterconfig/`
+- Bootstrap Helmfile topology & template: `talos/bootstrap-releases.yaml`, `talos/helmfile.yaml.gotmpl` (chart OCI URLs, versions, and shared values derived from `kubernetes/apps/` via `scripts/talos-render-helmfile` / `task talos:render-helmfile`)
 - Encrypted secrets: `talos/talsecret.sops.yaml`, `talos/patches/global/ghcr-auth.sops.yaml`
 
 ## Unattended Ticket Delivery & Safety Contract

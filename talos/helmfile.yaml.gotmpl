@@ -1,0 +1,6 @@
+# Bootstrap Helmfile derived from talos/bootstrap-releases.yaml and kubernetes/apps/.
+{{- $cfg := readFile "bootstrap-releases.yaml" | fromYaml }}
+helmDefaults:
+{{ $cfg.helmDefaults | toYaml | indent 2 }}
+releases:
+{{ exec "../scripts/talos-render-helmfile" (list "--releases-only") }}

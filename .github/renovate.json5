@@ -74,12 +74,6 @@
       matchPackageNames: ["docker.io/library/postgres"],
       enabled: false,
     },
-    {
-      description: "Helmfile OCI charts do not support synthesized digest fields",
-      matchManagers: ["helmfile"],
-      matchFileNames: ["talos/helmfile.yaml"],
-      pinDigests: false,
-    },
   ],
   // Avoid mass rebasing every Renovate branch each run. Those updates fan out
   // GitHub Actions jobs and overload the self-hosted ARC dind runner.

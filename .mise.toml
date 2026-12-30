@@ -21,6 +21,10 @@ zizmor = "1.34.0"
 "yq" = "4.55.1"
 crane = "0.22.1"
 kyverno = "1.19.2"
+lefthook = "2.3.3"
+
+[hooks]
+postinstall = 'if [ -z "${CI:-}" ] && command -v lefthook >/dev/null 2>&1 && git rev-parse --git-dir >/dev/null 2>&1; then lefthook install; fi'
 
 [env]
 MISE_LOCKED = "1"

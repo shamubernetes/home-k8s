@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+flux_template='kubernetes/apps/observability/kuberhealthy/checks/scripts/plex-check.sh'
+candidates=()
+
+if (( $# > 0 )); then
+  candidates=("$@")
+else
+  while IFS= read -r file; do
+    candidates+=("$file")
+  done < <(git ls-files)
+fi
+
+regular_scripts=()
+run_flux_template=0
+
+for file in "${candidates[@]}"; do
+  [[ -f $file ]] || continue
+  IFS= read -r first_line < "$file" || true
+  if [[ $first_line =~ ^#!.*(ba)?sh([[:space:]]|$) ]]; then
+    normalized=${file#./}
+    if [[ $normalized == "$flux_template" ]]; then
+      run_flux_template=1
+    else
+      regular_scripts+=("$file")
+    fi
+  fi
+done
+
+if (( ${#regular_scripts[@]} > 0 )); then
+  shellcheck "${regular_scripts[@]}"
+fi
+
+if (( run_flux_template == 1 )); then
+  # Flux replaces doubled dollar signs before this script executes.
+  shellcheck --exclude=SC2034,SC2157,SC2193 "$flux_template"
+fi

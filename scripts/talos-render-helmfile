@@ -1,0 +1,382 @@
+#!/usr/bin/env python3
+"""Render the Talos bootstrap Helmfile directly from GitOps manifests under kubernetes/apps/."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+from typing import Any
+
+ALLOWED_TOP_KEYS = frozenset({"helmDefaults", "releases"})
+ALLOWED_DEFAULTS_KEYS = frozenset({"wait", "waitForJobs", "timeout", "force"})
+ALLOWED_RELEASE_KEYS = frozenset({"name", "namespace", "app", "createNamespace", "force", "needs"})
+_FLUX_PLACEHOLDER_RE = re.compile(r"\$\{[A-Za-z_][A-Za-z0-9_]*(:?[-+?]|=|\})")
+_PLAIN_YAML_STR_RE = re.compile(r"^[A-Za-z0-9_./:@+-]+$")
+_YAML_SPECIAL_SCALARS = frozenset({"true", "false", "null", "yes", "no", "on", "off", "~"})
+
+
+def _load_yaml_docs(path: Path) -> list[Any]:
+    if not path.is_file():
+        raise ValueError(f"required file not found: {path}")
+    result = subprocess.run(
+        ["yq", "ea", "-o=json", "[.]", str(path)],
+        check=True,
+        text=True,
+        capture_output=True,
+    )
+    return json.loads(result.stdout)
+
+
+def _load_single_yaml(path: Path) -> dict[str, Any]:
+    docs = _load_yaml_docs(path)
+    if len(docs) != 1 or not isinstance(docs[0], dict):
+        raise ValueError(f"expected a single YAML mapping in {path}, found {len(docs)} document(s)")
+    return docs[0]
+
+
+def _require_nonempty_str(mapping: dict[str, Any], key: str, context: str) -> str:
+    value = mapping.get(key)
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"missing or invalid string field {context}.{key}")
+    return value.strip()
+
+
+def _require_bool(mapping: dict[str, Any], key: str, context: str) -> bool:
+    value = mapping.get(key)
+    if not isinstance(value, bool):
+        raise ValueError(f"field {context}.{key} must be a boolean")
+    return value
+
+
+def _yaml_scalar(value: Any, *, force_str: bool = False) -> str:
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, int):
+        return str(value)
+    text = str(value)
+    if (
+        not force_str
+        and _PLAIN_YAML_STR_RE.fullmatch(text)
+        and text.lower() not in _YAML_SPECIAL_SCALARS
+        and not re.fullmatch(r"[-+]?(?:\d+(?:\.\d*)?|\.\d+)", text)
+    ):
+        return text
+    return json.dumps(text)
+
+
+def _validate_needs_dag(releases: list[dict[str, Any]]) -> None:
+    declared = {f"{rel['namespace']}/{rel['name']}" for rel in releases}
+    graph: dict[str, list[str]] = {}
+    for rel in releases:
+        rel_id = f"{rel['namespace']}/{rel['name']}"
+        needs = rel.get("needs") or []
+        for dep in needs:
+            if dep == rel_id:
+                raise ValueError(f"release {rel_id} cannot depend on itself")
+            if dep not in declared:
+                raise ValueError(f"release {rel_id} depends on undeclared release {dep!r}")
+        graph[rel_id] = list(needs)
+
+    visiting: set[str] = set()
+    visited: set[str] = set()
+
+    def visit(node: str) -> None:
+        if node in visited:
+            return
+        if node in visiting:
+            raise ValueError(f"dependency cycle detected involving release {node}")
+        visiting.add(node)
+        for dep in graph[node]:
+            visit(dep)
+        visiting.remove(node)
+        visited.add(node)
+
+    for rel_id in graph:
+        visit(rel_id)
+
+
+def _resolve_release(
+    repo_root: Path,
+    rel_spec: dict[str, Any],
+    relative_to: Path,
+    index: int,
+) -> dict[str, Any]:
+    context = f"releases[{index}]"
+    if not isinstance(rel_spec, dict):
+        raise ValueError(f"{context} must be a YAML mapping")
+    unknown = sorted(set(rel_spec) - ALLOWED_RELEASE_KEYS)
+    if unknown:
+        joined = ", ".join(f"{context}.{key}" for key in unknown)
+        raise ValueError(f"unknown bootstrap release key(s): {joined}")
+
+    name = _require_nonempty_str(rel_spec, "name", context)
+    namespace = _require_nonempty_str(rel_spec, "namespace", context)
+    app = _require_nonempty_str(rel_spec, "app", context).strip("/")
+
+    app_root = (repo_root / "kubernetes" / "apps" / app).resolve()
+    try:
+        app_root.relative_to(repo_root.resolve())
+    except ValueError as exc:
+        raise ValueError(f"{context}.app escapes repository root: {app!r}") from exc
+
+    app_dir = app_root / "app"
+    ks_path = app_root / "ks.yaml"
+    expected_ks_path = f"kubernetes/apps/{app}/app"
+    ks_docs = _load_yaml_docs(ks_path)
+    matching_ks = [
+        doc
+        for doc in ks_docs
+        if isinstance(doc, dict)
+        and doc.get("kind") == "Kustomization"
+        and str((doc.get("spec") or {}).get("path") or "").lstrip("./").rstrip("/") == expected_ks_path
+    ]
+    if len(matching_ks) != 1:
+        raise ValueError(
+            f"{context}: expected 1 Flux Kustomization for {expected_ks_path} in {ks_path}, "
+            f"found {len(matching_ks)}"
+        )
+    ks_namespace = (matching_ks[0].get("spec") or {}).get("targetNamespace")
+    if ks_namespace != namespace:
+        raise ValueError(
+            f"{context}: namespace {namespace!r} does not match ks.yaml targetNamespace {ks_namespace!r}"
+        )
+
+    hr_path = app_dir / "helmrelease.yaml"
+    hr = _load_single_yaml(hr_path)
+    if hr.get("kind") != "HelmRelease":
+        raise ValueError(f"{hr_path} must declare kind: HelmRelease")
+    hr_spec = hr.get("spec")
+    if not isinstance(hr_spec, dict):
+        raise ValueError(f"{hr_path} is missing spec")
+    effective_name = hr_spec.get("releaseName") or (hr.get("metadata") or {}).get("name")
+    if effective_name != name:
+        raise ValueError(
+            f"{context}: release name {name!r} does not match HelmRelease name {effective_name!r}"
+        )
+
+    chart_ref = hr_spec.get("chartRef")
+    if not isinstance(chart_ref, dict) or chart_ref.get("kind") != "OCIRepository":
+        raise ValueError(f"{hr_path}: bootstrap releases must use spec.chartRef.kind: OCIRepository")
+    oci_name = _require_nonempty_str(chart_ref, "name", f"{hr_path}:spec.chartRef")
+    chart_ref_ns = chart_ref.get("namespace")
+    if chart_ref_ns is not None and chart_ref_ns != namespace:
+        raise ValueError(
+            f"{hr_path}: spec.chartRef.namespace {chart_ref_ns!r} does not match {namespace!r}"
+        )
+
+    kust_path = app_dir / "kustomization.yaml"
+    kust = _load_single_yaml(kust_path)
+    resources = kust.get("resources")
+    if not isinstance(resources, list):
+        raise ValueError(f"{kust_path} is missing resources list")
+
+    matched_oci: list[dict[str, Any]] = []
+    for res_entry in resources:
+        if not isinstance(res_entry, str):
+            continue
+        res_path = (app_dir / res_entry).resolve()
+        if not res_path.is_file() or res_path.suffix not in {".yaml", ".yml"}:
+            continue
+        for doc in _load_yaml_docs(res_path):
+            if (
+                isinstance(doc, dict)
+                and doc.get("kind") == "OCIRepository"
+                and (doc.get("metadata") or {}).get("name") == oci_name
+            ):
+                matched_oci.append(doc)
+    if len(matched_oci) != 1:
+        raise ValueError(
+            f"{context}: expected 1 OCIRepository named {oci_name!r} in {kust_path} resources, "
+            f"found {len(matched_oci)}"
+        )
+
+    oci_spec = matched_oci[0].get("spec")
+    if not isinstance(oci_spec, dict):
+        raise ValueError(f"{context}: OCIRepository {oci_name!r} is missing spec")
+    chart_url = _require_nonempty_str(oci_spec, "url", f"OCIRepository/{oci_name}.spec")
+    if not chart_url.startswith("oci://"):
+        raise ValueError(f"{context}: OCIRepository {oci_name!r} url must start with oci://, got {chart_url!r}")
+    oci_ref = oci_spec.get("ref")
+    if not isinstance(oci_ref, dict):
+        raise ValueError(f"{context}: OCIRepository {oci_name!r} is missing spec.ref")
+    raw_tag = oci_ref.get("tag")
+    if not isinstance(raw_tag, str) or not raw_tag.strip():
+        raise ValueError(f"{context}: OCIRepository {oci_name!r} must declare string spec.ref.tag")
+    chart_version = raw_tag.strip()
+
+    generators: dict[str, list[str]] = {}
+    for gen in kust.get("configMapGenerator") or []:
+        if isinstance(gen, dict) and isinstance(gen.get("name"), str):
+            files = gen.get("files")
+            if isinstance(files, list):
+                generators[gen["name"]] = [str(item) for item in files]
+
+    values_paths: list[str] = []
+    for vf_idx, vf in enumerate(hr_spec.get("valuesFrom") or []):
+        if not isinstance(vf, dict):
+            raise ValueError(f"{hr_path}: spec.valuesFrom[{vf_idx}] must be a mapping")
+        if vf.get("kind") != "ConfigMap":
+            raise ValueError(
+                f"{hr_path}: bootstrap HelmRelease valuesFrom[{vf_idx}] must use kind: ConfigMap, "
+                f"got {vf.get('kind')!r}"
+            )
+        cm_name = _require_nonempty_str(vf, "name", f"{hr_path}:spec.valuesFrom[{vf_idx}]")
+        if cm_name not in generators or not generators[cm_name]:
+            raise ValueError(
+                f"{hr_path}: ConfigMap {cm_name!r} not found in {kust_path} configMapGenerator"
+            )
+        for raw_file in generators[cm_name]:
+            rel_file = raw_file.split("=", 1)[1] if "=" in raw_file else raw_file
+            values_file = (app_dir / rel_file).resolve()
+            try:
+                values_file.relative_to(repo_root.resolve())
+            except ValueError as exc:
+                raise ValueError(f"{kust_path}: values file escapes repo root: {raw_file!r}") from exc
+            if not values_file.is_file():
+                raise ValueError(f"{kust_path}: missing bootstrap values file: {values_file}")
+            values_text = values_file.read_text(encoding="utf-8")
+            match = _FLUX_PLACEHOLDER_RE.search(values_text)
+            if match:
+                raise ValueError(
+                    f"bootstrap values file {values_file} contains unexpanded Flux placeholder {match.group(0)!r}"
+                )
+            rel_value = Path(os.path.relpath(values_file, relative_to.resolve())).as_posix()
+            values_paths.append(rel_value)
+
+    resolved: dict[str, Any] = {
+        "name": name,
+        "namespace": namespace,
+    }
+    if "createNamespace" in rel_spec:
+        resolved["createNamespace"] = _require_bool(rel_spec, "createNamespace", context)
+    resolved["chart"] = chart_url
+    resolved["version"] = chart_version
+    if "force" in rel_spec:
+        resolved["force"] = _require_bool(rel_spec, "force", context)
+    if values_paths:
+        resolved["values"] = values_paths
+    if "needs" in rel_spec:
+        needs = rel_spec["needs"]
+        if not isinstance(needs, list) or not all(isinstance(n, str) and "/" in n for n in needs):
+            raise ValueError(f"{context}.needs must be a list of '<namespace>/<release>' strings")
+        resolved["needs"] = list(needs)
+    return resolved
+
+
+def render_helmfile(
+    *,
+    repo_root: Path,
+    spec_path: Path,
+    relative_to: Path,
+    releases_only: bool = False,
+) -> str:
+    spec = _load_single_yaml(spec_path)
+    unknown_top = sorted(set(spec) - ALLOWED_TOP_KEYS)
+    if unknown_top:
+        raise ValueError(f"unknown top-level key(s) in {spec_path}: {', '.join(unknown_top)}")
+
+    defaults = spec.get("helmDefaults")
+    if not isinstance(defaults, dict) or not defaults:
+        raise ValueError(f"{spec_path} must define a non-empty helmDefaults mapping")
+    unknown_defaults = sorted(set(defaults) - ALLOWED_DEFAULTS_KEYS)
+    if unknown_defaults:
+        raise ValueError(
+            f"unknown helmDefaults key(s) in {spec_path}: {', '.join(unknown_defaults)}"
+        )
+
+    raw_releases = spec.get("releases")
+    if not isinstance(raw_releases, list) or not raw_releases:
+        raise ValueError(f"{spec_path} must define a non-empty releases list")
+
+    seen_ids: set[str] = set()
+    resolved_releases: list[dict[str, Any]] = []
+    for index, rel_spec in enumerate(raw_releases):
+        resolved = _resolve_release(repo_root, rel_spec, relative_to, index)
+        rel_id = f"{resolved['namespace']}/{resolved['name']}"
+        if rel_id in seen_ids:
+            raise ValueError(f"duplicate bootstrap release {rel_id}")
+        seen_ids.add(rel_id)
+        resolved_releases.append(resolved)
+
+    _validate_needs_dag(resolved_releases)
+
+    release_lines: list[str] = []
+    for rel in resolved_releases:
+        release_lines.append(f"- name: {_yaml_scalar(rel['name'])}")
+        release_lines.append(f"  namespace: {_yaml_scalar(rel['namespace'])}")
+        if "createNamespace" in rel:
+            release_lines.append(f"  createNamespace: {_yaml_scalar(rel['createNamespace'])}")
+        release_lines.append(f"  chart: {_yaml_scalar(rel['chart'])}")
+        release_lines.append(f"  version: {_yaml_scalar(rel['version'])}")
+        if "force" in rel:
+            release_lines.append(f"  force: {_yaml_scalar(rel['force'])}")
+        if "values" in rel:
+            release_lines.append("  values:")
+            for val in rel["values"]:
+                release_lines.append(f"  - {_yaml_scalar(val)}")
+        if "needs" in rel:
+            release_lines.append("  needs:")
+            for dep in rel["needs"]:
+                release_lines.append(f"  - {_yaml_scalar(dep)}")
+
+    if releases_only:
+        return "\n".join(release_lines) + "\n"
+
+    lines = [
+        "# yaml-language-server: $schema=https://json.schemastore.org/helmfile.json",
+        "helmDefaults:",
+    ]
+    for key in ("wait", "waitForJobs", "timeout", "force"):
+        if key in defaults:
+            lines.append(f"  {key}: {_yaml_scalar(defaults[key])}")
+    lines.append("")
+    lines.append("releases:")
+    lines.extend(release_lines)
+    return "\n".join(lines) + "\n"
+
+
+def main(argv: list[str] | None = None) -> int:
+    default_root = Path(__file__).resolve().parent.parent
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--repo-root", type=Path, default=default_root)
+    parser.add_argument("--spec", type=Path, default=None)
+    parser.add_argument("--relative-to", type=Path, default=None)
+    parser.add_argument("--output", type=Path, default=None)
+    parser.add_argument("--releases-only", action="store_true")
+    args = parser.parse_args(argv)
+
+    repo_root = args.repo_root.resolve()
+    spec_path = (args.spec or (repo_root / "talos" / "bootstrap-releases.yaml")).resolve()
+    if args.relative_to is not None:
+        relative_to = args.relative_to.resolve()
+    elif args.output is not None:
+        relative_to = args.output.resolve().parent
+    else:
+        relative_to = spec_path.parent
+
+    rendered = render_helmfile(
+        repo_root=repo_root,
+        spec_path=spec_path,
+        relative_to=relative_to,
+        releases_only=args.releases_only,
+    )
+
+    if args.output is not None:
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        args.output.write_text(rendered, encoding="utf-8")
+    else:
+        sys.stdout.write(rendered)
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        raise SystemExit(main())
+    except (OSError, ValueError, json.JSONDecodeError, subprocess.CalledProcessError) as exc:
+        print(f"talos-render-helmfile: {exc}", file=sys.stderr)
+        raise SystemExit(1) from exc

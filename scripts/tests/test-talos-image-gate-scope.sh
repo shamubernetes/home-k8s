@@ -19,7 +19,7 @@ cd "$repo_root"
   scripts/talos-image-gate-scope) == applicable ]]
 [[ $(printf '%s\n' \
   'kubernetes/apps/kube-system/cilium/app/ocirepository.yaml' \
-  'talos/helmfile.yaml' |
+  'talos/helmfile.yaml.gotmpl' |
   scripts/talos-image-gate-scope) == applicable ]]
 [[ $(printf '%s\n' '.github/workflows/image-gate.yaml' 'scripts/talos-image-gate-scope' | scripts/talos-image-gate-scope) == not-applicable ]]
 [[ $(printf '%s\n' 'scripts/helm-image-validation-skips.txt' | scripts/talos-image-gate-scope) == not-applicable ]]

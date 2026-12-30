@@ -416,6 +416,7 @@ if $image_check "${cat_root}/demo/app/workload.yaml" >/dev/null 2>&1; then
   exit 1
 fi
 
+"${repo_root}/scripts/talos-render-helmfile" --output "${tmpdir}/bootstrap-helmfile.yaml" --relative-to "${repo_root}/talos"
 while IFS= read -r rel_values; do
   [[ -n $rel_values ]] || continue
   values_file="${repo_root}/talos/${rel_values}"
@@ -427,7 +428,7 @@ while IFS= read -r rel_values; do
     printf 'FAIL bootstrap helmfile values file contains unexpanded Flux placeholder: %s\n' "$values_file" >&2
     exit 1
   fi
-done < <(yq -r '.releases[].values[]? | select(tag == "!!str")' "${repo_root}/talos/helmfile.yaml")
+done < <(yq -r '.releases[].values[]? | select(tag == "!!str")' "${tmpdir}/bootstrap-helmfile.yaml")
 
 coredns_dir="${repo_root}/kubernetes/apps/kube-system/coredns/app"
 coredns_hr_image=$(yq -r '.spec.values.image // ""' "${coredns_dir}/helmrelease.yaml")

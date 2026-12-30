@@ -12,11 +12,14 @@ on:
     - ".github/renovate.json5"
     - ".github/renovate/**"
     - ".github/workflows/**"
+    - ".lefthook.toml"
     - ".mise.toml"
     - "mise.lock"
     - "scripts/**"
     - "**/*.sh"
+    - "talos/bootstrap-releases.yaml"
     - "talos/cluster.yaml"
+    - "talos/helmfile.yaml.gotmpl"
     - "talos/schematic.yaml"
     - "talos/*.yaml.j2"
     - "talos/nodes/**"
@@ -97,22 +100,7 @@ jobs:
             zizmor --offline --strict-collection --min-severity high .
             ;;
           shellcheck)
-            flux_template='kubernetes/apps/observability/kuberhealthy/checks/scripts/plex-check.sh'
-            mapfile -t scripts < <(
-              while IFS= read -r file; do
-                [[ -f $file ]] || continue
-                IFS= read -r first_line < "$file" || true
-                if [[ $first_line =~ ^\#!.*(ba)?sh([[:space:]]|$) ]]; then
-                  printf '%s\n' "$file"
-                fi
-              done < <(git ls-files)
-            )
-            mapfile -t regular_scripts < <(
-              printf '%s\n' "${scripts[@]}" | grep -vFx "${flux_template}"
-            )
-            shellcheck "${regular_scripts[@]}"
-            # Flux replaces doubled dollar signs before this script executes.
-            shellcheck --exclude=SC2034,SC2157,SC2193 "${flux_template}"
+            scripts/lint-shellcheck
             ;;
           *)
             printf 'Unknown linter: %s\n' "${LINTER}" >&2
@@ -197,6 +185,8 @@ jobs:
         python scripts/tests/test-reconcile-app.py
         python scripts/tests/test-verify-rollout.py
         python scripts/tests/test-verify-firecrawl-live.py
+        python scripts/tests/test-bootstrap-helmfile.py
+        python scripts/tests/test-lefthook-tooling.py
         python scripts/tests/test-talos-config-migration.py
 
         PYTHONPATH=scripts/tests python -m unittest \

@@ -460,12 +460,19 @@ class RepositoryRenderTests(unittest.TestCase):
                     },
                 )
 
-    def test_oceanus_shares_the_link_name_of_its_platform_dhcp_operator(self):
-        self.assertEqual(self.documents("k8s-oceanus", "LinkAliasConfig"), [])
-        (link,) = self.documents("k8s-oceanus", "LinkConfig")
+    def test_nodes_keep_the_kernel_link_name_their_live_address_uses(self):
+        links = {
+            "k8s-oceanus": ("enp2s0", "10.100.47.35/24"),
+            "k8s-chronos": ("enp0s31f6", "10.100.47.50/24"),
+            "k8s-rhea": ("enp2s0", "10.100.47.51/24"),
+        }
+        for node, (name, address) in links.items():
+            with self.subTest(node=node):
+                self.assertEqual(self.documents(node, "LinkAliasConfig"), [])
+                (link,) = self.documents(node, "LinkConfig")
+                self.assertEqual((link["name"], link["addresses"]), (name, [{"address": address}]))
         (vip,) = self.documents("k8s-oceanus", "Layer2VIPConfig")
-        self.assertEqual((link["name"], vip["link"]), ("enp2s0", "enp2s0"))
-        self.assertEqual(link["addresses"], [{"address": "10.100.47.35/24"}])
+        self.assertEqual(vip["link"], "enp2s0")
 
     def test_rhea_installs_onto_the_disk_with_the_ssd_wwid(self):
         install = self.machine("k8s-rhea")["install"]

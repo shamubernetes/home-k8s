@@ -83,8 +83,9 @@ nodes:
   patches:
   - "@./patches/k8s-chronos/network.yaml"
   networkInterfaces:
-  - deviceSelector:
-      hardwareAddr: "18:31:bf:e0:3d:1e"
+  # The live address belongs to this name. Renaming the link to ethSel0 makes
+  # Talos remove and re-add the address when the config is applied.
+  - interface: enp0s31f6
     dhcp: false
     addresses:
     - "10.100.47.50/24"
@@ -100,8 +101,8 @@ nodes:
   talosImageURL: *image
   controlPlane: false
   networkInterfaces:
-  - deviceSelector:
-      hardwareAddr: "d8:bb:c1:1a:a0:85"
+  # The META partition stores a platform address for enp2s0. See k8s-oceanus.
+  - interface: enp2s0
     dhcp: false
     addresses:
     - "10.100.47.51/24"

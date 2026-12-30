@@ -21,11 +21,11 @@ spec:
         severity: warning
     - alert: BackendsWaiting
       annotations:
-        description: Pod {{ $labels.pod }} has been waiting for longer than 5 minutes
-        summary: If a backend is waiting for longer than 5 minutes
+        description: Pod {{ $labels.pod }} has {{ $value }} backends waiting on locks for more than 5 minutes.
+        summary: More than 5 PostgreSQL backends are waiting on locks.
       expr: |-
-        cnpg_backends_waiting_total > 300
-      for: 1m
+        cnpg_backends_waiting_total > 5
+      for: 5m
       labels:
         severity: warning
     - alert: PGDatabase
@@ -57,10 +57,10 @@ spec:
         severity: warning
     - alert: DatabaseDeadlockConflicts
       annotations:
-        description: There are over 10 deadlock conflicts in {{ $labels.pod }}
-        summary: Checks the number of database conflicts
+        description: Pod {{ $labels.pod }}{{ if $labels.datname }} database {{ $labels.datname }}{{ end }} had {{ $value | printf "%.0f" }} deadlock conflicts in the last 15 minutes.
+        summary: Database deadlock conflicts exceeded 10 in the last 15 minutes.
       expr: |-
-        cnpg_pg_stat_database_deadlocks > 10
+        sum by (namespace, pod, datname) (increase(cnpg_pg_stat_database_deadlocks[15m])) > 10
       for: 1m
       labels:
         severity: warning

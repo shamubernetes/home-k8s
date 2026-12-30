@@ -147,6 +147,7 @@ jobs:
         tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP" prometheus-3.13.2.linux-amd64/promtool
         PROMTOOL="$RUNNER_TEMP/prometheus-3.13.2.linux-amd64/promtool" python scripts/tests/test-tuppr-osd-alerts.py
         PROMTOOL="$RUNNER_TEMP/prometheus-3.13.2.linux-amd64/promtool" python scripts/tests/test-kopiur-prometheusrule.py
+        PROMTOOL="$RUNNER_TEMP/prometheus-3.13.2.linux-amd64/promtool" python scripts/tests/test-prometheus-alert-rules.py
 
     - name: Run validation fixtures
       run: |

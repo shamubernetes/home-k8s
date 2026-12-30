@@ -5,7 +5,6 @@ resources:
 - ./ocirepository.yaml
 - ./legacy-data-recovery-secrets.yaml
 - ./helmrelease.yaml
-- ../../../../templates/gatus/guarded
 - ./kopiur-original-data.yaml
 - ./kopiur-config-verification-baseline.yaml
 - ./kopiur-original-restore.yaml

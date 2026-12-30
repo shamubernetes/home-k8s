@@ -134,7 +134,7 @@ class CadenceTests(unittest.TestCase):
         self.assertTrue(dns_owner['spec']['prune'])
         self.assertNotEqual(dns_owner['metadata'].get('annotations', {}).get('kustomize.toolkit.fluxcd.io/reconcile'), 'disabled')
         app_root, = yaml_json('.', [app / 'app/kustomization.yaml'])
-        self.assertEqual(set(app_root['resources']), {'./service-nas-dns.yaml', '../../../../templates/gatus/guarded'})
+        self.assertEqual(set(app_root['resources']), {'./service-nas-dns.yaml'})
         dns, = yaml_json('.', [app / 'app/service-nas-dns.yaml'])
         self.assertEqual(dns['metadata']['name'], 'tunarr-nas-dns')
         self.assertEqual(dns['spec']['type'], 'ExternalName')

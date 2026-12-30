@@ -3,6 +3,8 @@ apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
 metadata:
   name: "${APP}-envoy-api"
+  annotations:
+    gatus.home-operations.com/enabled: "false"
 spec:
   hostnames:
   - "${ENVOY_SUBDOMAIN:-${APP}}.${HOME_DOMAIN}"

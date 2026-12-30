@@ -6,7 +6,6 @@ resources:
 - ./kopiur-shared-original-consumer.yaml
 - ./ocirepository.yaml
 - ./helmrelease.yaml
-- ../../../../templates/gatus/guarded
 components:
 - ../../../../components/helmrelease-defaults
 - ../../../../components/envoy-httproute-internal

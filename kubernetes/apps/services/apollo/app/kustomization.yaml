@@ -13,6 +13,17 @@ patches:
     kind: HTTPRoute
     name: .*ENVOY_ROUTE_NAME.*
   patch: |-
+    apiVersion: gateway.networking.k8s.io/v1
+    kind: HTTPRoute
+    metadata:
+      name: not-used
+      annotations:
+        gatus.home-operations.com/endpoint: |-
+          path: /v1/health
+- target:
+    kind: HTTPRoute
+    name: .*ENVOY_ROUTE_NAME.*
+  patch: |-
     - op: replace
       path: /spec/rules/0/backendRefs/0/port
       value: 4000

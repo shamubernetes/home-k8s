@@ -5,6 +5,5 @@ resources:
 - ./ocirepository.yaml
 - ./helmrelease.yaml
 - ./securitypolicy-metrics.yaml
-- ../../../../templates/gatus/external
 components:
 - ../../../../components/helmrelease-defaults

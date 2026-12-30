@@ -10,7 +10,6 @@ resources:
 - ./externalsecret.yaml
 - ./helmrelease.yaml
 - ./kopiur-original.yaml
-- ../../../../templates/gatus/external
 components:
 - ../../../../components/helmrelease-defaults
 - ../../../../components/envoy-httproute-external
@@ -23,6 +22,17 @@ patches:
 - path: ./kopiur-recurring-runtime-patch.yaml
 - path: ./kopiur-repositories-patch.yaml
 - path: ./kopiur-policy.yaml
+- target:
+    kind: HTTPRoute
+    name: .*ENVOY_ROUTE_NAME.*
+  patch: |-
+    apiVersion: gateway.networking.k8s.io/v1
+    kind: HTTPRoute
+    metadata:
+      name: not-used
+      annotations:
+        gatus.home-operations.com/endpoint: |-
+          path: /xrpc/_health
 - target:
     kind: HTTPRoute
     name: .*ENVOY_ROUTE_NAME.*

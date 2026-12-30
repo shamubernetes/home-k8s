@@ -7,7 +7,6 @@ resources:
 - ./helmrelease.yaml
 - ./kopiur-existing-originals.yaml
 - ./kopiur-sqlite-originals.yaml
-- ../../../../templates/gatus/external
 components:
 - ../../../../components/helmrelease-defaults
 - ../../../../components/envoy-httproute-external
@@ -31,6 +30,8 @@ patches:
     metadata:
       name: not-used
       annotations:
+        gatus.home-operations.com/endpoint: |-
+          path: /api/v1/status
         homepage.shamubernetes.com/enabled: "true"
         homepage.shamubernetes.com/name: Seerr
         homepage.shamubernetes.com/description: Request movies and shows

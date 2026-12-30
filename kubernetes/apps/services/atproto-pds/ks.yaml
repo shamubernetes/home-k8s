@@ -26,10 +26,6 @@ spec:
     substitute:
       APP: *app
       NAMESPACE: *namespace
-      GATUS_APP_NAME: AT Protocol PDS
-      GATUS_DOMAIN: kiliantyler.com
-      GATUS_PATH: /xrpc/_health
-      GATUS_SUBDOMAIN: pds
       VOLSYNC_CAPACITY: 20Gi
       VOLSYNC_PGID: "1000"
       VOLSYNC_PUID: "1000"

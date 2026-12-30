@@ -13,4 +13,3 @@ resources:
 - ./prometheusrule.yaml
 - ./networkpolicy.yaml
 - ./service.yaml
-- ../../../../templates/gatus/infrastructure

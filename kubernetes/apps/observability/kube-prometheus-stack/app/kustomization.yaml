@@ -9,6 +9,5 @@ resources:
 - ./httproute-envoy.yaml
 - ./observability-pipeline-prometheusrule.yaml
 - ./gatus-prometheusrule.yaml
-- ../../../../templates/gatus/guarded
 components:
 - ../../../../components/helmrelease-defaults

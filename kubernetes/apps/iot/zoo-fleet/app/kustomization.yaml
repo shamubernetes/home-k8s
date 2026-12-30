@@ -19,6 +19,8 @@ patches:
     metadata:
       name: not-used
       annotations:
+        gatus.home-operations.com/endpoint: |-
+          path: /readyz
         homepage.shamubernetes.com/enabled: "true"
         homepage.shamubernetes.com/name: Zoo Fleet
         homepage.shamubernetes.com/description: Manage household devices

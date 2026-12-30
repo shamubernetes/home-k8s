@@ -25,6 +25,4 @@ spec:
     substitute:
       APP: *app
       NAMESPACE: *namespace
-      GATUS_INTERNAL_APP: grafana-v5-service
-      GATUS_INTERNAL_PORT: "3000"
       ENVOY_BACKEND_NAME: grafana-v5-service

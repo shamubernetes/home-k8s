@@ -26,8 +26,6 @@ spec:
     substitute:
       APP: *app
       NAMESPACE: *namespace
-      GATUS_INTERNAL_PORT: "8123"
-      GATUS_SUBDOMAIN: ha
       ENVOY_SUBDOMAIN: ha
 ---
 # Dedicated prepared backends only. No app or capture activation.

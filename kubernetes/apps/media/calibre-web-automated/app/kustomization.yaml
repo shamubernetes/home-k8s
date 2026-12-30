@@ -9,7 +9,6 @@ resources:
 - ./ocirepository.yaml
 - ./pvc.yaml
 - ./helmrelease.yaml
-- ../../../../templates/gatus/guarded
 components:
 - ../../../../components/legacy-volsync-recovery-secrets
 - ../../../../components/helmrelease-defaults

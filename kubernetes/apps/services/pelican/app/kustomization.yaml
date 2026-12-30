@@ -14,6 +14,8 @@ patches:
     metadata:
       name: not-used
       annotations:
+        gatus.home-operations.com/endpoint: |-
+          path: /up
         homepage.shamubernetes.com/enabled: "true"
         homepage.shamubernetes.com/name: Pelican
         homepage.shamubernetes.com/description: Game server hosting panel
@@ -36,4 +38,3 @@ resources:
 - ./externalsecret.yaml
 - ./helmrelease.yaml
 - ./networkpolicy.yaml
-- ../../../../templates/gatus/external

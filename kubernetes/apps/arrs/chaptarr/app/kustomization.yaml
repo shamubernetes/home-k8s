@@ -10,7 +10,6 @@ resources:
 - ./externalsecret.yaml
 - ./pvc.yaml
 - ./helmrelease.yaml
-- ../../../../templates/gatus/guarded
 components:
 - ../../../../components/helmrelease-defaults
 - ../../../../components/envoy-oidc-protected

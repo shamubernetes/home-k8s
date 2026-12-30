@@ -26,9 +26,6 @@ spec:
       ENVOY_ROUTE_NAME: hubble-ui-envoy
       ENVOY_SUBDOMAIN: hubble
       ENVOY_BACKEND_NAME: hubble-ui
-      GATUS_DNS_CONFIGMAP_NAME: hubble-gatus-ep
-      GATUS_DNS_ENDPOINT_NAME: hubble
-      GATUS_SUBDOMAIN: hubble
 ---
 # yaml-language-server: $schema=https://k8s-schemas.pages.dev/kustomize.toolkit.fluxcd.io/kustomization_v1.json
 apiVersion: kustomize.toolkit.fluxcd.io/v1

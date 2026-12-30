@@ -6,7 +6,6 @@ resources:
 - ./kopiur-retained-pvc.yaml
 - ./helmrelease.yaml
 - ./httproute-envoy.yaml
-- ../../../../templates/gatus/external
 - ./kopiur-original.yaml
 components:
 - ../../../../components/helmrelease-defaults

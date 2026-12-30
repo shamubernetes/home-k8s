@@ -1417,14 +1417,47 @@ raise SystemExit(1)
             },
             ("pooler.postgresql.cnpg.io", "postgres17-pooler"): {
                 "metadata": {"name": "postgres17-pooler", "generation": 2},
-                "spec": {"instances": 2},
-                "status": {"phase": "active", "instances": 2},
+                "spec": {
+                    "instances": 2,
+                    "template": {
+                        "spec": {
+                            "containers": [
+                                {
+                                    "name": "pgbouncer",
+                                    "resources": {
+                                        "requests": {"cpu": "50m", "memory": "64Mi"},
+                                        "limits": {"memory": "128Mi"},
+                                    },
+                                }
+                            ]
+                        }
+                    },
+                },
+                "status": {
+                    "phase": "active",
+                    "instances": 2,
+                    "image": "ghcr.io/cloudnative-pg/pgbouncer:1.26.1",
+                },
             },
             ("deployment", "postgres17-pooler"): {
                 "metadata": {"name": "postgres17-pooler", "generation": 7},
                 "spec": {
                     "replicas": 2,
                     "selector": {"matchLabels": {"cnpg.io/poolerName": "postgres17-pooler"}},
+                    "template": {
+                        "spec": {
+                            "containers": [
+                                {
+                                    "name": "pgbouncer",
+                                    "image": "ghcr.io/cloudnative-pg/pgbouncer:1.26.1",
+                                    "resources": {
+                                        "requests": {"cpu": "50m", "memory": "64Mi"},
+                                        "limits": {"memory": "128Mi"},
+                                    },
+                                }
+                            ]
+                        }
+                    },
                 },
                 "status": {
                     "observedGeneration": 7,
@@ -1435,7 +1468,16 @@ raise SystemExit(1)
             },
             ("dragonfly.dragonflydb.io", "dragonfly"): {
                 "metadata": {"name": "dragonfly", "generation": 22},
-                "spec": {"replicas": 3},
+                "spec": {
+                    "replicas": 3,
+                    "image": "ghcr.io/dragonflydb/dragonfly:v2.2.1@sha256:aaa",
+                    "args": ["--proactor_threads=2"],
+                    "env": [{"name": "MAX_MEMORY", "value": "512"}],
+                    "resources": {
+                        "requests": {"cpu": "250m", "memory": "512Mi"},
+                        "limits": {"memory": "1Gi"},
+                    },
+                },
                 "status": {"phase": "Ready"},
             },
             ("statefulset", "dragonfly"): {
@@ -1444,6 +1486,25 @@ raise SystemExit(1)
                     "replicas": 3,
                     "updateStrategy": {"type": "OnDelete"},
                     "selector": {"matchLabels": {"app": "dragonfly"}},
+                    "template": {
+                        "spec": {
+                            "containers": [
+                                {
+                                    "name": "dragonfly",
+                                    "image": "ghcr.io/dragonflydb/dragonfly:v2.2.1@sha256:aaa",
+                                    "args": ["--alsologtostderr", "--proactor_threads=2"],
+                                    "env": [
+                                        {"name": "MAX_MEMORY", "value": "512"},
+                                        {"name": "HEALTHCHECK_PORT", "value": "9999"},
+                                    ],
+                                    "resources": {
+                                        "requests": {"cpu": "250m", "memory": "512Mi"},
+                                        "limits": {"memory": "1024Mi"},
+                                    },
+                                }
+                            ]
+                        }
+                    },
                 },
                 "status": {
                     "observedGeneration": 96,
@@ -1545,6 +1606,11 @@ raise SystemExit(1)
         def mutate_pooler_deployment_rolling(res: dict) -> None:
             res[("deployment", "postgres17-pooler")]["status"]["readyReplicas"] = 1
 
+        def mutate_pooler_spec_drift_resources(res: dict) -> None:
+            res[("pooler.postgresql.cnpg.io", "postgres17-pooler")]["spec"]["template"]["spec"]["containers"][0][
+                "resources"
+            ]["limits"]["memory"] = "256Mi"
+
         def mutate_dragonfly_rolling(res: dict) -> None:
             st = res[("dragonfly.dragonflydb.io", "dragonfly")]["status"]
             st["isRollingUpdate"] = True
@@ -1552,6 +1618,14 @@ raise SystemExit(1)
 
         def mutate_dragonfly_sts_not_ready(res: dict) -> None:
             res[("statefulset", "dragonfly")]["status"]["readyReplicas"] = 2
+
+        def mutate_dragonfly_spec_drift_image(res: dict) -> None:
+            res[("dragonfly.dragonflydb.io", "dragonfly")]["spec"]["image"] = (
+                "ghcr.io/dragonflydb/dragonfly:v2.2.2@sha256:bbb"
+            )
+
+        def mutate_dragonfly_spec_drift_resources(res: dict) -> None:
+            res[("dragonfly.dragonflydb.io", "dragonfly")]["spec"]["resources"]["limits"]["memory"] = "2Gi"
 
         def mutate_rabbitmq_stale_gen(res: dict) -> None:
             res[("rabbitmqcluster.rabbitmq.com", "rabbitmq")]["status"]["observedGeneration"] = 4
@@ -1570,8 +1644,11 @@ raise SystemExit(1)
             ("cnpg-cluster-stale-generation", "database_postgres17_postgresql.cnpg.io_Cluster", mutate_cluster_stale_gen, "postgres17", "observedGeneration 4 != generation 5"),
             ("cnpg-pooler-not-active", "database_postgres17-pooler_postgresql.cnpg.io_Pooler", mutate_pooler_not_active, "postgres17-pooler", "setting up"),
             ("cnpg-pooler-deployment-rolling", "database_postgres17-pooler_postgresql.cnpg.io_Pooler", mutate_pooler_deployment_rolling, "postgres17-pooler", "ready=1"),
+            ("cnpg-pooler-spec-drift-resources", "database_postgres17-pooler_postgresql.cnpg.io_Pooler", mutate_pooler_spec_drift_resources, "postgres17-pooler", "resources do not reflect desired spec"),
             ("dragonfly-rolling", "database_dragonfly_dragonflydb.io_Dragonfly", mutate_dragonfly_rolling, "dragonfly", "isRollingUpdate"),
             ("dragonfly-sts-not-ready", "database_dragonfly_dragonflydb.io_Dragonfly", mutate_dragonfly_sts_not_ready, "dragonfly", "readyReplicas 2 != desired 3"),
+            ("dragonfly-spec-drift-image", "database_dragonfly_dragonflydb.io_Dragonfly", mutate_dragonfly_spec_drift_image, "dragonfly", "v2.2.2@sha256:bbb"),
+            ("dragonfly-spec-drift-resources", "database_dragonfly_dragonflydb.io_Dragonfly", mutate_dragonfly_spec_drift_resources, "dragonfly", "resources do not reflect desired spec"),
             ("rabbitmq-stale-generation", "database_rabbitmq_rabbitmq.com_RabbitmqCluster", mutate_rabbitmq_stale_gen, "rabbitmq", "observedGeneration 4 != generation 5"),
             ("rabbitmq-not-ready", "database_rabbitmq_rabbitmq.com_RabbitmqCluster", mutate_rabbitmq_not_ready, "rabbitmq", "AllReplicasReady=False"),
         ]

@@ -11,6 +11,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
 from unittest import mock
 
@@ -612,6 +613,45 @@ class RepositoryRenderTests(unittest.TestCase):
             ["10.100.47.35", "10.100.47.48", "10.100.47.49", "10.100.47.50", "10.100.47.51"],
         )
         self.assertEqual((self.out_dir / "talosconfig").stat().st_mode & 0o777, 0o600)
+
+    def test_nodes_use_containerd_v2_cri_customization_and_spegel_registry_mirrors(self):
+        expected_registries = ["docker.io", "ghcr.io", "quay.io", "registry.k8s.io"]
+        expected_endpoint = [{"url": "http://127.0.0.1:30020"}]
+        expected_cri_plugins = {
+            "io.containerd.cri.v1.images": {
+                "discard_unpacked_layers": False,
+            },
+            "io.containerd.cri.v1.runtime": {
+                "device_ownership_from_security_context": True,
+                "enable_unprivileged_ports": True,
+                "enable_unprivileged_icmp": True,
+            },
+        }
+        for node in self.nodes:
+            with self.subTest(node=node):
+                (cri_doc,) = self.documents(node, "CRICustomizationConfig")
+                parsed_cri = tomllib.loads(cri_doc["content"])
+                self.assertEqual(parsed_cri, {"plugins": expected_cri_plugins})
+
+                mirrors = self.documents(node, "RegistryMirrorConfig")
+                self.assertEqual([doc["name"] for doc in mirrors], expected_registries)
+                for mirror in mirrors:
+                    self.assertEqual(mirror["endpoints"], expected_endpoint)
+                    self.assertFalse(mirror.get("skipFallback", False))
+
+                (auth_doc,) = self.documents(node, "RegistryAuthConfig")
+                self.assertEqual(auth_doc["name"], "ghcr.io")
+
+        spegel_values = load_yaml(ROOT / "kubernetes/apps/kube-system/spegel/app/helm-values.yaml")
+        self.assertIs(spegel_values["spegel"]["containerdMirrorAdd"], False)
+        self.assertEqual(
+            spegel_values["spegel"]["mirroredRegistries"],
+            [f"https://{reg}" for reg in expected_registries],
+        )
+        self.assertEqual(spegel_values["service"]["registry"]["nodePort"], 30020)
+
+        cilium_values = load_yaml(ROOT / "kubernetes/apps/kube-system/cilium/app/helm-values.yaml")
+        self.assertIs(cilium_values["loadBalancer"]["serviceTopology"], True)
 
     def test_unknown_cluster_key_fails_before_rendering(self):
         cluster_file = self.talos_dir / "cluster.yaml"

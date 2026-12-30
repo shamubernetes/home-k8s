@@ -1,4 +1,5 @@
 spegel:
+  containerdMirrorAdd: false
   mirroredRegistries:
   - https://docker.io
   - https://ghcr.io
@@ -8,7 +9,7 @@ spegel:
   containerdRegistryConfigPath: /etc/cri/conf.d/hosts
 service:
   registry:
-    hostPort: 29999
+    nodePort: 30020
 resources:
   requests:
     cpu: 25m

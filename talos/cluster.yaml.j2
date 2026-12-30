@@ -124,13 +124,36 @@ apiVersion: v1alpha1
 kind: CRICustomizationConfig
 name: home
 content: |-
-  [plugins."io.containerd.grpc.v1.cri"]
+  [plugins."io.containerd.cri.v1.images"]
+    discard_unpacked_layers = false
+  [plugins."io.containerd.cri.v1.runtime"]
+    device_ownership_from_security_context = true
     enable_unprivileged_ports = true
     enable_unprivileged_icmp = true
-  [plugins."io.containerd.grpc.v1.cri".containerd]
-    discard_unpacked_layers = false
-  [plugins."io.containerd.grpc.v1.cri".containerd.runtimes.runc]
-    discard_unpacked_layers = false
+---
+apiVersion: v1alpha1
+kind: RegistryMirrorConfig
+name: docker.io
+endpoints:
+  - url: http://127.0.0.1:30020
+---
+apiVersion: v1alpha1
+kind: RegistryMirrorConfig
+name: ghcr.io
+endpoints:
+  - url: http://127.0.0.1:30020
+---
+apiVersion: v1alpha1
+kind: RegistryMirrorConfig
+name: quay.io
+endpoints:
+  - url: http://127.0.0.1:30020
+---
+apiVersion: v1alpha1
+kind: RegistryMirrorConfig
+name: registry.k8s.io
+endpoints:
+  - url: http://127.0.0.1:30020
 ---
 apiVersion: v1alpha1
 kind: EtcFileConfig

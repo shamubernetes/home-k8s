@@ -1,0 +1,10 @@
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/kubernetes/master/poddisruptionbudget-policy-v1.json
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: barman-cloud
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: barman-cloud

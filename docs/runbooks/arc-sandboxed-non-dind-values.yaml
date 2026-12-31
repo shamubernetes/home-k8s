@@ -1,0 +1,54 @@
+# Reference non-DinD sandboxed ARC scale-set Helm values (K8S-272).
+# Preserves AGENTS.md capacity invariants (maxRunners >= 8, minRunners: 0)
+# without mutating K8S-236's control-plane architecture decision.
+nameOverride: ghar-set-sandbox-test
+runnerScaleSetName: ghar-set-sandbox-test
+githubConfigSecret: actions-runner-controller-auth-secret
+githubConfigUrl: https://github.com/shamubernetes
+minRunners: 0
+maxRunners: 8
+template:
+  spec:
+    runtimeClassName: gvisor
+    automountServiceAccountToken: false
+    affinity:
+      nodeAffinity:
+        requiredDuringSchedulingIgnoredDuringExecution:
+          nodeSelectorTerms:
+            - matchExpressions:
+                - key: kubernetes.io/hostname
+                  operator: NotIn
+                  values:
+                    - k8s-rhea
+    topologySpreadConstraints:
+      - maxSkew: 1
+        topologyKey: kubernetes.io/hostname
+        whenUnsatisfiable: DoNotSchedule
+        labelSelector:
+          matchLabels:
+            actions.github.com/scale-set-name: ghar-set-sandbox-test
+    containers:
+      - name: runner
+        image: ghcr.io/home-operations/actions-runner:2.339.1@sha256:134b7ee276b3f4aa1dc2b5284355605110fea03d3517a21d9b14838b1e52a1dc
+        command: ["/home/runner/run.sh"]
+        env:
+          - name: ACTIONS_RUNNER_REQUIRE_JOB_CONTAINER
+            value: "false"
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+              - ALL
+        volumeMounts:
+          - name: work
+            mountPath: /home/runner/_work
+        resources:
+          requests:
+            cpu: 1000m
+            memory: 1Gi
+    volumes:
+      - name: work
+        emptyDir: {}
+controllerServiceAccount:
+  name: ghar-controller
+  namespace: actions-runner-system

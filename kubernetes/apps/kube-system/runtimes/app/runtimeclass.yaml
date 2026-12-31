@@ -1,0 +1,35 @@
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/kubernetes/master/runtimeclass-node-v1.json
+apiVersion: node.k8s.io/v1
+kind: RuntimeClass
+metadata:
+  name: gvisor
+handler: runsc
+---
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/kubernetes/master/runtimeclass-node-v1.json
+apiVersion: node.k8s.io/v1
+kind: RuntimeClass
+metadata:
+  name: gvisor-kvm
+handler: runsc-kvm
+---
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/kubernetes/master/runtimeclass-node-v1.json
+apiVersion: node.k8s.io/v1
+kind: RuntimeClass
+metadata:
+  name: kata
+handler: kata
+overhead:
+  podFixed:
+    cpu: 250m
+    memory: 130Mi
+---
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/kubernetes/master/runtimeclass-node-v1.json
+apiVersion: node.k8s.io/v1
+kind: RuntimeClass
+metadata:
+  name: kata-qemu
+handler: kata-qemu
+overhead:
+  podFixed:
+    cpu: 250m
+    memory: 160Mi

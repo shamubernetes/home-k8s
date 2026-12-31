@@ -5,6 +5,7 @@ resources:
 - ./namespace.yaml
 - ./artifactgenerator.yaml
 - ./flux-operator/ks.yaml
+- ./flux-operator-mcp/ks.yaml
 - ./flux-instance/ks.yaml
 - ./webhooks/ks.yaml
 - ./monitoring/ks.yaml

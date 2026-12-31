@@ -23,7 +23,8 @@ SCHEMATIC = ROOT / "scripts/talos-schematic-id"
 guard = load_script_module("guard", GUARD)
 schematic_mod = load_script_module("talos_schematic_id", SCHEMATIC)
 
-ACTIVE_SCHEMATIC_ID = "5b3717ebb1bc80ddea39bb8ae3cfd3294bfcfb13e05dcd6f1aa54b8e8f9dbcc1"
+ACTIVE_SCHEMATIC_ID = "78b7c26f8b6144065d77e1f6eac22094a41d5bf4d3d2358550334cb1a1509fca"
+BASE_HARDWARE_SCHEMATIC_ID = "5b3717ebb1bc80ddea39bb8ae3cfd3294bfcfb13e05dcd6f1aa54b8e8f9dbcc1"
 VANILLA_SCHEMATIC_ID = "376567988ad370138ad8b2698212367b8edcb69b5fd68c80be1f2ec7d603b4ba"
 
 
@@ -53,7 +54,7 @@ class SchematicIdTests(unittest.TestCase):
             )
             res = subprocess.run([str(SCHEMATIC), str(reformatted)], text=True, capture_output=True)
             self.assertEqual(res.returncode, 0, res.stderr)
-            self.assertEqual(res.stdout.strip(), ACTIVE_SCHEMATIC_ID)
+            self.assertEqual(res.stdout.strip(), BASE_HARDWARE_SCHEMATIC_ID)
 
             empty = tmp / "empty.yaml"
             empty.write_text("customization: {}\n", encoding="utf-8")
@@ -323,7 +324,7 @@ else:
                 minijinja_calls = [c for c in calls if c["tool"] == "minijinja-cli"]
                 self.assertEqual(len(minijinja_calls), 4)
                 for call in minijinja_calls:
-                    self.assertIn(f"schematicID={ACTIVE_SCHEMATIC_ID}", call["args"])
+                    self.assertIn(f"schematicID={BASE_HARDWARE_SCHEMATIC_ID}", call["args"])
                 cluster_calls = [c for c in minijinja_calls if c["args"][-3].endswith("cluster.yaml.j2")]
                 self.assertEqual(len(cluster_calls), 2)
                 self.assertIn("node=cp-1", cluster_calls[0]["args"])
@@ -605,6 +606,7 @@ class RepositoryRenderTests(unittest.TestCase):
                 )
                 self.assertEqual(machine["nodeLabels"]["topology.kubernetes.io/region"], "main")
                 self.assertEqual(machine["nodeLabels"]["topology.kubernetes.io/zone"], "b")
+                self.assertEqual(machine["sysctls"].get("user.max_user_namespaces"), "11255")
                 self.assertEqual(len(self.documents(node, "CRICustomizationConfig")), 1)
                 self.assertEqual(len(self.documents(node, "EtcFileConfig")), 1)
                 self.assertEqual(len(self.documents(node, "RegistryAuthConfig")), 1)

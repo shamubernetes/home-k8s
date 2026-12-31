@@ -1,0 +1,57 @@
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/kubernetes/master/validatingadmissionpolicy-admissionregistration-v1.json
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: flux-operator-mcp
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups:
+          - fluxcd.controlplane.io
+          - helm.toolkit.fluxcd.io
+          - kustomize.toolkit.fluxcd.io
+          - notification.toolkit.fluxcd.io
+          - source.extensions.fluxcd.io
+          - source.toolkit.fluxcd.io
+        apiVersions: ["*"]
+        operations: ["UPDATE"]
+        resources: ["*"]
+  matchConditions:
+    - name: flux-operator-mcp
+      expression: 'request.userInfo.username == "system:serviceaccount:flux-system:flux-operator-mcp"'
+  validations:
+    - expression: >-
+        (!has(object.spec) && !has(oldObject.spec)) ||
+        (has(object.spec) && has(oldObject.spec) &&
+          object.spec.all(k, k == "suspend" || (k in oldObject.spec && object.spec[k] == oldObject.spec[k])) &&
+          oldObject.spec.all(k, k == "suspend" || k in object.spec))
+      message: flux-operator-mcp may only change spec.suspend
+    - expression: object.metadata.?ownerReferences == oldObject.metadata.?ownerReferences
+      message: flux-operator-mcp may not change ownerReferences
+    - expression: object.metadata.?finalizers == oldObject.metadata.?finalizers
+      message: flux-operator-mcp may not change finalizers
+    - expression: object.metadata.?labels == oldObject.metadata.?labels
+      message: flux-operator-mcp may not change labels
+    - expression: >-
+        object.metadata.?annotations.orValue({}).all(k,
+          k.startsWith("reconcile.fluxcd.io/") ||
+          k.startsWith("fluxcd.controlplane.io/reconcile") ||
+          (k in oldObject.metadata.?annotations.orValue({}) &&
+           object.metadata.annotations[k] == oldObject.metadata.annotations[k])
+        ) &&
+        oldObject.metadata.?annotations.orValue({}).all(k,
+          k.startsWith("reconcile.fluxcd.io/") ||
+          k.startsWith("fluxcd.controlplane.io/reconcile") ||
+          k in object.metadata.?annotations.orValue({})
+        )
+      message: flux-operator-mcp may only change reconcile.fluxcd.io/* or fluxcd.controlplane.io/reconcile* annotations
+---
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/kubernetes/master/validatingadmissionpolicybinding-admissionregistration-v1.json
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: flux-operator-mcp
+spec:
+  policyName: flux-operator-mcp
+  validationActions: ["Deny"]

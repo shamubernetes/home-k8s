@@ -190,6 +190,7 @@ jobs:
         python scripts/tests/test-bootstrap-helmfile.py
         python scripts/tests/test-lefthook-tooling.py
         python scripts/tests/test-talos-config-migration.py
+        python scripts/tests/test-sandbox-runtimes-and-flux-mcp.py
 
         PYTHONPATH=scripts/tests python -m unittest test_k92_current_original_inputs
         PYTHONPATH=scripts/tests python -m unittest test_k92_grimmory_database_api

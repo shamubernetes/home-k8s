@@ -8,7 +8,7 @@ spec:
   replicas: 1
   deploymentStrategy: Recreate
   # Follow upstream's stable channel; Renovate updates only its immutable digest.
-  image: docker.io/n8nio/n8n:stable@sha256:c4fbd417238ab9a44c29ef191a1ff09334db120ab5c3315db6983f274a6427c9
+  image: docker.io/n8nio/n8n:stable@sha256:99c1425f3661ec39acabcb81d0155957a928e4b56a484c29cf15272bb1153bdc
   imagePullPolicy: IfNotPresent
   timezone: "America/New_York"
 

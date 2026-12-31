@@ -7,6 +7,7 @@ resources:
 - ./externalsecret.yaml
 - ./helmrelease.yaml
 - ./httproute-envoy.yaml
+- ./ceph-storage-prometheusrule.yaml
 - ./observability-pipeline-prometheusrule.yaml
 - ./gatus-prometheusrule.yaml
 components:

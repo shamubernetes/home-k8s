@@ -1,0 +1,148 @@
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/monitoring.coreos.com/prometheusrule_v1.json
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: ceph-storage-health
+  namespace: observability
+spec:
+  groups:
+  - name: node-exporter-storage.rules
+    rules:
+    - record: kube_pod_volume:readonly_mapped
+      expr: |
+        label_replace(
+          label_replace(
+            max without (namespace, pod, container, endpoint, service) (
+              node_filesystem_readonly{
+                job="node-exporter",
+                mountpoint=~"/var/lib/kubelet/pods/[^/]+/volumes/[^/]+/.+",
+                fstype!~"tmpfs|overlay|nsfs|nfs4?"
+              } == 1
+            ),
+            "uid", "$1", "mountpoint", "^/var/lib/kubelet/pods/([^/]+)/.*$"
+          ),
+          "volumename", "$1", "mountpoint", "^/var/lib/kubelet/pods/[^/]+/volumes/[^/]+/([^/]+)(?:/.*)?$"
+        )
+        * on (uid) group_left (namespace, pod)
+        max by (uid, namespace, pod) (kube_pod_info)
+    - alert: KubeVolumeReadOnly
+      expr: |
+        (
+          kube_pod_volume:readonly_mapped
+          * on (namespace, volumename) group_left (persistentvolumeclaim, storageclass)
+          max by (namespace, volumename, persistentvolumeclaim, storageclass) (
+            kube_persistentvolumeclaim_info{volumename!=""}
+          )
+        )
+        or
+        (
+          kube_pod_volume:readonly_mapped
+          unless on (namespace, volumename)
+          max by (namespace, volumename) (
+            kube_persistentvolumeclaim_info{volumename!=""}
+          )
+        )
+      for: 2m
+      labels:
+        severity: critical
+      annotations:
+        summary: "Read-only volume on pod {{ $labels.namespace }}/{{ $labels.pod }}{{ if $labels.persistentvolumeclaim }} (PVC {{ $labels.persistentvolumeclaim }}){{ end }} on {{ $labels.kubernetes_node }}"
+        description: >-
+          A volume mounted by pod {{ $labels.namespace }}/{{ $labels.pod }}
+          {{ if $labels.persistentvolumeclaim }}(PVC {{ $labels.persistentvolumeclaim }}) {{ end }}on node
+          {{ $labels.kubernetes_node }} is mounted read-only (device {{ $labels.device }}, mountpoint
+          {{ $labels.mountpoint }}). This typically follows errors=remount-ro after Ceph RBD session loss
+          or storage I/O errors; once storage is healthy, scale the workload to 0 and back to remap it read-write.
+    - record: kube_pod_volume:emergency_ro_mapped
+      expr: |
+        label_replace(
+          label_replace(
+            max without (namespace, pod, container, endpoint, service) (
+              node_filesystem_emergency_ro{
+                job="node-exporter",
+                mountpoint=~"/var/lib/kubelet/pods/[^/]+/volumes/[^/]+/.+"
+              } == 1
+            ),
+            "uid", "$1", "mountpoint", "^/var/lib/kubelet/pods/([^/]+)/.*$"
+          ),
+          "volumename", "$1", "mountpoint", "^/var/lib/kubelet/pods/[^/]+/volumes/[^/]+/([^/]+)(?:/.*)?$"
+        )
+        * on (uid) group_left (namespace, pod)
+        max by (uid, namespace, pod) (kube_pod_info)
+    - alert: KubeVolumeEmergencyReadOnly
+      expr: |
+        (
+          kube_pod_volume:emergency_ro_mapped
+          * on (namespace, volumename) group_left (persistentvolumeclaim, storageclass)
+          max by (namespace, volumename, persistentvolumeclaim, storageclass) (
+            kube_persistentvolumeclaim_info{volumename!=""}
+          )
+        )
+        or
+        (
+          kube_pod_volume:emergency_ro_mapped
+          unless on (namespace, volumename)
+          max by (namespace, volumename) (
+            kube_persistentvolumeclaim_info{volumename!=""}
+          )
+        )
+      for: 2m
+      labels:
+        severity: critical
+      annotations:
+        summary: "Emergency read-only ext4 volume on pod {{ $labels.namespace }}/{{ $labels.pod }}{{ if $labels.persistentvolumeclaim }} (PVC {{ $labels.persistentvolumeclaim }}){{ end }} on {{ $labels.kubernetes_node }}"
+        description: >-
+          A volume mounted by pod {{ $labels.namespace }}/{{ $labels.pod }}
+          {{ if $labels.persistentvolumeclaim }}(PVC {{ $labels.persistentvolumeclaim }}) {{ end }}on node
+          {{ $labels.kubernetes_node }} entered ext4 emergency_ro (device {{ $labels.device }}, mountpoint
+          {{ $labels.mountpoint }}). The mount flag remains rw while writes silently fail. Scale the
+          workload to 0 and back to unmap and remap the RBD device read-write.
+    - alert: KubeVolumeEmergencyReadOnlyCollectorStale
+      expr: |
+        (
+          time() - node_filesystem_emergency_ro_last_scan_timestamp_seconds{job="node-exporter"} > 300
+        )
+        or
+        (
+          up{job="node-exporter"} == 1
+          unless on (instance, kubernetes_node)
+          node_filesystem_emergency_ro_last_scan_timestamp_seconds{job="node-exporter"}
+        )
+      for: 10m
+      labels:
+        severity: warning
+      annotations:
+        summary: "emergency_ro collector stale or missing on {{ $labels.kubernetes_node }}"
+        description: >-
+          The node-exporter emergency-ro-collector sidecar on {{ $labels.kubernetes_node }} ({{ $labels.instance }})
+          has not refreshed node_filesystem_emergency_ro_last_scan_timestamp_seconds within the last 5 minutes.
+          Ext4 emergency read-only detection is blind on this node until the sidecar recovers.
+  - name: ceph-client-fence.rules
+    rules:
+    - alert: CephClientFenced
+      expr: |
+        increase(ceph_cluster_osd_blocklist_count[10m]) > 0
+        and
+        delta(ceph_cluster_osd_blocklist_count[10m]) > 0
+      for: 0m
+      labels:
+        severity: warning
+      annotations:
+        summary: "A Ceph client was blocklisted (exclusive-lock break)."
+        description: >-
+          ceph osd blocklist ls gained an entry in the last 10 minutes on cluster {{ $labels.cluster }}.
+          If the blocklisted entry is a node kernel RBD client, RBD volumes mapped on that node will flip
+          to read-only (or ext4 emergency_ro) on their next write. Recover by scaling affected RBD workloads
+          on that node to 0 and back to unmap every image cleanly, or rebooting the node; do not force-delete
+          pods or delete VolumeAttachments.
+    - alert: CephMonElectionStorm
+      expr: max by (cluster) (round(increase(ceph_mon_num_elections[15m]))) > 2
+      for: 0m
+      labels:
+        severity: warning
+      annotations:
+        summary: "Ceph monitors are re-electing repeatedly."
+        description: >-
+          At least {{ $value | printf "%.0f" }} Ceph monitor elections occurred in the last 15 minutes
+          on cluster {{ $labels.cluster }}. A node may be dropping off the network or stalling; kernel
+          RBD watches expire after 30s and subsequent exclusive-lock grabs can fence the client.

@@ -143,6 +143,62 @@ spec:
         tag: v1.13.1-distroless@sha256:dbc46b5381ae47c5634a6ad16d7b4862191979b0ba4f4cfbdee85e5aa2fcd1e3
         distroless: false
       fullnameOverride: node-exporter
+      # Expose CSI pod volume mounts under /var/lib/kubelet/pods/ so
+      # node_filesystem_readonly detects read-only RBD remounts, while still
+      # excluding CSI globalmount plugins, subPath bind duplicates, tmpfs pod
+      # mounts, and NFS shares so existing node_filesystem_* alerts stay clean.
+      defaultArgs:
+      - --collector.filesystem.mount-points-exclude=^/(dev|proc|sys|run/containerd/.+|var/lib/docker/.+|var/lib/kubelet/plugins/.+|var/lib/kubelet/pods/[^/]+/(volume-subpaths|containers|etc-hosts)/.+|var/lib/kubelet/pods/[^/]+/volumes/kubernetes\.io~(secret|projected|empty-dir|configmap|downward-api|nfs)/.+)($|/)
+      - --collector.filesystem.fs-types-exclude=^(autofs|binfmt_misc|bpf|cgroup2?|configfs|debugfs|devpts|devtmpfs|fusectl|hugetlbfs|iso9660|mqueue|nfs4?|nsfs|overlay|proc|procfs|pstore|rpc_pipefs|securityfs|selinuxfs|squashfs|sysfs|tracefs|erofs)$
+      extraArgs:
+      - --collector.textfile.directory=/run/textfile
+      # ext4 emergency_ro keeps the mount flag rw so node_filesystem_readonly
+      # misses it. This sidecar reads /host/proc/1/mounts and exports
+      # node_filesystem_emergency_ro plus a liveness timestamp via textfile.
+      sidecarVolumeMount:
+      - name: emergency-ro-textfile
+        mountPath: /run/textfile
+        readOnly: false
+      sidecars:
+      - name: emergency-ro-collector
+        image: docker.io/library/busybox:1.38.0@sha256:850f8d5ddea5167d5818f023fbbf809d9dcffc9d3c844e597e26b27b401ab7d5
+        command:
+        - /bin/sh
+        - -c
+        - |
+          set -eu
+          while true; do
+            f=/run/textfile/emergency_ro.prom
+            {
+              echo '# HELP node_filesystem_emergency_ro ext4 filesystem in emergency read-only state after an I/O error (mount flag stays rw). 1 = emergency_ro.'
+              echo '# TYPE node_filesystem_emergency_ro gauge'
+              awk '$4 ~ /(^|,)emergency_ro(,|$)/ && !seen[$1 SUBSEP $2]++ { dev=$1; mp=$2; gsub(/\\/, "\\\\", dev); gsub(/"/, "\\\"", dev); gsub(/\\/, "\\\\", mp); gsub(/"/, "\\\"", mp); print "node_filesystem_emergency_ro{device=\"" dev "\",mountpoint=\"" mp "\"} 1" }' /host/proc/1/mounts
+              echo '# HELP node_filesystem_emergency_ro_last_scan_timestamp_seconds Unix time of the last scan (collector liveness).'
+              echo '# TYPE node_filesystem_emergency_ro_last_scan_timestamp_seconds gauge'
+              echo "node_filesystem_emergency_ro_last_scan_timestamp_seconds $(date +%s)"
+            } > "$f.tmp" && mv "$f.tmp" "$f"
+            sleep 30
+          done
+        securityContext:
+          runAsUser: 65534
+          runAsGroup: 65534
+          runAsNonRoot: true
+          readOnlyRootFilesystem: true
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop: ["ALL"]
+          seccompProfile:
+            type: RuntimeDefault
+        volumeMounts:
+        - name: proc
+          mountPath: /host/proc
+          readOnly: true
+        resources:
+          requests:
+            cpu: 10m
+            memory: 32Mi
+          limits:
+            memory: 32Mi
       resources:
         requests:
           cpu: 35m

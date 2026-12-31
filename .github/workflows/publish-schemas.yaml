@@ -41,7 +41,7 @@ jobs:
     # Export direct tool bin paths instead of Mise shims so .mise.toml [env]
     # does not override the step-level KUBECONFIG passed to crd-extractor.sh.
     - name: Setup workflow tools
-      uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
+      uses: jdx/mise-action@186c1e6956aee58542de6e7351b962c1cfdb5f59 # v5.9.0
       with:
         install_args: kubectl yq jq
         cache: false

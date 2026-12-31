@@ -11,8 +11,10 @@ Validates a GitOps app without applying it:
   2. server-side dry-run non-Secret manifests from the app kustomization
   3. resolve repository-declared chart sources and merge Flux valuesFrom inputs
   4. helm template each HelmRelease with Flux-like common substitutions
-  5. reject malformed chart documents and unpinned rendered images
-  6. server-side dry-run rendered chart output
+  5. reject malformed chart documents, unpinned rendered images and images from
+     registries that scripts/talos-image-plan does not allow
+  6. server-side dry-run rendered chart output, plus one Pod per workload so
+     Kyverno policies and Pod validation run before merge
 
 --offline skips cluster reads and server-side dry-runs. All required valuesFrom
 resources must then be present in the rendered app context.
@@ -302,14 +304,60 @@ if [[ -f "$ks_path" ]]; then
   fi
 fi
 
+# kubectl refuses -n for a document that names another namespace, so those go in a
+# second call. Server-side apply also accepts objects too large for the
+# last-applied annotation, such as big CRDs.
+dry_run_apply() {
+  local manifests=$1 apply_namespace=$2 own="${tmpdir}/own-namespace.yaml" other="${tmpdir}/other-namespace.yaml"
+  local -a apply=(apply --server-side --force-conflicts --dry-run=server)
+  NS=$apply_namespace yq 'select((.metadata.namespace // strenv(NS)) == strenv(NS))' "$manifests" > "$own"
+  NS=$apply_namespace yq 'select((.metadata.namespace // strenv(NS)) != strenv(NS))' "$manifests" > "$other"
+  [[ ! -s $own ]] || bounded_kubectl "${apply[@]}" -n "$apply_namespace" -f "$own" >/dev/null
+  [[ ! -s $other ]] || bounded_kubectl "${apply[@]}" -f "$other" >/dev/null
+}
+
+# Check the Pods that the workloads in a manifest will create. The Talos image
+# gate rejects unlisted registries, and applying a Deployment never creates its
+# Pods, so without this a Kyverno policy or Pod rule that rejects them shows up
+# only after merge. The ServiceAccount may be new in this change, so leave it out.
+check_workload_pods() {
+  local manifests=$1 pod_namespace=$2 pods="${tmpdir}/pods.json"
+  yq -o=json -I=0 'select(.kind != null)' "$manifests" | jq -c --arg namespace "$pod_namespace" '
+    . as $workload |
+    (if .kind == "Pod" then .
+     elif .kind == "CronJob" then .spec.jobTemplate.spec.template
+     elif .kind == "Deployment" or .kind == "StatefulSet" or .kind == "DaemonSet" or .kind == "Job" then .spec.template
+     else empty end) |
+    {
+      apiVersion: "v1",
+      kind: "Pod",
+      metadata: {
+        generateName: (("\($workload.kind)-\($workload.metadata.name)" | ascii_downcase)[:57] + "-"),
+        namespace: ($workload.metadata.namespace // $namespace),
+        labels: .metadata.labels,
+        annotations: .metadata.annotations
+      },
+      spec: (.spec | del(.serviceAccountName, .serviceAccount) |
+        .volumes = ((.volumes // []) + [$workload.spec.volumeClaimTemplates[]? | {name: .metadata.name, emptyDir: {}}]))
+    }
+  ' > "$pods"
+  [[ -s $pods ]] || return 0
+  jq -r '.spec | (.initContainers, .containers)[]? | .image // empty' "$pods" |
+    "${repo_root}/scripts/talos-image-plan" check-registries
+  if [[ $offline == false ]]; then
+    bounded_kubectl create --dry-run=server -f "$pods" >/dev/null
+  fi
+}
+
 if [[ $offline == false ]]; then
   printf '==> server dry-run app manifests, skipping raw Secret docs\n'
   yq 'select(.kind != "Secret")' "$app_substituted" > "$non_secret"
   if [[ -s "$non_secret" ]]; then
-    bounded_kubectl apply --dry-run=server -f "$non_secret" >/dev/null
+    dry_run_apply "$non_secret" "$namespace"
   fi
 fi
 "${repo_root}/scripts/check-image-pins" "$app_substituted"
+check_workload_pods "$app_substituted" "$namespace"
 
 if [[ -n ${HELM_SOURCES_FILE:-} ]]; then
   [[ -s $HELM_SOURCES_FILE ]] || {
@@ -402,7 +450,9 @@ while IFS= read -r release_name; do
     --helmrelease "$hr" --values "$values_subst" --label "${app_path} (${release_name})"
 
   printf '    %s -> %s (%s)\n' "$release_name" "$chart_ref" "${version:-no explicit version}"
-  helm_args=(template "$release_name" "$chart_ref" -n "$target_namespace" -f "$values_subst")
+  # helm template cannot see that the cluster serves the stable HTTPRoute API.
+  helm_args=(template "$release_name" "$chart_ref" -n "$target_namespace" -f "$values_subst"
+    --api-versions gateway.networking.k8s.io/v1/HTTPRoute)
   if [[ $tests_enabled != true ]]; then
     helm_args+=(--skip-tests)
   fi
@@ -432,8 +482,9 @@ while IFS= read -r release_name; do
     image_status=1
   fi
   if [[ $offline == false ]]; then
-    bounded_kubectl apply --dry-run=server -n "$target_namespace" -f "$rendered_valid" >/dev/null
+    dry_run_apply "$rendered_valid" "$target_namespace"
   fi
+  check_workload_pods "$rendered_valid" "$target_namespace"
   idx=$((idx + 1))
 done < "$hr_names"
 

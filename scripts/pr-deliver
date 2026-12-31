@@ -20,7 +20,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 REPO_ROOT = SCRIPT_DIR.parent
 sys.path.insert(0, str(SCRIPT_DIR))
 
-from lib.maintenance.state import CONFLICT_EXIT_CODE  # noqa: E402
+from lib.maintenance.state import CONFLICT_EXIT_CODE, format_reported_alerts  # noqa: E402
 from lib.rollout_scope import (  # noqa: E402
     ScopeError,
     build_maintenance_scope,
@@ -894,6 +894,8 @@ def main(argv: list[str] | None = None) -> int:
             f"scope={'namespace' if classification.is_namespace_scoped else 'cluster-wide'}",
             flush=True,
         )
+        if window.get("reportedAlerts"):
+            print(format_reported_alerts("begin", window["reportedAlerts"]), flush=True)
 
         merge_cmd = [
             "pr",
@@ -969,6 +971,12 @@ def main(argv: list[str] | None = None) -> int:
                 file=sys.stderr,
             )
             return close_result.returncode
+        try:
+            close_payload = json.loads(close_result.stdout or "{}")
+        except json.JSONDecodeError:
+            close_payload = {}
+        if isinstance(close_payload, dict) and close_payload.get("reportedAlerts"):
+            print(format_reported_alerts("end", close_payload["reportedAlerts"]), flush=True)
 
         print(
             f"delivered {repo}#{pr_number} at {merge_sha}: Flux converged, workloads healthy, "

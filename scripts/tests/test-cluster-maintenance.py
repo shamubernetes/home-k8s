@@ -2130,6 +2130,650 @@ class ClusterMaintenanceTest(unittest.TestCase):
             expected=1,
         )
 
+    def make_fake_kubectl(
+        self,
+        *,
+        kustomizations=None,
+        helmreleases=None,
+        namespace_items=None,
+        fail_error=None,
+    ):
+        """Write a deterministic fake kubectl serving Kustomizations, HelmReleases, and workloads."""
+        data_file = Path(self.tmpdir.name, "kubectl-fixtures.json")
+        data_file.write_text(
+            json.dumps(
+                {
+                    "kustomizations": kustomizations or {},
+                    "helmreleases": helmreleases or {},
+                    "namespaceItems": namespace_items or {},
+                    "failError": fail_error,
+                }
+            )
+        )
+        script = Path(self.tmpdir.name, "fake-kubectl.py")
+        script.write_text(
+            "#!/usr/bin/env python3\n"
+            "import json, sys\n"
+            f"data = json.loads(open({str(data_file)!r}).read())\n"
+            "if data['failError']:\n"
+            "    sys.stderr.write(data['failError'] + '\\n')\n"
+            "    raise SystemExit(1)\n"
+            "args = sys.argv[1:]\n"
+            "ns = ''\n"
+            "i = 0\n"
+            "rest = []\n"
+            "while i < len(args):\n"
+            "    if args[i] == '-n':\n"
+            "        ns = args[i + 1]\n"
+            "        i += 2\n"
+            "    elif args[i] == '--kubeconfig':\n"
+            "        i += 2\n"
+            "    elif args[i] == '-o':\n"
+            "        i += 2\n"
+            "    else:\n"
+            "        rest.append(args[i])\n"
+            "        i += 1\n"
+            "if len(rest) >= 2 and rest[0] == 'get':\n"
+            "    kind = rest[1]\n"
+            "    name = rest[2] if len(rest) >= 3 else None\n"
+            "    if kind.startswith('kustomization'):\n"
+            "        obj = data['kustomizations'].get(name)\n"
+            "        if obj is None:\n"
+            "            sys.stderr.write(f'Error from server (NotFound): kustomizations \"{name}\" not found\\n')\n"
+            "            raise SystemExit(1)\n"
+            "        print(json.dumps(obj))\n"
+            "        raise SystemExit(0)\n"
+            "    if kind.startswith('helmrelease'):\n"
+            "        obj = data['helmreleases'].get(f'{ns}/{name}')\n"
+            "        if obj is None:\n"
+            "            sys.stderr.write(f'Error from server (NotFound): helmreleases \"{name}\" not found\\n')\n"
+            "            raise SystemExit(1)\n"
+            "        print(json.dumps(obj))\n"
+            "        raise SystemExit(0)\n"
+            "    if ',' in kind:\n"
+            "        items = data['namespaceItems'].get(ns, [])\n"
+            "        print(json.dumps({'apiVersion': 'v1', 'kind': 'List', 'items': items}))\n"
+            "        raise SystemExit(0)\n"
+            "sys.stderr.write(f'unexpected kubectl args: {args!r}\\n')\n"
+            "raise SystemExit(1)\n"
+        )
+        script.chmod(0o755)
+        return str(script)
+
+    def kanvil_kubectl_fixtures(self):
+        return {
+            "kustomizations": {
+                "kanvil": {
+                    "metadata": {"name": "kanvil", "namespace": "flux-system"},
+                    "spec": {"targetNamespace": "services"},
+                    "status": {
+                        "inventory": {
+                            "entries": [
+                                {"id": "services_kanvil_helm.toolkit.fluxcd.io_HelmRelease"},
+                                {"id": "services_kanvil-secret_external-secrets.io_ExternalSecret"},
+                                {"id": "services_kanvil-config__PersistentVolumeClaim"},
+                            ]
+                        }
+                    },
+                }
+            },
+            "helmreleases": {
+                "services/kanvil": {
+                    "metadata": {"name": "kanvil", "namespace": "services"},
+                    "spec": {"releaseName": "kanvil", "targetNamespace": "services"},
+                }
+            },
+            "namespace_items": {
+                "services": [
+                    {
+                        "kind": "Deployment",
+                        "metadata": {
+                            "name": "kanvil",
+                            "namespace": "services",
+                            "annotations": {
+                                "meta.helm.sh/release-name": "kanvil",
+                                "meta.helm.sh/release-namespace": "services",
+                            },
+                            "labels": {"app.kubernetes.io/instance": "kanvil"},
+                        },
+                        "spec": {
+                            "selector": {"matchLabels": {"app.kubernetes.io/name": "kanvil"}},
+                            "template": {
+                                "spec": {
+                                    "volumes": [
+                                        {"name": "data", "persistentVolumeClaim": {"claimName": "kanvil-data"}}
+                                    ]
+                                }
+                            },
+                        },
+                    },
+                    {
+                        "kind": "ReplicaSet",
+                        "metadata": {
+                            "name": "kanvil-7f8b9c6d5",
+                            "namespace": "services",
+                            "ownerReferences": [{"kind": "Deployment", "name": "kanvil"}],
+                        },
+                    },
+                    {
+                        "kind": "Pod",
+                        "metadata": {
+                            "name": "kanvil-7f8b9c6d5-abcde",
+                            "namespace": "services",
+                            "labels": {"app.kubernetes.io/name": "kanvil"},
+                            "ownerReferences": [{"kind": "ReplicaSet", "name": "kanvil-7f8b9c6d5"}],
+                        },
+                        "spec": {
+                            "volumes": [
+                                {"name": "data", "persistentVolumeClaim": {"claimName": "kanvil-data"}}
+                            ]
+                        },
+                    },
+                    {
+                        "kind": "PersistentVolumeClaim",
+                        "metadata": {
+                            "name": "kanvil-data",
+                            "namespace": "services",
+                            "annotations": {
+                                "meta.helm.sh/release-name": "kanvil",
+                                "meta.helm.sh/release-namespace": "services",
+                            },
+                        },
+                    },
+                    {
+                        "kind": "Deployment",
+                        "metadata": {
+                            "name": "homarr",
+                            "namespace": "services",
+                            "annotations": {"meta.helm.sh/release-name": "homarr"},
+                        },
+                        "spec": {"selector": {"matchLabels": {"app.kubernetes.io/name": "homarr"}}},
+                    },
+                    {
+                        "kind": "Pod",
+                        "metadata": {
+                            "name": "homarr-6c5b4a3d2-zzzzz",
+                            "namespace": "services",
+                            "labels": {"app.kubernetes.io/name": "homarr"},
+                        },
+                    },
+                    {
+                        "kind": "PersistentVolumeClaim",
+                        "metadata": {
+                            "name": "homarr-config",
+                            "namespace": "services",
+                            "annotations": {"meta.helm.sh/release-name": "homarr"},
+                        },
+                    },
+                ]
+            },
+        }
+
+    def test_kustomization_window_opens_and_closes_past_unrelated_alerts_and_reports_them(self):
+        kubectl = self.make_fake_kubectl(**self.kanvil_kubectl_fixtures())
+        env = self.command_env(KUBECTL_BIN=kubectl)
+        # Active before begin: another app in another namespace + another app in the same namespace.
+        self.alertmanager.add_alert(
+            "KubePodCrashLooping", severity="critical", namespace="media", pod="stash-7c4d9f8b7f-11111"
+        )
+        self.alertmanager.add_alert(
+            "KubeDeploymentReplicasMismatch", severity="warning", namespace="services", deployment="homarr"
+        )
+
+        started = self.run_command(
+            "begin", "--reason", "PR #901: kanvil", *self.scoped_args(), "--kustomization", "kanvil", env=env
+        )
+        start_output = json.loads(started.stdout)
+        self.assertEqual(start_output["state"], "active")
+        reported_begin = {item["alertname"]: item for item in start_output["reportedAlerts"]}
+        self.assertEqual(set(reported_begin), {"KubePodCrashLooping", "KubeDeploymentReplicasMismatch"})
+        self.assertEqual(reported_begin["KubePodCrashLooping"]["pod"], "stash-7c4d9f8b7f-11111")
+        self.assertEqual(reported_begin["KubeDeploymentReplicasMismatch"]["deployment"], "homarr")
+        self.assertIn("KubePodCrashLooping", started.stderr)
+        self.assertIn("KubeDeploymentReplicasMismatch", started.stderr)
+
+        saved = json.loads(Path(self.tmpdir.name, "maintenance.json").read_text())
+        self.assertEqual(len(saved["activeAlertsAtBegin"]), 2)
+        for recorded in saved["activeAlertsAtBegin"]:
+            self.assertNotIn("severity", recorded)
+
+        # New alerts on other apps start during the window.
+        self.alertmanager.add_alert(
+            "KubePodNotReady",
+            severity="warning",
+            namespace="arrs",
+            pod="wizarr-5a6b7c8d9-22222",
+            silenced_by=[start_output["silenceId"]],
+        )
+        self.alertmanager.add_alert(
+            "KubePersistentVolumeFillingUp",
+            severity="warning",
+            namespace="services",
+            persistentvolumeclaim="homarr-config",
+            silenced_by=[start_output["silenceId"]],
+        )
+
+        ended = self.run_command("end", "--id", start_output["silenceId"], env=env)
+        end_output = json.loads(ended.stdout)
+        self.assertEqual(end_output["state"], "expired")
+        reported_end = {item["alertname"]: item for item in end_output["reportedAlerts"]}
+        self.assertEqual(
+            set(reported_end),
+            {
+                "KubePodCrashLooping",
+                "KubeDeploymentReplicasMismatch",
+                "KubePodNotReady",
+                "KubePersistentVolumeFillingUp",
+            },
+        )
+        self.assertIn("KubePodNotReady", ended.stderr)
+        self.assertIn("KubePersistentVolumeFillingUp", ended.stderr)
+        self.assertFalse(Path(self.tmpdir.name, "maintenance.json").exists())
+
+    def test_kustomization_window_blocks_for_owned_objects_and_workloadless_target_namespace_alerts(self):
+        kubectl = self.make_fake_kubectl(**self.kanvil_kubectl_fixtures())
+        env = self.command_env(KUBECTL_BIN=kubectl)
+
+        # Active alert on an owned workload still blocks begin.
+        self.alertmanager.add_alert(
+            "KubeDeploymentReplicasMismatch", severity="warning", namespace="services", deployment="kanvil"
+        )
+        blocked_begin = self.run_command(
+            "begin", "--reason", "PR #902: kanvil", "--kustomization", "kanvil", env=env, expected=1
+        )
+        self.assertIn("KubeDeploymentReplicasMismatch", blocked_begin.stderr)
+        self.assertEqual(self.alertmanager.posts, [])
+
+        # Clear and open cleanly, then test each owned category at end.
+        cases = [
+            (
+                "helm_deployment",
+                "KubeDeploymentReplicasMismatch",
+                {"namespace": "services", "deployment": "kanvil"},
+            ),
+            (
+                "owned_pod",
+                "KubePodCrashLooping",
+                {"namespace": "services", "pod": "kanvil-7f8b9c6d5-abcde"},
+            ),
+            (
+                "helm_pvc",
+                "KubePersistentVolumeFillingUp",
+                {"namespace": "services", "persistentvolumeclaim": "kanvil-data"},
+            ),
+            (
+                "inventory_pvc",
+                "KubePersistentVolumeFillingUp",
+                {"namespace": "services", "persistentvolumeclaim": "kanvil-config"},
+            ),
+            (
+                "inventory_externalsecret",
+                "ExternalSecretNotReady",
+                {"namespace": "services", "name": "kanvil-secret"},
+            ),
+            (
+                "target_kustomization",
+                "FluxReconciliationFailure",
+                {
+                    "namespace": "flux-system",
+                    "exported_namespace": "flux-system",
+                    "kind": "Kustomization",
+                    "name": "kanvil",
+                },
+            ),
+            (
+                "workloadless_target_namespace",
+                "NamespaceQuotaAlmostFull",
+                {
+                    "namespace": "services",
+                    "service": "kube-prometheus-stack-kube-state-metrics",
+                    "job": "kube-state-metrics",
+                },
+            ),
+        ]
+        for case_name, alertname, labels in cases:
+            with self.subTest(case=case_name):
+                self.alertmanager.alerts.clear()
+                self.alertmanager.silences.clear()
+                self.alertmanager.deletes.clear()
+                state_file = Path(self.tmpdir.name, f"owned-{case_name}.json")
+                case_env = self.command_env(
+                    KUBECTL_BIN=kubectl,
+                    MAINTENANCE_STATE_FILE=str(state_file),
+                )
+                own = json.loads(
+                    self.run_command(
+                        "begin", "--reason", f"PR #902: {case_name}", "--kustomization", "kanvil", env=case_env
+                    ).stdout
+                )["silenceId"]
+                self.alertmanager.add_alert(alertname, severity="warning", silenced_by=[own], **labels)
+                blocked_end = self.run_command("end", "--id", own, env=case_env, expected=1)
+                self.assertIn(alertname, blocked_end.stderr)
+                self.assertNotIn(own, self.alertmanager.deletes)
+                self.assertTrue(state_file.exists())
+
+    def test_exclusive_kustomization_window_keeps_legacy_alert_rules(self):
+        kubectl = self.make_fake_kubectl(**self.kanvil_kubectl_fixtures())
+        for exclusive_target in ("rook-ceph-cluster", "cilium", "cluster-apps"):
+            with self.subTest(target=exclusive_target):
+                self.alertmanager.alerts.clear()
+                self.alertmanager.silences.clear()
+                self.alertmanager.posts.clear()
+                self.alertmanager.deletes.clear()
+                state_file = Path(self.tmpdir.name, f"exclusive-{exclusive_target}.json")
+                env = self.command_env(KUBECTL_BIN=kubectl, MAINTENANCE_STATE_FILE=str(state_file))
+
+                # Unrelated app alert still blocks begin for exclusive windows.
+                self.alertmanager.add_alert(
+                    "KubePodCrashLooping", severity="warning", namespace="media", pod="stash-0"
+                )
+                blocked_begin = self.run_command(
+                    "begin", "--reason", f"exclusive {exclusive_target}", "--kustomization", exclusive_target,
+                    env=env, expected=1,
+                )
+                self.assertIn("KubePodCrashLooping", blocked_begin.stderr)
+                self.assertEqual(self.alertmanager.posts, [])
+
+                # Unrelated app alert starting during the window still blocks end for exclusive windows.
+                self.alertmanager.alerts.clear()
+                own = json.loads(
+                    self.run_command(
+                        "begin", "--reason", f"exclusive {exclusive_target}", "--kustomization", exclusive_target,
+                        env=env,
+                    ).stdout
+                )["silenceId"]
+                self.alertmanager.add_alert(
+                    "KubePodCrashLooping",
+                    severity="warning",
+                    namespace="media",
+                    pod="stash-0",
+                    silenced_by=[own],
+                )
+                blocked_end = self.run_command("end", "--id", own, env=env, expected=1)
+                self.assertIn("KubePodCrashLooping", blocked_end.stderr)
+                self.assertNotIn(own, self.alertmanager.deletes)
+
+    def test_preexisting_alert_that_changes_severity_is_not_treated_as_new(self):
+        kubectl = self.make_fake_kubectl(**self.kanvil_kubectl_fixtures())
+        env = self.command_env(KUBECTL_BIN=kubectl)
+        # Owned alert admitted via --allow-active-alert with severity=warning + unrelated alert at warning.
+        self.alertmanager.add_alert(
+            "KubeDeploymentReplicasMismatch", severity="warning", namespace="services", deployment="kanvil"
+        )
+        self.alertmanager.add_alert(
+            "KubePodNotReady", severity="warning", namespace="media", pod="stash-0"
+        )
+        started = json.loads(
+            self.run_command(
+                "begin",
+                "--reason",
+                "PR #903: kanvil",
+                "--kustomization",
+                "kanvil",
+                "--allow-active-alert",
+                "alertname=KubeDeploymentReplicasMismatch,namespace=services,deployment=kanvil,severity=warning",
+                env=env,
+            ).stdout
+        )
+        # Both escalate from warning to critical during the window.
+        for alert in self.alertmanager.alerts:
+            alert["labels"]["severity"] = "critical"
+
+        ended = json.loads(self.run_command("end", "--id", started["silenceId"], env=env).stdout)
+        self.assertEqual(ended["state"], "expired")
+        reported_names = {item["alertname"] for item in ended["reportedAlerts"]}
+        self.assertEqual(reported_names, {"KubeDeploymentReplicasMismatch", "KubePodNotReady"})
+        self.assertFalse(Path(self.tmpdir.name, "maintenance.json").exists())
+
+    def test_kustomization_window_preserves_recovery_repair_and_force_behavior(self):
+        kubectl = self.make_fake_kubectl(**self.kanvil_kubectl_fixtures())
+        env = self.command_env(KUBECTL_BIN=kubectl)
+        # Recovery alert on target + unrelated alert on another app.
+        self.alertmanager.add_alert(
+            "KubeDeploymentReplicasMismatch", severity="warning", namespace="services", deployment="kanvil"
+        )
+        self.alertmanager.add_alert(
+            "KubePodCrashLooping", severity="warning", namespace="media", pod="stash-0"
+        )
+        started = json.loads(
+            self.run_command(
+                "begin",
+                "--reason",
+                "PR #904: recover kanvil",
+                "--duration",
+                "30m",
+                "--kustomization",
+                "kanvil",
+                "--recovery-plan",
+                "https://github.com/shamubernetes/home-k8s/pull/9040",
+                "--recover-active-alert",
+                "alertname=KubeDeploymentReplicasMismatch,namespace=services,deployment=kanvil",
+                env=env,
+            ).stdout
+        )
+        own = started["silenceId"]
+        # Escalating the recovery alert must still block end and repair.
+        self.alertmanager.alerts[0]["labels"]["severity"] = "critical"
+        self.run_command("end", "--id", own, env=env, expected=1)
+        self.alertmanager.silences[own]["status"] = {"state": "expired"}
+        self.run_command("repair", "--id", own, env=env, expected=1)
+        # Clearing the recovery incident allows end/repair even while unrelated stash remains.
+        self.alertmanager.alerts.pop(0)
+        repaired = json.loads(self.run_command("repair", "--id", own, env=env).stdout)
+        self.assertEqual(repaired["repairState"], "cleared")
+        self.assertEqual([item["alertname"] for item in repaired["reportedAlerts"]], ["KubePodCrashLooping"])
+
+        # --force with --kustomization opens over an owned alert and closes without blocking.
+        self.alertmanager.add_alert(
+            "KubePodCrashLooping", severity="critical", namespace="services", pod="kanvil-7f8b9c6d5-abcde"
+        )
+        forced = json.loads(
+            self.run_command(
+                "begin", "--reason", "fast-update kanvil", "--kustomization", "kanvil", "--force", env=env
+            ).stdout
+        )
+        self.run_command("end", "--id", forced["silenceId"], env=env)
+        self.assertFalse(Path(self.tmpdir.name, "maintenance.json").exists())
+
+    def test_kustomization_ownership_fails_closed_on_kubectl_error_and_handles_brand_new_app(self):
+        # Non-NotFound kubectl failure must fail closed when alerts are active.
+        broken_kubectl = self.make_fake_kubectl(fail_error="Unable to connect to the server")
+        env_broken = self.command_env(KUBECTL_BIN=broken_kubectl)
+        self.alertmanager.add_alert("KubePodCrashLooping", severity="warning", namespace="media", pod="stash-0")
+        failed = self.run_command(
+            "begin", "--reason", "PR #905: kanvil", "--kustomization", "kanvil", env=env_broken, expected=1
+        )
+        self.assertIn("Unable to connect", failed.stderr)
+        self.assertEqual(self.alertmanager.posts, [])
+
+        # Brand-new Kustomization (NotFound at begin) opens past unrelated alerts,
+        # but fails closed at end if a new alert appears while the Kustomization is still missing,
+        # and enforces inventory once present.
+        empty_kubectl = self.make_fake_kubectl(kustomizations={})
+        env_new = self.command_env(KUBECTL_BIN=empty_kubectl)
+        started = json.loads(
+            self.run_command(
+                "begin", "--reason", "PR #906: newapp", "--kustomization", "kanvil", env=env_new
+            ).stdout
+        )
+        self.alertmanager.add_alert(
+            "KubePodNotReady",
+            severity="warning",
+            namespace="arrs",
+            pod="wizarr-0",
+            silenced_by=[started["silenceId"]],
+        )
+        missing_end = self.run_command("end", "--id", started["silenceId"], env=env_new, expected=1)
+        self.assertIn("kanvil", missing_end.stderr)
+        # Once deployed, end succeeds past both the pre-existing and new unrelated alerts.
+        live_kubectl = self.make_fake_kubectl(**self.kanvil_kubectl_fixtures())
+        env_live = self.command_env(KUBECTL_BIN=live_kubectl)
+        ended = json.loads(self.run_command("end", "--id", started["silenceId"], env=env_live).stdout)
+        self.assertEqual(ended["state"], "expired")
+        self.assertEqual(
+            {item["alertname"] for item in ended["reportedAlerts"]},
+            {"KubePodCrashLooping", "KubePodNotReady"},
+        )
+
+    def test_kustomization_ownership_follows_operator_cr_owner_references(self):
+        kubectl = self.make_fake_kubectl(
+            kustomizations={
+                "n8n": {
+                    "metadata": {"name": "n8n", "namespace": "flux-system"},
+                    "spec": {"targetNamespace": "services"},
+                    "status": {
+                        "inventory": {
+                            "entries": [
+                                {"id": "services_n8n_n8n.n8n.io_N8nInstance"},
+                            ]
+                        }
+                    },
+                },
+                "grafana-operator-instance": {
+                    "metadata": {"name": "grafana-operator-instance", "namespace": "flux-system"},
+                    "spec": {"targetNamespace": "observability"},
+                    "status": {
+                        "inventory": {
+                            "entries": [
+                                {"id": "observability_grafana-v5_grafana.integreatly.org_Grafana"},
+                            ]
+                        }
+                    },
+                },
+            },
+            namespace_items={
+                "services": [
+                    {
+                        "kind": "Deployment",
+                        "metadata": {
+                            "name": "n8n",
+                            "namespace": "services",
+                            "ownerReferences": [{"kind": "N8nInstance", "name": "n8n"}],
+                        },
+                        "spec": {"selector": {"matchLabels": {"app.kubernetes.io/name": "n8n"}}},
+                    },
+                    {
+                        "kind": "ReplicaSet",
+                        "metadata": {
+                            "name": "n8n-6d7f8a9b1",
+                            "namespace": "services",
+                            "ownerReferences": [{"kind": "Deployment", "name": "n8n"}],
+                        },
+                    },
+                    {
+                        "kind": "Pod",
+                        "metadata": {
+                            "name": "n8n-6d7f8a9b1-abcde",
+                            "namespace": "services",
+                            "labels": {"app.kubernetes.io/name": "n8n"},
+                            "ownerReferences": [{"kind": "ReplicaSet", "name": "n8n-6d7f8a9b1"}],
+                        },
+                    },
+                    {
+                        "kind": "PersistentVolumeClaim",
+                        "metadata": {
+                            "name": "n8n-data",
+                            "namespace": "services",
+                            "ownerReferences": [{"kind": "N8nInstance", "name": "n8n"}],
+                        },
+                    },
+                    {
+                        "kind": "Pod",
+                        "metadata": {
+                            "name": "homarr-6c5b4a3d2-zzzzz",
+                            "namespace": "services",
+                            "labels": {"app.kubernetes.io/name": "homarr"},
+                        },
+                    },
+                ],
+                "observability": [
+                    {
+                        "kind": "Deployment",
+                        "metadata": {
+                            "name": "grafana-v5-deployment",
+                            "namespace": "observability",
+                            "ownerReferences": [{"kind": "Grafana", "name": "grafana-v5"}],
+                        },
+                        "spec": {"selector": {"matchLabels": {"app": "grafana-v5"}}},
+                    },
+                    {
+                        "kind": "ReplicaSet",
+                        "metadata": {
+                            "name": "grafana-v5-deployment-7b8c9d1e2",
+                            "namespace": "observability",
+                            "ownerReferences": [{"kind": "Deployment", "name": "grafana-v5-deployment"}],
+                        },
+                    },
+                    {
+                        "kind": "Pod",
+                        "metadata": {
+                            "name": "grafana-v5-deployment-7b8c9d1e2-xyz12",
+                            "namespace": "observability",
+                            "labels": {"app": "grafana-v5"},
+                            "ownerReferences": [
+                                {"kind": "ReplicaSet", "name": "grafana-v5-deployment-7b8c9d1e2"}
+                            ],
+                        },
+                    },
+                ],
+            },
+        )
+        env = self.command_env(KUBECTL_BIN=kubectl)
+
+        # Existing alert on N8nInstance-owned Pod must block begin.
+        self.alertmanager.add_alert(
+            "KubePodCrashLooping", severity="critical", namespace="services", pod="n8n-6d7f8a9b1-abcde"
+        )
+        blocked_begin = self.run_command(
+            "begin", "--reason", "PR #907: n8n", "--kustomization", "n8n", env=env, expected=1
+        )
+        self.assertIn("KubePodCrashLooping", blocked_begin.stderr)
+
+        # Unrelated same-namespace app still passes begin, while new N8nInstance Pod/PVC alerts block end.
+        self.alertmanager.alerts.clear()
+        self.alertmanager.add_alert(
+            "KubePodCrashLooping", severity="warning", namespace="services", pod="homarr-6c5b4a3d2-zzzzz"
+        )
+        own = json.loads(
+            self.run_command(
+                "begin", "--reason", "PR #907: n8n", "--kustomization", "n8n", env=env
+            ).stdout
+        )["silenceId"]
+        self.alertmanager.add_alert(
+            "KubePersistentVolumeFillingUp",
+            severity="warning",
+            namespace="services",
+            persistentvolumeclaim="n8n-data",
+            silenced_by=[own],
+        )
+        blocked_pvc = self.run_command("end", "--id", own, env=env, expected=1)
+        self.assertIn("KubePersistentVolumeFillingUp", blocked_pvc.stderr)
+
+        # Grafana CR-owned Deployment Pod also blocks end for grafana-operator-instance.
+        self.alertmanager.alerts.clear()
+        self.alertmanager.silences.clear()
+        graf_state = Path(self.tmpdir.name, "grafana-state.json")
+        graf_env = self.command_env(KUBECTL_BIN=kubectl, MAINTENANCE_STATE_FILE=str(graf_state))
+        graf_own = json.loads(
+            self.run_command(
+                "begin",
+                "--reason",
+                "PR #908: grafana",
+                "--kustomization",
+                "grafana-operator-instance",
+                env=graf_env,
+            ).stdout
+        )["silenceId"]
+        self.alertmanager.add_alert(
+            "KubePodCrashLooping",
+            severity="critical",
+            namespace="observability",
+            pod="grafana-v5-deployment-7b8c9d1e2-xyz12",
+            silenced_by=[graf_own],
+        )
+        blocked_graf = self.run_command("end", "--id", graf_own, env=graf_env, expected=1)
+        self.assertIn("KubePodCrashLooping", blocked_graf.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

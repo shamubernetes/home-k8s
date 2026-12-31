@@ -55,15 +55,19 @@ record what you did in the ticket.
 | Situation | Action |
 | --- | --- |
 | Another maintenance window is open | `scripts/pr-deliver` records every live PR's Flux Kustomizations (`--kustomization`) and lets disjoint non-exclusive windows run at the same time automatically. When windows share a Kustomization, target an exclusive component (`rook-ceph`, `cilium`, `cloudnative-pg`, `flux-operator`, `flux-instance`, or `kubernetes/flux/`), or meet a manual window with no recorded Kustomizations, `scripts/pr-deliver` waits in FIFO order under `~/.local/state/home-k8s/delivery-queue/` and re-verifies PR head, required checks, and mergeability before merging. If `--queue-timeout` expires (exit code `4`), check the blocking window with `scripts/cluster-maintenance status --id <id>` and rerun once it ends. |
-| An alert your PR did not cause blocks `begin` | Find its open ticket, or file one. Then rerun with `--allow-active-alert` and the alert's exact labels. |
-| An alert your PR did not cause blocks `end` | Find or file its ticket and stop renewing. Once `status` reports the window expired, run `scripts/cluster-maintenance repair --id <id> --allow-active-alert <labels>` with the window's `MAINTENANCE_STATE_FILE`. If your rollout and functional check passed, the ticket is done. |
 | Your PR caused a regression | Fix it or revert it in a new PR now. The PR that caused a regression owns the fix. |
 | Another PR's regression blocks you | Look for an open fix PR or ticket and wait for it. If there is none, file the ticket and deliver the fix. |
 | Your ticket needs a small change first | Open it as its own PR, deliver it, then continue. |
 | An app your rollout affected hangs | Restart that workload inside your maintenance window and verify that it recovers. |
 
-An alert is yours when it names a workload, Pod, claim or node your PR changed,
-or something that depends on one. When you cannot tell, treat it as yours.
+For non-exclusive windows with recorded Flux Kustomizations, `cluster-maintenance`
+opens and closes past alerts that do not belong to the PR's target Kustomizations
+and reports them in its output. An alert belongs to a PR when its labels name an
+object from a target Kustomization's inventory (including Helm-managed workloads,
+claims, and Pods), or when it is in a target namespace and names no workload.
+Exclusive windows (`rook-ceph`, `cilium`, `cloudnative-pg`, `flux-operator`,
+`flux-instance`, `cluster`) and windows without recorded Kustomizations still
+enforce full-cluster alert checks on both `begin` and `end`.
 
 ### Talos config without a reboot
 
@@ -140,9 +144,18 @@ live verification and maintenance closure succeed.
        `ImagePullBackOff`, `ErrImagePull`, or container config errors.
      - Renews the owned silence automatically if 10 minutes or less remain while
        convergence continues.
-   - Closes the silence via `scripts/cluster-maintenance end --id <silence-id>`,
-     which verifies both Alertmanager members have zero unexpected warning or
-     critical alerts before restoring alerting.
+   - Closes the silence via `scripts/cluster-maintenance end --id <silence-id>`.
+     For non-exclusive windows with recorded Kustomizations, `begin` records
+     active warning/critical alerts in the window state and opens past alerts
+     that do not belong to the PR's target Kustomization inventory (naming them
+     in output), while `end` refuses only for new alerts that belong to a target
+     Kustomization's inventory (including Helm-managed workloads, claims, and
+     Pods) or to a target namespace without naming a workload. Alerts are
+     compared by identifying labels without `severity`, so an escalation of an
+     already-active alert is not counted as new; every other remaining or new
+     alert is printed as a report when the window closes. Exclusive windows and
+     windows without recorded Kustomizations keep full-cluster checks on both
+     `begin` and `end`.
 4. **Confirm functional health beyond Ready:**
    - After `scripts/pr-deliver --merge` succeeds, run the ticket's concrete
      functional check (HTTP/API response identity, DB/cache/MQ connectivity,
@@ -150,8 +163,8 @@ live verification and maintenance closure succeed.
      redirection, not application health.
 5. **Failure and rollback behavior:**
    - If `scripts/verify-rollout` fails or times out, or if
-     `scripts/cluster-maintenance end` refuses because of an alert your PR
-     caused ([other alerts](#decide-these-yourself) do not hold the ticket):
+     `scripts/cluster-maintenance end` refuses because of an alert raised by
+     the PR (or a cluster-wide alert on an exclusive window):
      - **Do not** force-delete the silence, edit the state file, or mark the
        ticket done.
      - Keep the bounded 30-minute silence active only while executing a

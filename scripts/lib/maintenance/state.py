@@ -164,6 +164,102 @@ def compact_alert(alert):
     }
 
 
+_REPORTED_DETAIL_LABELS = (
+    "exported_namespace",
+    "pod",
+    "exported_pod",
+    "deployment",
+    "statefulset",
+    "daemonset",
+    "replicaset",
+    "job_name",
+    "cronjob",
+    "persistentvolumeclaim",
+    "workload",
+    "name",
+    "kind",
+)
+
+
+def alert_identity(alert_or_labels):
+    """Return canonical identifying labels for an alert, excluding severity."""
+    if isinstance(alert_or_labels, dict) and isinstance(alert_or_labels.get("labels"), dict):
+        labels = alert_or_labels["labels"]
+    elif isinstance(alert_or_labels, dict):
+        labels = alert_or_labels
+    else:
+        labels = {}
+    return {
+        key: value
+        for key, value in sorted(labels.items())
+        if key != "severity" and isinstance(key, str) and key and isinstance(value, str)
+    }
+
+
+def alert_identity_key(alert_or_labels):
+    return json.dumps(alert_identity(alert_or_labels), sort_keys=True, separators=(",", ":"))
+
+
+def reported_alert(alert, *, members=None):
+    item = compact_alert(alert)
+    labels = alert.get("labels", {})
+    for key in _REPORTED_DETAIL_LABELS:
+        value = labels.get(key)
+        if value:
+            item[key] = value
+    if members is not None:
+        item["members"] = sorted(set(members))
+    return item
+
+
+def format_reported_alerts(command, alerts):
+    formatted = []
+    for item in alerts:
+        parts = [f"severity={item.get('severity', 'unknown')}"]
+        ns = item.get("exported_namespace") or item.get("namespace")
+        if ns:
+            parts.append(f"namespace={ns}")
+        for key in (
+            "pod",
+            "exported_pod",
+            "deployment",
+            "statefulset",
+            "daemonset",
+            "replicaset",
+            "job_name",
+            "cronjob",
+            "persistentvolumeclaim",
+            "workload",
+            "name",
+            "node",
+            "device",
+        ):
+            value = item.get(key)
+            if value:
+                parts.append(f"{key}={value}")
+        formatted.append(f"{item.get('alertname', 'unknown')} ({', '.join(parts)})")
+    return f"cluster-maintenance: non-blocking alerts active at {command}: " + "; ".join(formatted)
+
+
+def validate_persisted_alerts(alerts, field):
+    if not isinstance(alerts, list):
+        raise MaintenanceError(f"maintenance state {field} must be a list")
+    validated = []
+    for entry in alerts:
+        if (
+            not isinstance(entry, dict)
+            or not isinstance(entry.get("alertname"), str)
+            or not entry["alertname"]
+            or any(
+                not isinstance(name, str) or not name or not isinstance(value, str)
+                for name, value in entry.items()
+            )
+        ):
+            raise MaintenanceError(f"maintenance state {field} contains an invalid alert entry")
+        validated.append(alert_identity(entry))
+    return validated
+
+
 def has_identifying_alert_scope(labels):
     return "alertname" in labels and bool(set(labels) - {"alertname", "severity"})
 

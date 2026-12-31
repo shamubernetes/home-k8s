@@ -261,16 +261,25 @@ expiration so an earlier operator cannot delete a successor's lock. Release fail
 warn without hiding an already verified silence ID, and the Lease ages out safely.
 `begin` exits with code `4` on a conflicting active maintenance window so callers can
 queue and wait, while failing immediately with code `1` when Alertmanager HA is not
-ready, an unrelated unsilenced warning or critical alert already exists, or both
-concrete Alertmanager pods do not report the same active silence and expected alert
-coverage. Persistent known hardware baselines (such as
+ready, a blocking warning or critical alert already exists, or both concrete
+Alertmanager pods do not report the same active silence and expected alert coverage.
+When non-exclusive target Kustomizations are recorded, `begin` stores active warning
+and critical alerts (`activeAlertsAtBegin`, keyed without `severity`) in the window's
+state and opens past alerts that do not belong to any target Kustomization's inventory
+(reporting them in output); an active alert that does belong to a target Kustomization
+(its inventory objects, Helm-managed workloads/claims/Pods, or a workloadless alert in
+a target namespace) still blocks `begin` unless explicitly admitted with
+`--allow-active-alert` or `--recover-active-alert`. Exclusive windows (`rook-ceph`,
+`cilium`, `cloudnative-pg`, `flux-operator`, `flux-instance`, `cluster`) and windows
+without recorded Kustomizations keep full-cluster alert checks on both `begin` and
+`end`. Persistent known hardware baselines (such as
 `alertname=SmartDeviceInterfaceSlow,kubernetes_node=k8s-rhea,device=sda`) are managed
 declaratively in Git as `observability.giantswarm.io/v1alpha2` `Silence` CRs under
 `kubernetes/apps/observability/silence-operator/silences/` via `silence-operator`. For
 any unsilenced baseline that must remain visible, a repeatable exact
 `--allow-active-alert` selector containing `alertname` plus at least one scoping label
 may be passed as an admission-only exception that verifies the alert's identity and
-continues to reject every additional warning or critical alert.
+continues to reject every additional blocking warning or critical alert.
 
 A failing backup never holds up a window or a PR. Admission and `end` ignore Kopiur's
 backup, repository and snapshot alerts (every `Kopiur*` alert except
@@ -299,9 +308,16 @@ incident before the silence. The helper atomically persists its state under
 `MAINTENANCE_STATE_FILE`). For a public window, if either side fails, it compensates
 the side that already succeeded. Renew only the returned silence ID. Call `end` only after the merged
 revision, Flux/Tuppr convergence, affected workloads, cluster health, and
-component-relevant routes or APIs are verified. `end` refuses to restore alerting or
-resolve any public notice while unexpected warning or critical alerts remain. It
-expires the silence before resolving an attached notice. A failed rollout keeps the window
+component-relevant routes or APIs are verified. For non-exclusive windows with recorded
+Kustomizations, `end` refuses only when a new warning or critical alert (not present in
+`activeAlertsAtBegin`, compared without `severity` so escalations of pre-existing alerts
+are not counted as new) belongs to a target Kustomization's inventory (including
+Helm-managed workloads, claims, and Pods) or to a target namespace without naming a
+workload, or when a `--recover-active-alert` incident has not cleared; it reports every
+other remaining or new alert in output and closes the silence. Exclusive windows and
+windows without recorded Kustomizations continue to refuse `end` while any unexpected
+warning or critical alert remains. It expires the silence before resolving an attached
+notice. A failed rollout keeps the window
 active only while a protected GitOps rollback is being executed and verified. If the
 operator dies, the finite Alertmanager expiry restores alerting automatically while
 the persisted state preserves any public notice for explicit resolution.
@@ -421,7 +437,7 @@ task kubernetes:new-app category=tools app=example args="--image docker.io/libra
 For focused YAML validation, `scripts/validate-yaml` automatically recognizes a single `kubernetes/apps/<category>/<app>` root and runs the canonical `scripts/validate-app --offline` workflow. This avoids reading whichever Kubernetes context happens to be active. Set `VALIDATE_YAML_APP_MODE=online` only when cluster-backed substitution and server-side dry-run are intentional. Exit code `201` from yayamlls is explained as a schema failure or unsupported schema instead of being returned without context.
 
 
-For PR delivery, use `scripts/pr-deliver <pr> [--repo owner/name] [--merge]`. It keeps one watcher per repository/PR, follows a changed head SHA instead of reporting stale checks, gates destructive storage/backup/prune-protection removals (`--approve-destructive`), refuses `--auto` on live Flux PRs, and for live `--merge` automatically opens a bounded 30-minute `cluster-maintenance` window recording target Flux Kustomizations via `--kustomization` (with `--scope-file` for ordinary workload apps and cluster-wide matchers for platform/shared changes, always with an isolated per-PR `MAINTENANCE_STATE_FILE`). Disjoint non-exclusive PRs hold concurrent windows automatically; overlapping or exclusive PRs (`rook-ceph`, `cilium`, `cloudnative-pg`, `flux-operator`, `flux-instance`, `kubernetes/flux/`) wait in FIFO order via lock-backed files under `~/.local/state/home-k8s/delivery-queue/` (ignoring dead processes, re-checking PR head, required checks, and mergeability after waiting, and exiting `4` on `--queue-timeout` before merging while failing immediately with `1` on non-conflict refusals like an unhealthy Alertmanager). After opening the window, it merges with `--match-head-commit`, verifies exact-revision Flux convergence and child workload health via `scripts/verify-rollout --commit <merge-sha>`, and closes the silence through `scripts/cluster-maintenance end` (confirming Alertmanager is clean).
+For PR delivery, use `scripts/pr-deliver <pr> [--repo owner/name] [--merge]`. It keeps one watcher per repository/PR, follows a changed head SHA instead of reporting stale checks, gates destructive storage/backup/prune-protection removals (`--approve-destructive`), refuses `--auto` on live Flux PRs, and for live `--merge` automatically opens a bounded 30-minute `cluster-maintenance` window recording target Flux Kustomizations via `--kustomization` (with `--scope-file` for ordinary workload apps and cluster-wide matchers for platform/shared changes, always with an isolated per-PR `MAINTENANCE_STATE_FILE`). Disjoint non-exclusive PRs hold concurrent windows automatically; overlapping or exclusive PRs (`rook-ceph`, `cilium`, `cloudnative-pg`, `flux-operator`, `flux-instance`, `kubernetes/flux/`) wait in FIFO order via lock-backed files under `~/.local/state/home-k8s/delivery-queue/` (ignoring dead processes, re-checking PR head, required checks, and mergeability after waiting, and exiting `4` on `--queue-timeout` before merging while failing immediately with `1` on non-conflict refusals like an unhealthy Alertmanager). After opening the window, it merges with `--match-head-commit`, verifies exact-revision Flux convergence and child workload health via `scripts/verify-rollout --commit <merge-sha>`, and closes the silence through `scripts/cluster-maintenance end` (blocking only on new target-owned or workloadless target-namespace alerts for non-exclusive Kustomization windows while reporting unrelated alerts, and keeping full-cluster alert checks for exclusive or unrecorded windows).
 
 To verify a merged commit directly without forcing Flux reconciliation:
 

@@ -1,0 +1,18 @@
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/monitoring.coreos.com/podmonitor_v1.json
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: smart-maintenance
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: smart-maintenance
+  podMetricsEndpoints:
+  - port: metrics
+    honorLabels: true
+    relabelings:
+    - action: replace
+      regex: (.*)
+      replacement: $1
+      sourceLabels: ["__meta_kubernetes_pod_node_name"]
+      targetLabel: kubernetes_node

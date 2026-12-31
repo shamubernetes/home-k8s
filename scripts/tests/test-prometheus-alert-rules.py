@@ -28,6 +28,10 @@ TALOS_LOGS_RELAY_RULES = (
 TALOS_BACKUP_RULES = (
     ROOT / "kubernetes/apps/system-upgrade/talos-backup/app/prometheusrule.yaml"
 )
+CEPH_STORAGE_RULES = (
+    ROOT / "kubernetes/apps/observability/kube-prometheus-stack/app/ceph-storage-prometheusrule.yaml"
+)
+SMARTCTL_RULES = ROOT / "kubernetes/apps/observability/smartctl-exporter/app/prometheusrule.yaml"
 PROMTOOL = os.environ.get("PROMTOOL", "promtool")
 
 
@@ -1090,6 +1094,554 @@ class PrometheusAlertRuleTests(unittest.TestCase):
         ]
         result = run_promtool_suite(groups, tests)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_ceph_storage_readonly_and_fencing_rules(self) -> None:
+        groups = load_yaml(CEPH_STORAGE_RULES, expression=".spec.groups")
+        pod_uid = "d108d9e0-f1fb-4dd9-9dc7-089c6671dce2"
+        non_pvc_uid = "11111111-2222-3333-4444-555555555555"
+        pv_name = "pvc-ad642f18-cb5c-487e-a6cc-f524a3a3a0c2"
+        csi_mp = f"/var/lib/kubelet/pods/{pod_uid}/volumes/kubernetes.io~csi/{pv_name}/mount"
+        local_mp = f"/var/lib/kubelet/pods/{non_pvc_uid}/volumes/kubernetes.io~host-path/data"
+        tmpfs_mp = f"/var/lib/kubelet/pods/{pod_uid}/volumes/kubernetes.io~secret/cert"
+        node_labels = (
+            'job="node-exporter",namespace="observability",pod="node-exporter-a",'
+            'container="node-exporter",endpoint="http-metrics",service="node-exporter",'
+            'instance="10.100.47.50:9100",kubernetes_node="k8s-chronos"'
+        )
+        tests = [
+            {
+                "name": "KubeVolumeReadOnly maps CSI PVC and non-PVC volumes without node-exporter label collision",
+                "interval": "1m",
+                "input_series": [
+                    {
+                        "series": f'node_filesystem_readonly{{{node_labels},device="/dev/rbd14",fstype="ext4",mountpoint="{csi_mp}"}}',
+                        "values": "1+0x10",
+                    },
+                    {
+                        "series": f'node_filesystem_readonly{{{node_labels},device="/dev/nvme0n1p6",fstype="xfs",mountpoint="{local_mp}"}}',
+                        "values": "1+0x10",
+                    },
+                    {
+                        "series": f'node_filesystem_readonly{{{node_labels},device="tmpfs",fstype="tmpfs",mountpoint="{tmpfs_mp}"}}',
+                        "values": "1+0x10",
+                    },
+                    {
+                        "series": f'kube_pod_info{{uid="{pod_uid}",namespace="media",pod="sonarr-0"}}',
+                        "values": "1+0x10",
+                    },
+                    {
+                        "series": f'kube_pod_info{{uid="{non_pvc_uid}",namespace="tools",pod="helper-0"}}',
+                        "values": "1+0x10",
+                    },
+                    {
+                        "series": f'kube_persistentvolumeclaim_info{{namespace="media",volumename="{pv_name}",persistentvolumeclaim="sonarr-config",storageclass="ceph-block"}}',
+                        "values": "1+0x10",
+                    },
+                ],
+                "alert_rule_test": [
+                    {
+                        "eval_time": "1m",
+                        "alertname": "KubeVolumeReadOnly",
+                        "exp_alerts": [],
+                    },
+                    {
+                        "eval_time": "4m",
+                        "alertname": "KubeVolumeReadOnly",
+                        "exp_alerts": [
+                            {
+                                "exp_labels": {
+                                    "severity": "critical",
+                                    "job": "node-exporter",
+                                    "instance": "10.100.47.50:9100",
+                                    "kubernetes_node": "k8s-chronos",
+                                    "device": "/dev/rbd14",
+                                    "fstype": "ext4",
+                                    "mountpoint": csi_mp,
+                                    "uid": pod_uid,
+                                    "volumename": pv_name,
+                                    "namespace": "media",
+                                    "pod": "sonarr-0",
+                                    "persistentvolumeclaim": "sonarr-config",
+                                    "storageclass": "ceph-block",
+                                },
+                                "exp_annotations": {
+                                    "summary": "Read-only volume on pod media/sonarr-0 (PVC sonarr-config) on k8s-chronos",
+                                    "description": (
+                                        f"A volume mounted by pod media/sonarr-0 (PVC sonarr-config) on node k8s-chronos "
+                                        f"is mounted read-only (device /dev/rbd14, mountpoint {csi_mp}). This typically "
+                                        "follows errors=remount-ro after Ceph RBD session loss or storage I/O errors; "
+                                        "once storage is healthy, scale the workload to 0 and back to remap it read-write."
+                                    ),
+                                },
+                            },
+                            {
+                                "exp_labels": {
+                                    "severity": "critical",
+                                    "job": "node-exporter",
+                                    "instance": "10.100.47.50:9100",
+                                    "kubernetes_node": "k8s-chronos",
+                                    "device": "/dev/nvme0n1p6",
+                                    "fstype": "xfs",
+                                    "mountpoint": local_mp,
+                                    "uid": non_pvc_uid,
+                                    "volumename": "data",
+                                    "namespace": "tools",
+                                    "pod": "helper-0",
+                                },
+                                "exp_annotations": {
+                                    "summary": "Read-only volume on pod tools/helper-0 on k8s-chronos",
+                                    "description": (
+                                        f"A volume mounted by pod tools/helper-0 on node k8s-chronos "
+                                        f"is mounted read-only (device /dev/nvme0n1p6, mountpoint {local_mp}). This typically "
+                                        "follows errors=remount-ro after Ceph RBD session loss or storage I/O errors; "
+                                        "once storage is healthy, scale the workload to 0 and back to remap it read-write."
+                                    ),
+                                },
+                            },
+                        ],
+                    },
+                ],
+            },
+            {
+                "name": "KubeVolumeEmergencyReadOnly fires with pod and PVC labels and clears when recovered",
+                "interval": "1m",
+                "input_series": [
+                    {
+                        "series": f'node_filesystem_emergency_ro{{{node_labels},device="/dev/rbd14",mountpoint="{csi_mp}"}}',
+                        "values": "1+0x5 0+0x5",
+                    },
+                    {
+                        "series": f'kube_pod_info{{uid="{pod_uid}",namespace="media",pod="sonarr-0"}}',
+                        "values": "1+0x10",
+                    },
+                    {
+                        "series": f'kube_persistentvolumeclaim_info{{namespace="media",volumename="{pv_name}",persistentvolumeclaim="sonarr-config",storageclass="ceph-block"}}',
+                        "values": "1+0x10",
+                    },
+                ],
+                "alert_rule_test": [
+                    {
+                        "eval_time": "4m",
+                        "alertname": "KubeVolumeEmergencyReadOnly",
+                        "exp_alerts": [
+                            {
+                                "exp_labels": {
+                                    "severity": "critical",
+                                    "job": "node-exporter",
+                                    "instance": "10.100.47.50:9100",
+                                    "kubernetes_node": "k8s-chronos",
+                                    "device": "/dev/rbd14",
+                                    "mountpoint": csi_mp,
+                                    "uid": pod_uid,
+                                    "volumename": pv_name,
+                                    "namespace": "media",
+                                    "pod": "sonarr-0",
+                                    "persistentvolumeclaim": "sonarr-config",
+                                    "storageclass": "ceph-block",
+                                },
+                                "exp_annotations": {
+                                    "summary": "Emergency read-only ext4 volume on pod media/sonarr-0 (PVC sonarr-config) on k8s-chronos",
+                                    "description": (
+                                        f"A volume mounted by pod media/sonarr-0 (PVC sonarr-config) on node k8s-chronos "
+                                        f"entered ext4 emergency_ro (device /dev/rbd14, mountpoint {csi_mp}). The mount "
+                                        "flag remains rw while writes silently fail. Scale the workload to 0 and back to "
+                                        "unmap and remap the RBD device read-write."
+                                    ),
+                                },
+                            }
+                        ],
+                    },
+                    {
+                        "eval_time": "8m",
+                        "alertname": "KubeVolumeEmergencyReadOnly",
+                        "exp_alerts": [],
+                    },
+                ],
+            },
+            {
+                "name": "KubeVolumeEmergencyReadOnlyCollectorStale fires on stale or missing collector and stays quiet when fresh",
+                "interval": "1m",
+                "input_series": [
+                    {
+                        "series": 'up{job="node-exporter",instance="10.100.47.50:9100",kubernetes_node="k8s-chronos"}',
+                        "values": "1+0x25",
+                    },
+                    {
+                        "series": 'node_filesystem_emergency_ro_last_scan_timestamp_seconds{job="node-exporter",instance="10.100.47.50:9100",kubernetes_node="k8s-chronos"}',
+                        "values": "0+60x25",
+                    },
+                    {
+                        "series": 'up{job="node-exporter",instance="10.100.47.51:9100",kubernetes_node="k8s-rhea"}',
+                        "values": "1+0x25",
+                    },
+                    {
+                        "series": 'node_filesystem_emergency_ro_last_scan_timestamp_seconds{job="node-exporter",instance="10.100.47.51:9100",kubernetes_node="k8s-rhea"}',
+                        "values": "0+0x25",
+                    },
+                    {
+                        "series": 'up{job="node-exporter",instance="10.100.47.48:9100",kubernetes_node="k8s-tethys"}',
+                        "values": "1+0x25",
+                    },
+                ],
+                "alert_rule_test": [
+                    {
+                        "eval_time": "17m",
+                        "alertname": "KubeVolumeEmergencyReadOnlyCollectorStale",
+                        "exp_alerts": [
+                            {
+                                "exp_labels": {
+                                    "severity": "warning",
+                                    "job": "node-exporter",
+                                    "instance": "10.100.47.51:9100",
+                                    "kubernetes_node": "k8s-rhea",
+                                },
+                                "exp_annotations": {
+                                    "summary": "emergency_ro collector stale or missing on k8s-rhea",
+                                    "description": (
+                                        "The node-exporter emergency-ro-collector sidecar on k8s-rhea (10.100.47.51:9100) "
+                                        "has not refreshed node_filesystem_emergency_ro_last_scan_timestamp_seconds within "
+                                        "the last 5 minutes. Ext4 emergency read-only detection is blind on this node until "
+                                        "the sidecar recovers."
+                                    ),
+                                },
+                            },
+                            {
+                                "exp_labels": {
+                                    "severity": "warning",
+                                    "job": "node-exporter",
+                                    "instance": "10.100.47.48:9100",
+                                    "kubernetes_node": "k8s-tethys",
+                                },
+                                "exp_annotations": {
+                                    "summary": "emergency_ro collector stale or missing on k8s-tethys",
+                                    "description": (
+                                        "The node-exporter emergency-ro-collector sidecar on k8s-tethys (10.100.47.48:9100) "
+                                        "has not refreshed node_filesystem_emergency_ro_last_scan_timestamp_seconds within "
+                                        "the last 5 minutes. Ext4 emergency read-only detection is blind on this node until "
+                                        "the sidecar recovers."
+                                    ),
+                                },
+                            },
+                        ],
+                    },
+                ],
+            },
+            {
+                "name": "CephClientFenced fires on blocklist growth and ignores expiry decreases",
+                "interval": "1m",
+                "input_series": [
+                    {
+                        "series": 'ceph_cluster_osd_blocklist_count{cluster="rook-ceph"}',
+                        "values": "12+0x10 13+0x15 11+0x15",
+                    },
+                ],
+                "alert_rule_test": [
+                    {
+                        "eval_time": "10m",
+                        "alertname": "CephClientFenced",
+                        "exp_alerts": [],
+                    },
+                    {
+                        "eval_time": "12m",
+                        "alertname": "CephClientFenced",
+                        "exp_alerts": [
+                            {
+                                "exp_labels": {
+                                    "severity": "warning",
+                                    "cluster": "rook-ceph",
+                                },
+                                "exp_annotations": {
+                                    "summary": "A Ceph client was blocklisted (exclusive-lock break).",
+                                    "description": (
+                                        "ceph osd blocklist ls gained an entry in the last 10 minutes on cluster rook-ceph. "
+                                        "If the blocklisted entry is a node kernel RBD client, RBD volumes mapped on that node "
+                                        "will flip to read-only (or ext4 emergency_ro) on their next write. Recover by scaling "
+                                        "affected RBD workloads on that node to 0 and back to unmap every image cleanly, or "
+                                        "rebooting the node; do not force-delete pods or delete VolumeAttachments."
+                                    ),
+                                },
+                            }
+                        ],
+                    },
+                    {
+                        "eval_time": "28m",
+                        "alertname": "CephClientFenced",
+                        "exp_alerts": [],
+                    },
+                ],
+            },
+            {
+                "name": "CephMonElectionStorm fires when total mon elections exceed 2 in 15m",
+                "interval": "1m",
+                "input_series": [
+                    {
+                        "series": 'ceph_mon_num_elections{ceph_daemon="mon.g"}',
+                        "values": "6+0x15 7+0x20 8+0x10",
+                    },
+                    {
+                        "series": 'ceph_mon_num_elections{ceph_daemon="mon.h"}',
+                        "values": "9+0x15 9+0x20 10+0x10",
+                    },
+                    {
+                        "series": 'ceph_mon_num_elections{ceph_daemon="mon.i"}',
+                        "values": "11+0x15 11+0x20 12+0x10",
+                    },
+                ],
+                "alert_rule_test": [
+                    {
+                        "eval_time": "20m",
+                        "alertname": "CephMonElectionStorm",
+                        "exp_alerts": [],
+                    },
+                    {
+                        "eval_time": "38m",
+                        "alertname": "CephMonElectionStorm",
+                        "exp_alerts": [
+                            {
+                                "exp_labels": {
+                                    "severity": "warning",
+                                },
+                                "exp_annotations": {
+                                    "summary": "Ceph monitors are re-electing repeatedly.",
+                                    "description": (
+                                        "3 Ceph monitor elections occurred in the last 15 minutes. A node may be "
+                                        "dropping off the network or stalling; kernel RBD watches expire after 30s and "
+                                        "subsequent exclusive-lock grabs can fence the client."
+                                    ),
+                                },
+                            }
+                        ],
+                    },
+                ],
+            },
+        ]
+        result = run_promtool_suite(groups, tests)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_smart_selftest_rules_and_existing_smartctl_baseline(self) -> None:
+        groups = load_yaml(SMARTCTL_RULES, expression=".spec.groups")
+        tests = [
+            {
+                "name": "interrupted, failed, overdue thresholds, and running suppression",
+                "interval": "1m",
+                "input_series": [
+                    {
+                        "series": 'smart_selftest_result{instance="k8s-coeus",kubernetes_node="k8s-coeus",serial_number="A",test_type="extended"}',
+                        "values": "1 _x14 0 _x14 0 _x14 0 _x14 0",
+                    },
+                    {
+                        "series": 'smart_selftest_result{instance="k8s-coeus",kubernetes_node="k8s-coeus",serial_number="A",test_type="short"}',
+                        "values": "2 _x14 0 _x14 0 _x14 0 _x14 0",
+                    },
+                    {
+                        "series": 'smart_selftest_age_seconds{instance="k8s-coeus",kubernetes_node="k8s-coeus",serial_number="A",test_type="extended"}',
+                        "values": "8640001+0x75",
+                    },
+                    {
+                        "series": 'smart_selftest_age_seconds{instance="k8s-coeus",kubernetes_node="k8s-coeus",serial_number="B",test_type="short"}',
+                        "values": "777601+0x75",
+                    },
+                    {
+                        "series": 'smart_selftest_age_seconds{instance="k8s-coeus",kubernetes_node="k8s-coeus",serial_number="C",test_type="short"}',
+                        "values": "777600+0x75",
+                    },
+                    {
+                        "series": 'smart_selftest_age_seconds{instance="k8s-coeus",kubernetes_node="k8s-coeus",serial_number="D",test_type="short"}',
+                        "values": "777601+0x75",
+                    },
+                    {
+                        "series": 'smart_selftest_running{instance="k8s-coeus",kubernetes_node="k8s-coeus",serial_number="D",test_type="short"}',
+                        "values": "1+0x75",
+                    },
+                    {
+                        "series": 'smart_selftest_result{instance="k8s-coeus",kubernetes_node="k8s-coeus",serial_number="D",test_type="short"}',
+                        "values": "1+0x75",
+                    },
+                    {
+                        "series": 'smartctl_device_interface_speed{device="sda",instance="10.69.0.225:9633",namespace="observability",pod="smartctl-exporter-0-jrtnd",kubernetes_node="k8s-rhea",speed_type="current"}',
+                        "values": "3000000000+0x75",
+                    },
+                    {
+                        "series": 'smartctl_device_interface_speed{device="sda",instance="10.69.0.225:9633",namespace="observability",pod="smartctl-exporter-0-jrtnd",kubernetes_node="k8s-rhea",speed_type="max"}',
+                        "values": "6000000000+0x75",
+                    },
+                ],
+                "promql_expr_test": [
+                    {
+                        "expr": 'count(ALERTS{alertname="SmartSelfTestInterrupted",alertstate="firing"})',
+                        "eval_time": "10m",
+                        "exp_samples": [{"labels": "{}", "value": 1}],
+                    },
+                    {
+                        "expr": 'count(ALERTS{alertname="SmartSelfTestFailed",alertstate="firing",severity="critical"})',
+                        "eval_time": "10m",
+                        "exp_samples": [{"labels": "{}", "value": 1}],
+                    },
+                    {
+                        "expr": 'ALERTS{alertname=~"SmartSelfTest(Failed|Interrupted)",alertstate="firing"}',
+                        "eval_time": "20m",
+                        "exp_samples": [],
+                    },
+                    {
+                        "expr": 'count(ALERTS{alertname="SmartSelfTestOverdue",alertstate="firing"})',
+                        "eval_time": "65m",
+                        "exp_samples": [{"labels": "{}", "value": 2}],
+                    },
+                    {
+                        "expr": 'count(ALERTS{alertname="SmartDeviceInterfaceSlow",kubernetes_node="k8s-rhea",device="sda",alertstate="firing"})',
+                        "eval_time": "20m",
+                        "exp_samples": [{"labels": "{}", "value": 1}],
+                    },
+                ],
+            },
+            {
+                "name": "missing history joins smartctl_device pod-IP instance via kubernetes_node and skips unsupported drives",
+                "interval": "1m",
+                "input_series": [
+                    {
+                        "series": 'smartctl_device{instance="10.69.1.71:9633",kubernetes_node="k8s-chronos",device="sda",protocol="ATA",serial_number="A"}',
+                        "values": "1+0x75",
+                    },
+                    {
+                        "series": 'smartctl_device{instance="10.69.7.17:9633",kubernetes_node="k8s-tethys",device="nvme0n1",protocol="NVMe",serial_number="A"}',
+                        "values": "1+0x75",
+                    },
+                    {
+                        "series": 'smartctl_device{instance="10.69.7.17:9633",kubernetes_node="k8s-tethys",device="sda",protocol="ATA",serial_number="B"}',
+                        "values": "1+0x75",
+                    },
+                    {
+                        "series": 'smartctl_device{instance="10.69.7.17:9633",kubernetes_node="k8s-tethys",device="nvme1n1",protocol="NVMe",serial_number="C"}',
+                        "values": "1+0x75",
+                    },
+                    {
+                        "series": 'smart_selftest_supported{instance="k8s-tethys",kubernetes_node="k8s-tethys",serial_number="C"}',
+                        "values": "0+0x75",
+                    },
+                    {
+                        "series": 'smart_selftest_result{instance="k8s-chronos",kubernetes_node="k8s-chronos",serial_number="A",test_type="short"}',
+                        "values": "0+0x75",
+                    },
+                    {
+                        "series": 'smart_selftest_result{instance="k8s-tethys",kubernetes_node="k8s-tethys",serial_number="B",test_type="short"}',
+                        "values": "_x30 0+0x45",
+                    },
+                ],
+                "promql_expr_test": [
+                    {
+                        "expr": 'group by (kubernetes_node, serial_number) (ALERTS{alertname="SmartSelfTestHistoryMissing",alertstate="firing"})',
+                        "eval_time": "25m",
+                        "exp_samples": [{"labels": '{kubernetes_node="k8s-tethys"}', "value": 1}],
+                    },
+                    {
+                        "expr": 'group by (kubernetes_node, serial_number) (ALERTS{alertname="SmartSelfTestHistoryMissing",alertstate="firing"})',
+                        "eval_time": "60m",
+                        "exp_samples": [
+                            {
+                                "labels": '{kubernetes_node="k8s-tethys", serial_number="A"}',
+                                "value": 1,
+                            }
+                        ],
+                    },
+                ],
+            },
+            {
+                "name": "untested drive stays quiet during initial weekly window and alerts once 9d pass without a short test",
+                "interval": "1h",
+                "input_series": [
+                    {
+                        "series": 'smart_selftest_age_seconds{instance="k8s-rhea",kubernetes_node="k8s-rhea",serial_number="NEVER",test_type="short"}',
+                        "values": "-1+0x230",
+                    },
+                    {
+                        "series": 'smart_selftest_age_seconds{instance="k8s-rhea",kubernetes_node="k8s-rhea",serial_number="TESTED",test_type="short"}',
+                        "values": "-1+0x72 0+3600x158",
+                    },
+                ],
+                "promql_expr_test": [
+                    {
+                        "expr": 'ALERTS{alertname="SmartSelfTestOverdue",alertstate="firing"}',
+                        "eval_time": "168h",
+                        "exp_samples": [],
+                    },
+                    {
+                        "expr": 'group by (kubernetes_node, serial_number, test_type) (ALERTS{alertname="SmartSelfTestOverdue",alertstate="firing"})',
+                        "eval_time": "220h",
+                        "exp_samples": [
+                            {
+                                "labels": '{kubernetes_node="k8s-rhea", serial_number="NEVER", test_type="short"}',
+                                "value": 1,
+                            }
+                        ],
+                    },
+                ],
+            },
+        ]
+        result = run_promtool_suite(groups, tests)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_smart_maintenance_metrics_bridge_store_and_http_contract(self) -> None:
+        import importlib.util
+        import threading
+        import urllib.error
+        import urllib.request
+        from http.server import ThreadingHTTPServer
+
+        bridge_path = ROOT / "kubernetes/apps/observability/smart-maintenance/app/metrics-bridge.py"
+        spec = importlib.util.spec_from_file_location("smart_metrics_bridge", bridge_path)
+        assert spec and spec.loader
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+
+        store = mod.MetricsStore(stale_seconds=60.0)
+        initial = store.render(now_mono=10.0).decode("utf-8")
+        self.assertIn("smart_selftest_bridge_last_import_timestamp_seconds 0.000", initial)
+        self.assertNotIn("smart_selftest_result", initial)
+
+        sample = 'smart_selftest_result{instance="k8s-rhea",serial_number="S1",test_type="short"} 0\n'
+        store.update(sample.encode("utf-8"), now_mono=100.0, now_wall=1700000000.0)
+        fresh = store.render(now_mono=159.0).decode("utf-8")
+        self.assertIn(sample, fresh)
+        self.assertIn("smart_selftest_bridge_last_import_timestamp_seconds 1700000000.000", fresh)
+
+        stale = store.render(now_mono=161.0).decode("utf-8")
+        self.assertNotIn("smart_selftest_result", stale)
+        self.assertIn("smart_selftest_bridge_last_import_timestamp_seconds 1700000000.000", stale)
+
+        live_store = mod.MetricsStore(stale_seconds=60.0)
+        server = ThreadingHTTPServer(("127.0.0.1", 0), mod.make_handler(live_store))
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(lambda: (server.shutdown(), server.server_close(), thread.join(timeout=5)))
+        port = server.server_address[1]
+
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/healthz", timeout=5) as resp:
+            self.assertEqual(resp.status, 200)
+            self.assertEqual(resp.read(), b"ok\n")
+
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{port}/import",
+            data=sample.encode("utf-8"),
+            method="POST",
+            headers={"Content-Type": "text/plain; version=0.0.4"},
+        )
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            self.assertEqual(resp.status, 204)
+
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/metrics", timeout=5) as resp:
+            self.assertEqual(resp.status, 200)
+            self.assertIn(sample, resp.read().decode("utf-8"))
+
+        empty_req = urllib.request.Request(
+            f"http://127.0.0.1:{port}/import",
+            data=b"   \n",
+            method="POST",
+        )
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            urllib.request.urlopen(empty_req, timeout=5)
+        self.assertEqual(ctx.exception.code, 400)
+        ctx.exception.close()
+
 
 if __name__ == "__main__":
     unittest.main()

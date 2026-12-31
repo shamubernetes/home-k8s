@@ -1,0 +1,110 @@
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/kubernetes/master/daemonset-apps-v1.json
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: &app smart-maintenance
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: *app
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: *app
+    spec:
+      automountServiceAccountToken: false
+      nodeSelector:
+        kubernetes.io/os: linux
+      tolerations:
+      - operator: Exists
+        effect: NoSchedule
+      - operator: Exists
+        effect: PreferNoSchedule
+      containers:
+      - name: maintenance
+        image: ghcr.io/jfroy/smarttest:1.6.0@sha256:c02312fc35751953b005d0986ea7d7bcec3c0dddbe27080320dfe7d57be68462
+        command:
+        - /bin/sh
+        - -c
+        - |
+          set -eu
+          i=0
+          while [ "$i" -lt 15 ]; do
+            if wget -q -O /dev/null http://127.0.0.1:9108/healthz 2>/dev/null; then
+              break
+            fi
+            i=$((i + 1))
+            sleep 1
+          done
+          exec /usr/local/bin/maintenance \
+            -mode=smart \
+            -instance="$NODE_NAME" \
+            -url=http://127.0.0.1:9108/import
+        env:
+        - name: NODE_NAME
+          valueFrom:
+            fieldRef:
+              fieldPath: spec.nodeName
+        securityContext:
+          privileged: true
+          readOnlyRootFilesystem: true
+          runAsUser: 0
+        volumeMounts:
+        - name: state
+          mountPath: /var/lib/kabbie
+        resources:
+          requests:
+            cpu: 10m
+            memory: 32Mi
+          limits:
+            memory: 64Mi
+      - name: metrics-bridge
+        image: docker.io/library/python:3.15-alpine@sha256:13776e2caf0d34b5e76aedb7cec8682d4912b694e2cfda15ec7391124c1d211b
+        command:
+        - python3
+        - -u
+        - /app/metrics-bridge.py
+        ports:
+        - name: metrics
+          containerPort: 9108
+          protocol: TCP
+        readinessProbe:
+          httpGet:
+            path: /healthz
+            port: metrics
+          initialDelaySeconds: 1
+          periodSeconds: 10
+        livenessProbe:
+          httpGet:
+            path: /healthz
+            port: metrics
+          initialDelaySeconds: 5
+          periodSeconds: 30
+        securityContext:
+          runAsNonRoot: true
+          runAsUser: 65534
+          runAsGroup: 65534
+          readOnlyRootFilesystem: true
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop: ["ALL"]
+          seccompProfile:
+            type: RuntimeDefault
+        volumeMounts:
+        - name: metrics-bridge
+          mountPath: /app
+          readOnly: true
+        resources:
+          requests:
+            cpu: 10m
+            memory: 32Mi
+          limits:
+            memory: 64Mi
+      volumes:
+      - name: state
+        hostPath:
+          path: /var/lib/kabbie/smart
+          type: DirectoryOrCreate
+      - name: metrics-bridge
+        configMap:
+          name: smart-maintenance-metrics-bridge

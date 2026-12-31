@@ -26,12 +26,18 @@ lefthook = "2.3.3"
 [hooks]
 postinstall = 'if [ -z "${CI:-}" ] && command -v lefthook >/dev/null 2>&1 && git rev-parse --git-dir >/dev/null 2>&1; then lefthook install; fi'
 
+[vars]
+# Untracked credentials exist only in the main checkout, so a linked worktree
+# reads them from there. Outside a Git repository this is the config directory.
+main_checkout = '{{ exec(command="git rev-parse --path-format=absolute --git-common-dir 2>/dev/null | sed s:/.git$:: | grep . || pwd") }}'
+
 [env]
 MISE_LOCKED = "1"
-KUBECONFIG = "{{config_root}}/kubernetes/kubeconfig"
-SOPS_AGE_KEY_FILE = "{{config_root}}/age.key"
-K8S_AUTH_KUBECONFIG = "{{config_root}}/kubernetes/kubeconfig"
-TALOSCONFIG = "{{config_root}}/talos/clusterconfig/talosconfig"
+# Shims evaluate these on every call, so a value the caller set has to win.
+KUBECONFIG = '{{ get_env(name="KUBECONFIG", default=vars.main_checkout ~ "/kubernetes/kubeconfig") }}'
+SOPS_AGE_KEY_FILE = '{{ get_env(name="SOPS_AGE_KEY_FILE", default=vars.main_checkout ~ "/age.key") }}'
+K8S_AUTH_KUBECONFIG = '{{ get_env(name="K8S_AUTH_KUBECONFIG", default=vars.main_checkout ~ "/kubernetes/kubeconfig") }}'
+TALOSCONFIG = '{{ get_env(name="TALOSCONFIG", default=vars.main_checkout ~ "/talos/clusterconfig/talosconfig") }}'
 
 [settings]
 # GitHub's raw file host answers 503 for seconds at a time; the default 3 retries fail the job.

@@ -130,7 +130,7 @@ Intentional legacy placements (keep in place; do not relocate live workloads dur
 - Repo-managed Git pre-commit hooks are configured in `.lefthook.toml` and installed automatically outside CI by Mise's `postinstall` hook (`lefthook install`). Run `lefthook run pre-commit --all-files` to check the full repository manually. Hooks run fast staged-file validators non-interactively; set `LEFTHOOK=0` only when committing from an environment without the pinned Mise tools on `PATH`.
 - Python is pinned through Mise for standard-library-only validation helpers. The repository does not declare third-party Python dependencies such as PyYAML.
 - For YAML inspection and transformation, prefer `yq`, `kubectl kustomize`, `helm template`, and the scripts under `scripts/`.
-- Use `yayamlls` for focused schema and language-server validation. It does not format YAML; preserve the repository's existing YAML style when editing.
+- Use `scripts/validate-yaml <path>` for focused schema validation. It runs `yayamlls validate`; `yayamlls` without a subcommand is a language server that waits on stdin and never exits. It does not format YAML; preserve the repository's existing YAML style when editing.
 - If a helper script uses Python, keep it Python standard-library only unless a Python environment and dependency file are added deliberately.
 - Do not install Python packages globally/Homebrew just to inspect YAML. If a one-off Python dependency is unavoidable, use an isolated temporary environment and do not make it part of the repo workflow without adding explicit project config.
 

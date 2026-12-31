@@ -2,6 +2,8 @@
 """Deterministic tests for Lefthook pre-commit wiring, Mise postinstall safety, and ShellCheck helper."""
 from __future__ import annotations
 
+import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -34,6 +36,52 @@ class LefthookToolingTests(unittest.TestCase):
             with self.subTest(platform=platform):
                 self.assertIn(platform, entry)
                 self.assertRegex(entry[platform]["checksum"], r"^sha256:[0-9a-f]{64}$")
+
+    def test_mise_reads_main_checkout_credentials_in_a_worktree_and_keeps_caller_values(self) -> None:
+        paths = {
+            "KUBECONFIG": "kubernetes/kubeconfig",
+            "K8S_AUTH_KUBECONFIG": "kubernetes/kubeconfig",
+            "SOPS_AGE_KEY_FILE": "age.key",
+            "TALOSCONFIG": "talos/clusterconfig/talosconfig",
+        }
+        mise = shutil.which("mise")
+        self.assertIsNotNone(mise, "mise must be on PATH")
+
+        with tempfile.TemporaryDirectory() as raw:
+            tmp = Path(raw).resolve()
+            main, worktree = tmp / "main", tmp / "worktree"
+            main.mkdir()
+            shutil.copy(MISE_CONFIG, main / ".mise.toml")
+            base = {
+                "PATH": os.environ["PATH"],
+                "HOME": str(tmp),
+                "MISE_TRUSTED_CONFIG_PATHS": str(tmp),
+                "MISE_OFFLINE": "1",
+            }
+            for args in (
+                ["init", "--quiet"],
+                ["add", ".mise.toml"],
+                ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.com", "commit", "--quiet", "-m", "fixture"],
+                ["worktree", "add", "--quiet", str(worktree)],
+            ):
+                subprocess.run(["git", *args], cwd=main, env=base, check=True, capture_output=True, timeout=30)
+
+            def mise_env(extra: dict[str, str]) -> dict[str, str]:
+                result = subprocess.run(
+                    [mise, "env", "--json"],
+                    cwd=worktree,
+                    env={**base, **extra},
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                )
+                values = json.loads(result.stdout)
+                return {name: values[name] for name in paths}
+
+            self.assertEqual(mise_env({}), {name: str(main / path) for name, path in paths.items()})
+            caller = {name: f"/caller/{name}" for name in paths}
+            self.assertEqual(mise_env(caller), caller)
 
     def test_mise_postinstall_hook_installs_locally_and_skips_ci_or_missing_binary(self) -> None:
         config = tomllib.loads(MISE_CONFIG.read_text(encoding="utf-8"))

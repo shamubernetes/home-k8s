@@ -15,4 +15,6 @@ spec:
   enableDefaultDeny:
     ingress: false
     egress: true
-  egress: []
+  egress:
+  - toEntities:
+    - none

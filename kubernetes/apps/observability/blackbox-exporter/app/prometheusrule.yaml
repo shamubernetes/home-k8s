@@ -1,0 +1,17 @@
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/monitoring.coreos.com/prometheusrule_v1.json
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: blackbox-exporter
+spec:
+  groups:
+  - name: blackbox-exporter
+    rules:
+    - alert: BlackboxNfsProbeFailed
+      expr: probe_success{job="nfs_probe"} == 0
+      for: 5m
+      labels:
+        severity: warning
+      annotations:
+        summary: "NFS endpoint {{ $labels.instance }} is unreachable"
+        description: "Blackbox TCP/2049 probe for {{ $labels.instance }} has failed for 5 minutes; zeroscaler-managed NFS workloads will scale to zero until connectivity returns."

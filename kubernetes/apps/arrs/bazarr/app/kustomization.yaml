@@ -10,6 +10,7 @@ resources:
 - ./kopiur-original-replication.yaml
 components:
 - ../../../../components/helmrelease-defaults
+- ../../../../components/zeroscaler
 - ../../../../components/envoy-oidc-protected
 - ../../../../components/envoy-oidc-api-route
 - ../../../../components/legacy-volsync-recovery-secrets

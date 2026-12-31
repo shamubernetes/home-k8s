@@ -1,0 +1,16 @@
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/source.toolkit.fluxcd.io/ocirepository_v1.json
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: OCIRepository
+metadata:
+  name: trust-manager
+spec:
+  interval: 30m
+  url: oci://quay.io/jetstack/charts/trust-manager
+  ref:
+    tag: v0.26.0
+  layerSelector:
+    mediaType: application/vnd.cncf.helm.chart.content.v1.tar+gzip
+    operation: copy
+  # Unsigned/non-OIDC exception: upstream signs OCI artifacts with a static GCP KMS key
+  # using SHA-512 and --insecure-ignore-tlog rather than Fulcio keyless OIDC, which
+  # Flux OCIRepository.spec.verify (provider: cosign) cannot verify.

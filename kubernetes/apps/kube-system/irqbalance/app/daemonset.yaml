@@ -1,0 +1,46 @@
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/kubernetes/master/daemonset-apps-v1.json
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: irqbalance
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: irqbalance
+  updateStrategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 1
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: irqbalance
+    spec:
+      automountServiceAccountToken: false
+      hostPID: true
+      nodeSelector:
+        kubernetes.io/os: linux
+      priorityClassName: system-node-critical
+      tolerations:
+      - operator: Exists
+      containers:
+      - name: irqbalance
+        image: ghcr.io/home-operations/irqbalance:1.9.5@sha256:c83a571c3759947288b98a60ca65ce12ec65a54622250d61cf0790841dc0d956
+        securityContext:
+          privileged: true
+          readOnlyRootFilesystem: true
+          runAsUser: 0
+        resources:
+          requests:
+            cpu: 10m
+            memory: 16Mi
+          limits:
+            memory: 64Mi
+        volumeMounts:
+        - name: run-irqbalance
+          mountPath: /run/irqbalance
+      volumes:
+      - name: run-irqbalance
+        emptyDir:
+          medium: Memory
+          sizeLimit: 16Mi

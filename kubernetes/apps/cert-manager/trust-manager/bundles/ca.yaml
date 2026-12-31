@@ -1,0 +1,36 @@
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/cert-manager.io/issuer_v1.json
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: cluster-ca-bootstrap
+spec:
+  selfSigned: {}
+---
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/cert-manager.io/certificate_v1.json
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: cluster-ca
+spec:
+  isCA: true
+  commonName: home-k8s-cluster-ca
+  secretName: cluster-ca-tls
+  duration: 87600h
+  renewBefore: 8760h
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+    rotationPolicy: Always
+  issuerRef:
+    name: cluster-ca-bootstrap
+    kind: Issuer
+    group: cert-manager.io
+---
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/cert-manager.io/clusterissuer_v1.json
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: cluster-ca
+spec:
+  ca:
+    secretName: cluster-ca-tls

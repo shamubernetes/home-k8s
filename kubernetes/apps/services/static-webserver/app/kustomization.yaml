@@ -6,4 +6,5 @@ resources:
 - ./helmrelease.yaml
 components:
 - ../../../../components/helmrelease-defaults
+- ../../../../components/app-template-defaults
 - ../../../../components/envoy-httproute-external

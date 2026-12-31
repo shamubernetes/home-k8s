@@ -13,7 +13,7 @@ TIMEOUT = re.compile(r"([1-9][0-9]*)s?$")
 STATUS = {"✗": "failed", "⊘": "blocked"}
 LINE = re.compile(
     r"^\s*([✗⊘])\s+"
-    r"(Kustomization|HelmRelease|GitRepository|OCIRepository|HelmRepository|HelmChart|Bucket)\s+"
+    r"(Kustomization|HelmRelease|GitRepository|OCIRepository|HelmRepository|HelmChart|Bucket|ArtifactGenerator|ExternalArtifact)\s+"
     r"(\S+)\s+(.*)$"
 )
 SUMMARY_LINE = re.compile(

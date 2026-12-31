@@ -1667,6 +1667,246 @@ raise SystemExit(1)
                 self.assertIn(expected_name, result.stderr)
                 self.assertIn(expected_status, result.stderr)
 
+    def test_verifies_external_artifact_kustomization_by_origin_revision_and_artifact_revision(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            temp = _make_app_repo(Path(raw))
+            (temp / "kubernetes/apps/tools/demo/ks.yaml").write_text(
+                "apiVersion: kustomize.toolkit.fluxcd.io/v1\n"
+                "kind: Kustomization\n"
+                "metadata:\n"
+                "  name: demo\n"
+                "  namespace: flux-system\n"
+                "spec:\n"
+                "  path: ./kubernetes/apps/tools/demo/app\n"
+                "  targetNamespace: tools\n"
+                "  sourceRef:\n"
+                "    kind: ExternalArtifact\n"
+                "    name: tools-demo\n",
+                encoding="utf-8",
+            )
+            bin_dir = temp / "bin"
+            bin_dir.mkdir()
+            state_file = temp / "poll-count"
+            state_file.write_text("0", encoding="utf-8")
+            old_sha = "1" * 40
+            new_sha = "2" * 40
+            old_art = "latest@sha256:" + "a" * 64
+            new_art = "latest@sha256:" + "b" * 64
+
+            write_executable(
+                bin_dir / "kubectl",
+                f"""#!/usr/bin/env python3
+import json, os, sys
+from pathlib import Path
+
+args = sys.argv[1:]
+state = Path(os.environ["FAKE_STATE"])
+count = int(state.read_text())
+
+def out(obj):
+    print(json.dumps(obj))
+    raise SystemExit(0)
+
+if "gitrepository.source.toolkit.fluxcd.io" in args:
+    count += 1
+    state.write_text(str(count))
+    out({{
+        "metadata": {{"name": "home-kubernetes", "generation": 1}},
+        "status": {{
+            "observedGeneration": 1,
+            "artifact": {{"revision": "main@sha1:{new_sha}"}},
+            "conditions": [{{"type": "Ready", "status": "True", "observedGeneration": 1}}],
+        }},
+    }})
+
+if "kustomization.kustomize.toolkit.fluxcd.io" in args:
+    # Poll 1: EA still on old_sha/old_art and KS matches old_art (must wait for originRevision).
+    # Poll 2: EA updated to new_sha/new_art, KS still on old_art (must wait for KS artifact revision).
+    # Poll 3: EA on new_sha/new_art and KS applied new_art (passes).
+    ks_rev = "{old_art}" if count < 3 else "{new_art}"
+    out({{
+        "metadata": {{"name": "demo", "generation": 2}},
+        "spec": {{
+            "targetNamespace": "tools",
+            "sourceRef": {{"kind": "ExternalArtifact", "name": "tools-demo"}},
+        }},
+        "status": {{
+            "observedGeneration": 2,
+            "lastAppliedRevision": ks_rev,
+            "conditions": [{{"type": "Ready", "status": "True", "observedGeneration": 2}}],
+            "inventory": {{"entries": [{{"id": "tools_demo_apps_Deployment"}}]}},
+        }},
+    }})
+
+if "externalartifact.source.toolkit.fluxcd.io" in args:
+    ea_rev = "{old_art}" if count == 1 else "{new_art}"
+    origin_rev = "main@sha1:{old_sha}" if count == 1 else "main@sha1:{new_sha}"
+    out({{
+        "metadata": {{"name": "tools-demo", "namespace": "flux-system", "generation": 1}},
+        "status": {{
+            "artifact": {{
+                "revision": ea_rev,
+                "metadata": {{"org.opencontainers.image.revision": origin_rev}},
+            }},
+            "conditions": [{{"type": "Ready", "status": "True", "observedGeneration": 1}}],
+        }},
+    }})
+
+if "deployment" in args:
+    out({{
+        "metadata": {{"name": "demo", "generation": 1}},
+        "spec": {{"replicas": 1, "selector": {{"matchLabels": {{"app": "demo"}}}}}},
+        "status": {{"observedGeneration": 1, "updatedReplicas": 1, "readyReplicas": 1, "availableReplicas": 1}},
+    }})
+
+if "pods" in args:
+    out({{
+        "items": [{{
+            "metadata": {{"name": "demo-0"}},
+            "status": {{
+                "phase": "Running",
+                "containerStatuses": [{{"name": "app", "ready": True, "state": {{"running": {{}}}}}}],
+            }},
+        }}]
+    }})
+
+raise SystemExit(2)
+""",
+            )
+
+            result = subprocess.run(
+                [
+                    str(VERIFY_SCRIPT),
+                    "--commit",
+                    new_sha,
+                    "--changed-file",
+                    "kubernetes/apps/tools/demo/app/helmrelease.yaml",
+                    "--interval",
+                    "1",
+                    "--timeout",
+                    "10",
+                    "--json",
+                ],
+                cwd=temp,
+                env=clean_subprocess_env(bin_dir, {"FAKE_STATE": str(state_file)}),
+                text=True,
+                capture_output=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertGreaterEqual(int(state_file.read_text()), 3)
+            payload = json.loads(result.stdout)
+            ks_out = payload["kustomizations"][0]
+            self.assertEqual(ks_out["lastAppliedRevision"], new_art)
+            self.assertEqual(ks_out["originRevision"], f"main@sha1:{new_sha}")
+            self.assertIn("Deployment/tools/demo (1/1)", ks_out["verifiedResources"])
+
+    def test_verifies_artifact_generator_when_manifest_changes(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            temp = Path(raw)
+            ag_dir = temp / "kubernetes/apps/flux-system"
+            ag_dir.mkdir(parents=True)
+            (ag_dir / "artifactgenerator.yaml").write_text(
+                "apiVersion: source.extensions.fluxcd.io/v1beta1\n"
+                "kind: ArtifactGenerator\n"
+                "metadata:\n"
+                "  name: cluster-apps\n"
+                "  namespace: flux-system\n"
+                "spec:\n"
+                "  sources:\n"
+                "  - alias: repo\n"
+                "    kind: GitRepository\n"
+                "    name: home-kubernetes\n"
+                "  artifacts:\n"
+                "  - name: tools-demo\n"
+                "    copy:\n"
+                "    - from: '@repo/kubernetes/apps/tools/demo/**'\n"
+                "      to: '@artifact/kubernetes/apps/tools/demo/'\n",
+                encoding="utf-8",
+            )
+            bin_dir = temp / "bin"
+            bin_dir.mkdir()
+            state_file = temp / "poll-count"
+            state_file.write_text("0", encoding="utf-8")
+            sha = "7" * 40
+
+            write_executable(
+                bin_dir / "kubectl",
+                f"""#!/usr/bin/env python3
+import json, os, sys
+from pathlib import Path
+
+args = sys.argv[1:]
+state = Path(os.environ["FAKE_STATE"])
+count = int(state.read_text())
+
+if "gitrepository.source.toolkit.fluxcd.io" in args:
+    count += 1
+    state.write_text(str(count))
+    print(json.dumps({{
+        "metadata": {{"name": "home-kubernetes", "generation": 1}},
+        "status": {{
+            "observedGeneration": 1,
+            "artifact": {{"revision": "main@sha1:{sha}"}},
+            "conditions": [{{"type": "Ready", "status": "True", "observedGeneration": 1}}],
+        }},
+    }}))
+    raise SystemExit(0)
+
+if "kustomization.kustomize.toolkit.fluxcd.io" in args:
+    print(json.dumps({{
+        "metadata": {{"name": "cluster-apps", "generation": 1}},
+        "spec": {{"targetNamespace": "flux-system"}},
+        "status": {{
+            "observedGeneration": 1,
+            "lastAppliedRevision": "main@sha1:{sha}",
+            "conditions": [{{"type": "Ready", "status": "True", "observedGeneration": 1}}],
+            "inventory": {{"entries": []}},
+        }},
+    }}))
+    raise SystemExit(0)
+
+if "artifactgenerator.source.extensions.fluxcd.io" in args:
+    ready_status = "False" if count == 1 else "True"
+    print(json.dumps({{
+        "metadata": {{"name": "cluster-apps", "namespace": "flux-system", "generation": 2}},
+        "status": {{
+            "conditions": [{{
+                "type": "Ready",
+                "status": ready_status,
+                "reason": "Reconciling" if ready_status == "False" else "Succeeded",
+                "observedGeneration": 2,
+            }}],
+        }},
+    }}))
+    raise SystemExit(0)
+
+raise SystemExit(2)
+""",
+            )
+
+            result = subprocess.run(
+                [
+                    str(VERIFY_SCRIPT),
+                    "--commit",
+                    sha,
+                    "--changed-file",
+                    "kubernetes/apps/flux-system/artifactgenerator.yaml",
+                    "--interval",
+                    "1",
+                    "--timeout",
+                    "10",
+                    "--json",
+                ],
+                cwd=temp,
+                env=clean_subprocess_env(bin_dir, {"FAKE_STATE": str(state_file)}),
+                text=True,
+                capture_output=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertGreaterEqual(int(state_file.read_text()), 2)
+            payload = json.loads(result.stdout)
+            self.assertIn("ArtifactGenerator/flux-system/cluster-apps", payload["artifactGenerators"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -19,9 +19,11 @@ REPO_ROOT = SCRIPT_DIR.parent
 sys.path.insert(0, str(SCRIPT_DIR))
 
 from lib.rollout_scope import (  # noqa: E402
+    ArtifactGeneratorTarget,
     KustomizationTarget,
     ScopeError,
     classify_changed_files,
+    discover_artifact_generator_targets,
     discover_kustomization_targets,
     extract_git_sha,
     kubectl_kubeconfig_args,
@@ -1056,6 +1058,7 @@ def verify_once(
     *,
     kubectl_bin: str,
     targets: list[KustomizationTarget],
+    artifact_generators: list[ArtifactGeneratorTarget] = (),
     revision_checker: RevisionChecker | None,
     source_name: str,
     source_namespace: str,
@@ -1082,6 +1085,29 @@ def verify_once(
 
     ks_results: list[dict[str, Any]] = []
     seen_workloads: set[tuple[str, str, str]] = set()
+    ea_cache: dict[tuple[str, str], dict[str, Any]] = {}
+    verified_ags: list[str] = []
+    seen_ags: set[tuple[str, str]] = set()
+
+    def verify_artifact_generator(ag_ns: str, ag_name: str) -> str:
+        key = (ag_ns, ag_name)
+        label = f"ArtifactGenerator/{ag_ns}/{ag_name}"
+        if key in seen_ags:
+            return label
+        ag_stage = f"artifactgenerator:{ag_ns}/{ag_name}"
+        ag = kubectl_get_json(
+            kubectl_bin,
+            "artifactgenerator.source.extensions.fluxcd.io",
+            ag_ns,
+            ag_name,
+            stage=ag_stage,
+        )
+        ag_ok, ag_detail = condition_summary(ag)
+        if not ag_ok:
+            raise RolloutCheckPending(ag_stage, ag_detail)
+        seen_ags.add(key)
+        verified_ags.append(label)
+        return label
 
     for target in targets:
         stage = f"kustomization:{target.namespace}/{target.name}"
@@ -1096,7 +1122,48 @@ def verify_once(
         if not ok:
             raise RolloutCheckPending(stage, detail)
         applied_revision = (ks.get("status") or {}).get("lastAppliedRevision")
-        if revision_checker is not None and not revision_checker.contains_expected(applied_revision):
+        source_ref = (ks.get("spec") or {}).get("sourceRef") or {}
+        origin_revision: str | None = None
+        if source_ref.get("kind") == "ExternalArtifact":
+            ea_name = str(source_ref.get("name") or "").strip()
+            ea_ns = str(source_ref.get("namespace") or target.namespace).strip()
+            if not ea_name:
+                raise RolloutCheckPending(stage, "ExternalArtifact sourceRef missing name")
+            ea_key = (ea_ns, ea_name)
+            ea = ea_cache.get(ea_key)
+            if ea is None:
+                ea_stage = f"externalartifact:{ea_ns}/{ea_name}"
+                ea = kubectl_get_json(
+                    kubectl_bin,
+                    "externalartifact.source.toolkit.fluxcd.io",
+                    ea_ns,
+                    ea_name,
+                    stage=ea_stage,
+                )
+                ea_ok, ea_detail = condition_summary(ea)
+                if not ea_ok:
+                    raise RolloutCheckPending(ea_stage, ea_detail)
+                for owner in (ea.get("metadata") or {}).get("ownerReferences") or []:
+                    if isinstance(owner, dict) and owner.get("kind") == "ArtifactGenerator" and owner.get("name"):
+                        verify_artifact_generator(ea_ns, str(owner["name"]))
+                ea_cache[ea_key] = ea
+            ea_artifact = (ea.get("status") or {}).get("artifact") or {}
+            ea_rev = ea_artifact.get("revision")
+            if not ea_rev:
+                raise RolloutCheckPending(f"externalartifact:{ea_ns}/{ea_name}", "artifact revision missing")
+            ea_origin = ((ea_artifact.get("metadata") or {}).get("org.opencontainers.image.revision")) or ea_rev
+            if revision_checker is not None and not revision_checker.contains_expected(ea_origin):
+                raise RolloutCheckPending(
+                    f"externalartifact:{ea_ns}/{ea_name}",
+                    f"originRevision {ea_origin!r} does not include {revision_checker.expected_sha}",
+                )
+            if applied_revision != ea_rev:
+                raise RolloutCheckPending(
+                    stage,
+                    f"lastAppliedRevision {applied_revision!r} != ExternalArtifact {ea_ns}/{ea_name} revision {ea_rev!r}",
+                )
+            origin_revision = str(ea_origin)
+        elif revision_checker is not None and not revision_checker.contains_expected(applied_revision):
             raise RolloutCheckPending(
                 stage,
                 f"lastAppliedRevision {applied_revision!r} does not include {revision_checker.expected_sha}",
@@ -1187,6 +1254,8 @@ def verify_once(
                         verified_children.append(verify_daemonset(kubectl_bin, eff_ns, obj))
                 elif res_kind == "Job" and res_group == "batch":
                     verified_children.append(verify_job_resource(kubectl_bin, eff_ns, res_name))
+                elif res_kind == "ArtifactGenerator" and res_group == "source.extensions.fluxcd.io":
+                    verified_children.append(verify_artifact_generator(eff_ns, res_name))
                 elif res_kind == "HTTPRoute" and res_group == "gateway.networking.k8s.io":
                     obj = kubectl_get_json(
                         kubectl_bin,
@@ -1233,17 +1302,24 @@ def verify_once(
                     )
                     verified_children.append(verify_rabbitmq_cluster(kubectl_bin, eff_ns, obj, seen_workloads))
 
-        ks_results.append({
+        ks_entry: dict[str, Any] = {
             "name": target.name,
             "namespace": target.namespace,
             "lastAppliedRevision": applied_revision,
             "verifiedResources": verified_children,
-        })
+        }
+        if origin_revision is not None:
+            ks_entry["originRevision"] = origin_revision
+        ks_results.append(ks_entry)
+
+    for ag_target in artifact_generators:
+        verify_artifact_generator(ag_target.namespace, ag_target.name)
 
     return {
         "mode": "verified",
         "commit": revision_checker.expected_sha if revision_checker else None,
         "sourceRevision": source_revision,
+        "artifactGenerators": verified_ags,
         "kustomizations": ks_results,
     }
 
@@ -1344,6 +1420,11 @@ def main(argv: list[str] | None = None) -> int:
             explicit_apps=args.app,
             yq_bin=yq_bin,
         )
+        artifact_generators = discover_artifact_generator_targets(
+            changed_files,
+            repo_root,
+            yq_bin=yq_bin,
+        )
         if not targets:
             if classification is not None and any(p.startswith("kubernetes/") for p in classification.live_files):
                 targets = [
@@ -1380,6 +1461,7 @@ def main(argv: list[str] | None = None) -> int:
             result = verify_once(
                 kubectl_bin=kubectl_bin,
                 targets=targets,
+                artifact_generators=artifact_generators,
                 revision_checker=revision_checker,
                 source_name=args.source,
                 source_namespace=args.source_namespace,

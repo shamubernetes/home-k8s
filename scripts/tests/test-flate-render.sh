@@ -21,6 +21,7 @@ printf '%s\n' \
   'case "${FAKE_MODE:-expected}" in' \
   '  expected) exit 1 ;;' \
   '  expected-summary) printf "\\n  ✗ 1 passed · 1 failed   0.1s\\n"; exit 1 ;;' \
+  '  expected-artifact) printf "  ✗  ArtifactGenerator  flux-system/cluster-apps  expected generator failure\\n  ⊘  ExternalArtifact  flux-system/tools-demo  blocked by generator\\n"; exit 1 ;;' \
   '  summary-mismatch) printf "\\n  ✗ 1 passed · 2 failed   0.1s\\n"; exit 1 ;;' \
   '  unrecognized-kind) printf "  ✗  ConfigMap       test/other  unexpected non-flux failure\\n"; exit 1 ;;' \
   '  unrecognized-blocked) printf "  ⊘  Secret          test/other  blocked by missing\\n"; exit 1 ;;' \
@@ -39,6 +40,14 @@ run_check() {
 
 run_check expected
 run_check expected-summary
+
+printf 'failed\tHelmRelease\ttest/example\texpected offline failure\nfailed\tArtifactGenerator\tflux-system/cluster-apps\texpected generator failure\nblocked\tExternalArtifact\tflux-system/tools-demo\tblocked by generator\n' > "${baseline}"
+run_check expected-artifact
+printf 'failed\tHelmRelease\ttest/example\texpected offline failure\n' > "${baseline}"
+if run_check expected-artifact; then
+  echo 'Flate baseline check accepted unexpected ArtifactGenerator/ExternalArtifact failure' >&2
+  exit 1
+fi
 
 for mode in unexpected success secret tool-error unrecognized-kind unrecognized-blocked summary-mismatch; do
   if run_check "${mode}"; then

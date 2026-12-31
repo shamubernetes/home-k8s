@@ -133,6 +133,18 @@ def verify(args: argparse.Namespace) -> None:
     print(json.dumps(images, separators=(",", ":")))
 
 
+def check_registries(args: argparse.Namespace) -> None:
+    images = {normalize_image(line.strip()) for line in sys.stdin if line.strip()}
+    rejected = sorted(i for i in images if i.split("/", 1)[0] not in ALLOWED_REGISTRIES)
+    if rejected:
+        raise ValueError(
+            "registry is not approved for "
+            + ", ".join(rejected)
+            + "; add it to ALLOWED_REGISTRIES in scripts/talos-image-plan in a separate pull"
+            " request first, because the Talos image gate reads that list from main"
+        )
+
+
 def parser() -> argparse.ArgumentParser:
     root = argparse.ArgumentParser()
     commands = root.add_subparsers(dest="command", required=True)
@@ -156,6 +168,11 @@ def parser() -> argparse.ArgumentParser:
     verify_parser.add_argument("--head-sha", required=True)
     verify_parser.add_argument("--trigger-id", required=True)
     verify_parser.set_defaults(func=verify)
+
+    registries_parser = commands.add_parser(
+        "check-registries", help="reject images on stdin from unapproved registries"
+    )
+    registries_parser.set_defaults(func=check_registries)
     return root
 
 

@@ -3701,6 +3701,58 @@ fi
             self.assertNotEqual(online_res.returncode, 0)
             self.assertIn("boom: cluster-settings unreachable", online_res.stderr)
 
+    def test_validate_app_rejects_pods_that_the_cluster_or_image_gate_would_reject(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            temp = Path(raw)
+            repo = temp / "repo"
+            repo.mkdir()
+            bin_dir = temp / "bin"
+            bin_dir.mkdir()
+            self._create_validate_app_fixture_repo(repo)
+            self._write_fake_helm(bin_dir, temp / "helm-args.json")
+            real_kubectl = shutil.which("kubectl")
+            assert real_kubectl is not None
+            write_executable(
+                bin_dir / "kubectl",
+                "#!/usr/bin/env python3\n"
+                "import json, os, sys\n"
+                "args = sys.argv[1:]\n"
+                "if args[0] == 'kustomize':\n"
+                f"    os.execv({real_kubectl!r}, [{real_kubectl!r}] + args)\n"
+                "if 'get' in args:\n"
+                "    print('{\"data\": {}}')\n"
+                "if 'create' in args:\n"
+                "    assert '--dry-run=server' in args\n"
+                "    for line in open(args[args.index('-f') + 1]):\n"
+                "        pod = json.loads(line)\n"
+                "        assert pod['kind'] == 'Pod' and pod['metadata']['namespace'] == 'tools'\n"
+                "        if pod['spec']['containers'][0].get('stdin'):\n"
+                "            sys.exit('denied by the cluster')\n",
+            )
+
+            def validate(*flags: str) -> subprocess.CompletedProcess[str]:
+                return subprocess.run(
+                    [str(repo / "scripts/validate-app"), *flags, "tools/demo"],
+                    cwd=repo,
+                    env=clean_subprocess_env(bin_dir),
+                    text=True,
+                    capture_output=True,
+                )
+
+            accepted = validate()
+            self.assertEqual(accepted.returncode, 0, accepted.stderr)
+
+            helm = (bin_dir / "helm").read_text(encoding="utf-8")
+            write_executable(bin_dir / "helm", helm.replace("- name: app\n", "- name: app\n        stdin: true\n"))
+            denied = validate()
+            self.assertNotEqual(denied.returncode, 0)
+            self.assertIn("denied by the cluster", denied.stderr)
+
+            write_executable(bin_dir / "helm", helm.replace("ghcr.io/", "registry.example.test/"))
+            unlisted = validate("--offline")
+            self.assertNotEqual(unlisted.returncode, 0)
+            self.assertIn("registry is not approved for registry.example.test/example/demo", unlisted.stderr)
+
     def test_validate_app_batches_envsubst_without_sharing_unset_names_between_documents(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
             temp = Path(raw)

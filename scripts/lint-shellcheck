@@ -29,7 +29,8 @@ for file in "${candidates[@]}"; do
 done
 
 if (( ${#regular_scripts[@]} > 0 )); then
-  shellcheck "${regular_scripts[@]}"
+  # -x follows sourced files, which are not arguments when only one script is staged.
+  shellcheck -x "${regular_scripts[@]}"
 fi
 
 if (( run_flux_template == 1 )); then

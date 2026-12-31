@@ -91,9 +91,11 @@ cluster change. Do not close the tracker ticket or end the merge turn until
 live verification and maintenance closure succeed.
 
 1. **Validate all changed roots before pushing:**
-   - Run `scripts/validate-app <category>/<app>` (or `--offline` when offline)
+   - Run `scripts/validate-app <category>/<app>`
      for every changed app, plus any sibling `prereqs/`, shared-platform roots,
      and parent registration (`kubectl kustomize kubernetes/apps/<category>`).
+     Use `--offline` only without cluster access: it skips the Pod dry-run that
+     catches Kyverno rejections before merge.
    - Check split-PR boundaries:
      `git diff --cached --name-only | scripts/talos-image-gate-scope`. Keep
      privileged CI, verifier, policy, runner, and Talos changes in separate PRs

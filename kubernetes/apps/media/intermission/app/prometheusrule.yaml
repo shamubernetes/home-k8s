@@ -1,0 +1,33 @@
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/monitoring.coreos.com/prometheusrule_v1.json
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: intermission
+spec:
+  groups:
+  - name: intermission
+    rules:
+    - alert: IntermissionAbsent
+      expr: absent_over_time(intermission_last_poll_timestamp_seconds[15m])
+      for: 5m
+      labels:
+        severity: warning
+      annotations:
+        summary: intermission is not reporting
+        description: No intermission poll metric for 15 minutes; the controller is down or not scraped.
+    - alert: PlaybackGateStalled
+      expr: time() - intermission_last_poll_timestamp_seconds > 300
+      for: 5m
+      labels:
+        severity: warning
+      annotations:
+        summary: "PlaybackGate {{ $labels.name }} has not polled for 5 minutes"
+        description: The intermission controller is running but has not reconciled PlaybackGate {{ $labels.namespace }}/{{ $labels.name }} in over 5 minutes.
+    - alert: PlaybackGateSignalUnknown
+      expr: intermission_signal{signal="Unknown"} == 1
+      for: 1h
+      labels:
+        severity: warning
+      annotations:
+        summary: "PlaybackGate {{ $labels.name }} cannot read playback from Tracearr"
+        description: "The gate holds {{ $labels.namespace }}/{{ $labels.name }} fail-closed while the Tracearr signal is Unknown. Check Tracearr, its public API token, and its Plex connection."

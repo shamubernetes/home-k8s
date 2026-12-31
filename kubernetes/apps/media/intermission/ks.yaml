@@ -1,0 +1,56 @@
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/kustomize.toolkit.fluxcd.io/kustomization_v1.json
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: &app intermission
+  namespace: "${KS_NAMESPACE}"
+spec:
+  targetNamespace: &namespace media
+  commonMetadata:
+    labels:
+      app.kubernetes.io/name: *app
+  dependsOn:
+  - name: external-secrets-secret-store
+  - name: prometheus-operator-crds
+  - name: tracearr
+  - name: plex
+  path: ./kubernetes/apps/media/intermission/app
+  prune: true
+  sourceRef:
+    kind: ExternalArtifact
+    name: media-intermission
+  wait: true
+  interval: "${KS_INTERVAL}"
+  retryInterval: "${KS_RETRY_INTERVAL}"
+  timeout: "${KS_TIMEOUT}"
+  postBuild:
+    substitute:
+      APP: *app
+      NAMESPACE: *namespace
+---
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/kustomize.toolkit.fluxcd.io/kustomization_v1.json
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: intermission-gates
+  namespace: "${KS_NAMESPACE}"
+spec:
+  targetNamespace: &namespace media
+  commonMetadata:
+    labels:
+      app.kubernetes.io/name: intermission
+  dependsOn:
+  - name: intermission
+  path: ./kubernetes/apps/media/intermission/gates
+  prune: true
+  sourceRef:
+    kind: ExternalArtifact
+    name: media-intermission
+  wait: true
+  interval: "${KS_INTERVAL}"
+  retryInterval: "${KS_RETRY_INTERVAL}"
+  timeout: "${KS_TIMEOUT}"
+  postBuild:
+    substitute:
+      APP: intermission
+      NAMESPACE: *namespace

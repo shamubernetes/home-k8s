@@ -14,8 +14,7 @@ spec:
     controllers:
       plex:
         replicas: 1
-        annotations:
-          reloader.stakater.com/auto: "true"
+        # Config-change restarts are owned by intermission PlaybackGate/plex while playback is idle.
         initContainers:
           hamass:
             image:

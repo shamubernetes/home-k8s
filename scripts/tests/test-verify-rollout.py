@@ -1907,6 +1907,137 @@ raise SystemExit(2)
             payload = json.loads(result.stdout)
             self.assertIn("ArtifactGenerator/flux-system/cluster-apps", payload["artifactGenerators"])
 
+    def test_accepts_intermission_held_helmrelease_and_rejects_manual_suspend(self) -> None:
+        for manager, expect_rc in (("intermission", 0), ("flux-client-side-apply", 1)):
+            with self.subTest(manager=manager):
+                with tempfile.TemporaryDirectory() as raw:
+                    temp = Path(raw)
+                    app_dir = temp / "kubernetes/apps/media/plex/app"
+                    app_dir.mkdir(parents=True)
+                    (temp / "kubernetes/apps/media/plex/ks.yaml").write_text(
+                        "apiVersion: kustomize.toolkit.fluxcd.io/v1\n"
+                        "kind: Kustomization\n"
+                        "metadata:\n"
+                        "  name: plex\n"
+                        "  namespace: flux-system\n"
+                        "spec:\n"
+                        "  path: ./kubernetes/apps/media/plex/app\n"
+                        "  targetNamespace: media\n",
+                        encoding="utf-8",
+                    )
+                    bin_dir = temp / "bin"
+                    bin_dir.mkdir()
+                    sha = "8" * 40
+
+                    write_executable(
+                        bin_dir / "kubectl",
+                        f"""#!/usr/bin/env python3
+import json, sys
+
+args = sys.argv[1:]
+if "gitrepository.source.toolkit.fluxcd.io" in args:
+    print(json.dumps({{
+        "metadata": {{"name": "home-kubernetes", "generation": 1}},
+        "status": {{
+            "observedGeneration": 1,
+            "artifact": {{"revision": "main@sha1:{sha}"}},
+            "conditions": [{{"type": "Ready", "status": "True", "observedGeneration": 1}}],
+        }},
+    }}))
+    raise SystemExit(0)
+
+if "kustomization.kustomize.toolkit.fluxcd.io" in args:
+    print(json.dumps({{
+        "metadata": {{"name": "plex", "generation": 1}},
+        "spec": {{"targetNamespace": "media"}},
+        "status": {{
+            "observedGeneration": 1,
+            "lastAppliedRevision": "main@sha1:{sha}",
+            "conditions": [{{"type": "Ready", "status": "True", "observedGeneration": 1}}],
+            "inventory": {{
+                "entries": [{{"id": "media_plex_helm.toolkit.fluxcd.io_HelmRelease", "v": "v2"}}],
+            }},
+        }},
+    }}))
+    raise SystemExit(0)
+
+if "helmrelease.helm.toolkit.fluxcd.io" in args:
+    meta = {{"name": "plex", "namespace": "media", "generation": 5}}
+    if "--show-managed-fields" in args:
+        meta["managedFields"] = [{{
+            "manager": "{manager}",
+            "operation": "Apply",
+            "fieldsV1": {{"f:spec": {{"f:suspend": {{}}}}}},
+        }}]
+    print(json.dumps({{
+        "metadata": meta,
+        "spec": {{"suspend": True, "releaseName": "plex", "targetNamespace": "media"}},
+        "status": {{
+            "observedGeneration": 4,
+            "conditions": [{{"type": "Ready", "status": "True", "observedGeneration": 4}}],
+        }},
+    }}))
+    raise SystemExit(0)
+
+if "deployments" in args:
+    print(json.dumps({{"items": [{{
+        "metadata": {{"name": "plex", "namespace": "media", "generation": 3}},
+        "spec": {{"replicas": 1, "selector": {{"matchLabels": {{"app.kubernetes.io/name": "plex"}}}}}},
+        "status": {{
+            "observedGeneration": 3,
+            "replicas": 1,
+            "updatedReplicas": 1,
+            "readyReplicas": 1,
+            "availableReplicas": 1,
+            "conditions": [{{"type": "Available", "status": "True"}}],
+        }},
+    }}]}}))
+    raise SystemExit(0)
+
+if "statefulsets" in args or "daemonsets" in args:
+    print(json.dumps({{"items": []}}))
+    raise SystemExit(0)
+
+if "pods" in args:
+    print(json.dumps({{"items": [{{
+        "metadata": {{"name": "plex-0", "namespace": "media"}},
+        "status": {{
+            "phase": "Running",
+            "conditions": [{{"type": "Ready", "status": "True"}}],
+            "containerStatuses": [{{"name": "app", "ready": True, "state": {{"running": {{}}}}}}],
+        }},
+    }}]}}))
+    raise SystemExit(0)
+
+raise SystemExit(2)
+""",
+                    )
+
+                    result = subprocess.run(
+                        [
+                            str(VERIFY_SCRIPT),
+                            "--commit",
+                            sha,
+                            "--changed-file",
+                            "kubernetes/apps/media/plex/app/helmrelease.yaml",
+                            "--interval",
+                            "1",
+                            "--timeout",
+                            "2",
+                            "--json",
+                        ],
+                        cwd=temp,
+                        env=clean_subprocess_env(bin_dir),
+                        text=True,
+                        capture_output=True,
+                    )
+                    self.assertEqual(result.returncode, expect_rc, result.stdout + result.stderr)
+                    if expect_rc == 0:
+                        payload = json.loads(result.stdout)
+                        verified = payload["kustomizations"][0]["verifiedResources"]
+                        self.assertIn("HelmRelease/media/plex (held by intermission)", verified)
+                        self.assertIn("Deployment/media/plex (1/1)", verified)
+
 
 if __name__ == "__main__":
     unittest.main()

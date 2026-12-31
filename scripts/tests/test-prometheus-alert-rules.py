@@ -34,6 +34,8 @@ CEPH_STORAGE_RULES = (
     ROOT / "kubernetes/apps/observability/kube-prometheus-stack/app/ceph-storage-prometheusrule.yaml"
 )
 SMARTCTL_RULES = ROOT / "kubernetes/apps/observability-agents/smartctl-exporter/app/prometheusrule.yaml"
+BLACKBOX_RULES = ROOT / "kubernetes/apps/observability/blackbox-exporter/app/prometheusrule.yaml"
+INTERMISSION_RULES = ROOT / "kubernetes/apps/media/intermission/app/prometheusrule.yaml"
 PROMTOOL = os.environ.get("PROMTOOL", "promtool")
 
 
@@ -2069,6 +2071,146 @@ class PrometheusAlertRuleTests(unittest.TestCase):
             maint["labelsFromPath"].get("lease_owned_reason"),
             ["status", "conditions", "[type=LeaseOwned]", "reason"],
         )
+
+    def test_blackbox_nfs_probe_failed_fires_after_5m_and_ignores_transient_blips(self) -> None:
+        groups = load_yaml(BLACKBOX_RULES, expression=".spec.groups")
+        tests = [
+            {
+                "name": "ignores brief dip and other jobs, fires after 5m sustained failure",
+                "interval": "1m",
+                "input_series": [
+                    {
+                        "series": 'probe_success{job="nfs_probe",instance="10.100.47.100:2049"}',
+                        "values": "1 0 1 1 0 0 0 0 0 0 0",
+                    },
+                    {
+                        "series": 'probe_success{job="other_probe",instance="10.100.47.100:2049"}',
+                        "values": "0+0x10",
+                    },
+                ],
+                "alert_rule_test": [
+                    {
+                        "eval_time": "2m",
+                        "alertname": "BlackboxNfsProbeFailed",
+                        "exp_alerts": [],
+                    },
+                    {
+                        "eval_time": "8m",
+                        "alertname": "BlackboxNfsProbeFailed",
+                        "exp_alerts": [],
+                    },
+                    {
+                        "eval_time": "9m",
+                        "alertname": "BlackboxNfsProbeFailed",
+                        "exp_alerts": [
+                            {
+                                "exp_labels": {
+                                    "severity": "warning",
+                                    "job": "nfs_probe",
+                                    "instance": "10.100.47.100:2049",
+                                },
+                                "exp_annotations": {
+                                    "summary": "NFS endpoint 10.100.47.100:2049 is unreachable",
+                                    "description": "Blackbox TCP/2049 probe for 10.100.47.100:2049 has failed for 5 minutes; zeroscaler-managed NFS workloads will scale to zero until connectivity returns.",
+                                },
+                            }
+                        ],
+                    },
+                ],
+            }
+        ]
+        result = run_promtool_suite(groups, tests)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_intermission_alerts_cover_absent_stalled_and_unknown_signal(self) -> None:
+        groups = load_yaml(INTERMISSION_RULES, expression=".spec.groups")
+        tests = [
+            {
+                "name": "fires PlaybackGateSignalUnknown after 1h and PlaybackGateStalled after 5m stale poll",
+                "interval": "1m",
+                "input_series": [
+                    {
+                        "series": 'intermission_last_poll_timestamp_seconds{namespace="media",name="plex"}',
+                        "values": "0+0x70",
+                    },
+                    {
+                        "series": 'intermission_signal{namespace="media",name="plex",signal="Unknown"}',
+                        "values": "1+0x70",
+                    },
+                ],
+                "alert_rule_test": [
+                    {
+                        "eval_time": "10m",
+                        "alertname": "IntermissionAbsent",
+                        "exp_alerts": [],
+                    },
+                    {
+                        "eval_time": "11m",
+                        "alertname": "PlaybackGateStalled",
+                        "exp_alerts": [
+                            {
+                                "exp_labels": {
+                                    "severity": "warning",
+                                    "namespace": "media",
+                                    "name": "plex",
+                                },
+                                "exp_annotations": {
+                                    "summary": "PlaybackGate plex has not polled for 5 minutes",
+                                    "description": "The intermission controller is running but has not reconciled PlaybackGate media/plex in over 5 minutes.",
+                                },
+                            }
+                        ],
+                    },
+                    {
+                        "eval_time": "59m",
+                        "alertname": "PlaybackGateSignalUnknown",
+                        "exp_alerts": [],
+                    },
+                    {
+                        "eval_time": "60m",
+                        "alertname": "PlaybackGateSignalUnknown",
+                        "exp_alerts": [
+                            {
+                                "exp_labels": {
+                                    "severity": "warning",
+                                    "namespace": "media",
+                                    "name": "plex",
+                                    "signal": "Unknown",
+                                },
+                                "exp_annotations": {
+                                    "summary": "PlaybackGate plex cannot read playback from Tracearr",
+                                    "description": "The gate holds media/plex fail-closed while the Tracearr signal is Unknown. Check Tracearr, its public API token, and its Plex connection.",
+                                },
+                            }
+                        ],
+                    },
+                ],
+            },
+            {
+                "name": "fires IntermissionAbsent when no poll metric is reported",
+                "interval": "1m",
+                "input_series": [],
+                "alert_rule_test": [
+                    {
+                        "eval_time": "20m",
+                        "alertname": "IntermissionAbsent",
+                        "exp_alerts": [
+                            {
+                                "exp_labels": {
+                                    "severity": "warning",
+                                },
+                                "exp_annotations": {
+                                    "summary": "intermission is not reporting",
+                                    "description": "No intermission poll metric for 15 minutes; the controller is down or not scraped.",
+                                },
+                            }
+                        ],
+                    }
+                ],
+            },
+        ]
+        result = run_promtool_suite(groups, tests)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
 
 if __name__ == "__main__":

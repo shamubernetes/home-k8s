@@ -1,6 +1,7 @@
 import os
 from pathlib import Path
 import runpy
+import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -9,6 +10,9 @@ from unittest.mock import patch
 from lib.test_helpers import REPO_ROOT as ROOT
 
 SCRIPT = ROOT / "scripts/kopiur-identity-transport.py"
+# Running the script puts its directory on the path; run_path does not. Append it,
+# because scripts/ has a lib package of its own.
+sys.path.append(str(SCRIPT.parent))
 M = runpy.run_path(str(SCRIPT))
 
 

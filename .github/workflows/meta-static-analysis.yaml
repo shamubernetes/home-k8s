@@ -158,6 +158,7 @@ jobs:
 
     - name: Run validation fixtures
       run: |
+        scripts/run-parallel <<'TESTS'
         python scripts/tests/test-ci-test-discovery.py
         python scripts/tests/test-yaml-schema-headers.py
         python scripts/tests/test-flux-target-namespaces.py
@@ -189,39 +190,39 @@ jobs:
         python scripts/tests/test-lefthook-tooling.py
         python scripts/tests/test-talos-config-migration.py
 
-        PYTHONPATH=scripts/tests python -m unittest \
-          test_k92_current_original_inputs \
-          test_k92_grimmory_database_api \
-          test_k92_online_recovery_reader \
-          test_k92_plex_links \
-          test_k92_plex_wal_snapshot \
-          test_k92_radarr_whisparr_online_capture.RenderTests \
-          test_k92_sabnzbd_native_proof \
-          test_k92_sabnzbd_runtime \
-          test_k92_tunarr_original_catalog \
-          test_k92_vm_native_capture \
-          test_kopiur_bazarr_books_mount \
-          test_kopiur_bazarr_original \
-          test_kopiur_chaptarr_startup \
-          test_kopiur_cohort_d_sabnzbd_qualification \
-          test_kopiur_cwa_bdl_startup \
-          test_kopiur_cwa_capture \
-          test_kopiur_cwa_startup_hold \
-          test_kopiur_grimmory_fence \
-          test_kopiur_grimmory_original \
-          test_kopiur_grimmory_retention \
-          test_kopiur_grimmory_runtime \
-          test_kopiur_mover_deadlines \
-          test_kopiur_pds_capture \
-          test_kopiur_pds_online \
-          test_kopiur_pds_original \
-          test_kopiur_postgres \
-          test_kopiur_radarr_original \
-          test_kopiur_radarr_recurring \
-          test_kopiur_radarr_transport \
-          test_kopiur_sqlite_cohort \
-          test_kopiur_whisparr
+        PYTHONPATH=scripts/tests python -m unittest test_k92_current_original_inputs
+        PYTHONPATH=scripts/tests python -m unittest test_k92_grimmory_database_api
+        PYTHONPATH=scripts/tests python -m unittest test_k92_online_recovery_reader
+        PYTHONPATH=scripts/tests python -m unittest test_k92_plex_links
+        PYTHONPATH=scripts/tests python -m unittest test_k92_plex_wal_snapshot
+        PYTHONPATH=scripts/tests python -m unittest test_k92_radarr_whisparr_online_capture.RenderTests
+        PYTHONPATH=scripts/tests python -m unittest test_k92_sabnzbd_native_proof
+        PYTHONPATH=scripts/tests python -m unittest test_k92_sabnzbd_runtime
+        PYTHONPATH=scripts/tests python -m unittest test_k92_tunarr_original_catalog
+        PYTHONPATH=scripts/tests python -m unittest test_k92_vm_native_capture
+        PYTHONPATH=scripts/tests python -m unittest test_kopiur_bazarr_books_mount
+        PYTHONPATH=scripts/tests python -m unittest test_kopiur_bazarr_original
+        PYTHONPATH=scripts/tests python -m unittest test_kopiur_chaptarr_startup
+        PYTHONPATH=scripts/tests python -m unittest test_kopiur_cohort_d_sabnzbd_qualification
+        PYTHONPATH=scripts/tests python -m unittest test_kopiur_cwa_bdl_startup
+        PYTHONPATH=scripts/tests python -m unittest test_kopiur_cwa_capture
+        PYTHONPATH=scripts/tests python -m unittest test_kopiur_cwa_startup_hold
+        PYTHONPATH=scripts/tests python -m unittest test_kopiur_grimmory_fence
+        PYTHONPATH=scripts/tests python -m unittest test_kopiur_grimmory_original
+        PYTHONPATH=scripts/tests python -m unittest test_kopiur_grimmory_retention
+        PYTHONPATH=scripts/tests python -m unittest test_kopiur_grimmory_runtime
+        PYTHONPATH=scripts/tests python -m unittest test_kopiur_mover_deadlines
+        PYTHONPATH=scripts/tests python -m unittest test_kopiur_pds_capture
+        PYTHONPATH=scripts/tests python -m unittest test_kopiur_pds_online
+        PYTHONPATH=scripts/tests python -m unittest test_kopiur_pds_original
+        PYTHONPATH=scripts/tests python -m unittest test_kopiur_postgres
+        PYTHONPATH=scripts/tests python -m unittest test_kopiur_radarr_original
+        PYTHONPATH=scripts/tests python -m unittest test_kopiur_radarr_recurring
+        PYTHONPATH=scripts/tests python -m unittest test_kopiur_radarr_transport
+        PYTHONPATH=scripts/tests python -m unittest test_kopiur_sqlite_cohort
+        PYTHONPATH=scripts/tests python -m unittest test_kopiur_whisparr
 
+        scripts/tests/test-run-parallel.sh
         scripts/tests/test-validation.sh
         scripts/tests/test-flate-render.sh
         scripts/tests/test-firecrawl-promotion.sh
@@ -243,6 +244,7 @@ jobs:
         python scripts/tests/test-registry-image-availability.py
         scripts/tests/test-talos-workflow-trust.sh
         scripts/tests/test-talos-version-sync.sh
+        TESTS
 
     - name: Check OCI source-only handoffs
       if: ${{ github.event_name == 'pull_request' }}

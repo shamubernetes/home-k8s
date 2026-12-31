@@ -5,6 +5,7 @@ resources:
 - ./kopiur-shared-originals.yaml
 - ./ocirepository.yaml
 - ./helmrelease.yaml
+- ./pocketidoidcclient.yaml
 components:
 - ../../../../components/helmrelease-defaults
 - ../../../../components/envoy-oidc-protected
@@ -17,6 +18,17 @@ components:
 patches:
 - path: ./kopiur-repositories-patch.yaml
 - path: ./kopiur-policy.yaml
+- target:
+    group: external-secrets.io
+    version: v1
+    kind: ExternalSecret
+    name: .*-oidc$
+  patch: |-
+    $patch: delete
+    apiVersion: external-secrets.io/v1
+    kind: ExternalSecret
+    metadata:
+      name: not-used
 - target:
     kind: HTTPRoute
     name: .*-envoy-browser$

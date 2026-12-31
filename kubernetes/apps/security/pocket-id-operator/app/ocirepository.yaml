@@ -1,0 +1,15 @@
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/source.toolkit.fluxcd.io/ocirepository_v1.json
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: OCIRepository
+metadata:
+  name: pocket-id-operator
+spec:
+  interval: 30m
+  layerSelector:
+    mediaType: application/vnd.cncf.helm.chart.content.v1.tar+gzip
+    operation: copy
+  ref:
+    # Pocket ID runs v2.19.3; pocket-id-operator >=1.0.0 requires Pocket ID v3.
+    tag: 0.16.2
+    digest: sha256:10c0a7ccce7e24ed99f3a309e899ad9d1c9ec29e445fd3f6a3ecb2a2995dc74f
+  url: oci://ghcr.io/aclerici38/charts/pocket-id-operator

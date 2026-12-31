@@ -1,0 +1,23 @@
+apiVersion: pocketid.internal/v1alpha1
+kind: PocketIDOIDCClient
+metadata:
+  name: listenarr-oidc
+spec:
+  name: Listenarr
+  clientID: listenarr-envoy
+  callbackUrls:
+  - "https://listenarr.${HOME_DOMAIN}/oauth2/callback"
+  logoutCallbackUrls:
+  - "https://listenarr.${HOME_DOMAIN}/"
+  launchUrl: "https://listenarr.${HOME_DOMAIN}/"
+  allowedUserGroups:
+  - groupName: "${POCKETID_GROUP:-protected-apps}"
+  isPublic: false
+  pkceEnabled: true
+  skipConsent: true
+  clientSecretOverlap: 1h
+  secret:
+    name: listenarr-oidc-credentials
+    keys:
+      clientID: client-id
+      clientSecret: client-secret

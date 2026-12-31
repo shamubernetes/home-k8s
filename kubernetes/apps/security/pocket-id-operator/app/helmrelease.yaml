@@ -1,0 +1,27 @@
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/helm.toolkit.fluxcd.io/helmrelease_v2.json
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: pocket-id-operator
+spec:
+  chartRef:
+    kind: OCIRepository
+    name: pocket-id-operator
+  install:
+    crds: CreateReplace
+  upgrade:
+    crds: CreateReplace
+  values:
+    # Managed externally by the pocket-id-operator-config Kustomization.
+    instance:
+      enabled: false
+    operator:
+      autoGenerateLogos: false
+      timezone: "${TIMEZONE}"
+      podSecurityContext:
+        runAsUser: 65532
+        runAsGroup: 65532
+    metrics:
+      enabled: true
+      serviceMonitor:
+        enabled: true

@@ -87,16 +87,29 @@ spec:
     - alert: SmartSelfTestOverdue
       # Alert when a finished short test is older than 9 powered-on days, a
       # finished extended test is older than 100 powered-on days, or a drive has
-      # had no logged short test for more than a full weekly cycle (avoiding
-      # false alerts on initial deploy before the first Saturday short test).
+      # had no logged short test for more than a full weekly cycle (aggregating
+      # by stable disk identity so obsolete PodMonitor pod series cannot trigger
+      # false alerts after a pod restart).
       expr: |
         (
-          last_over_time(smart_selftest_age_seconds{test_type="short"}[45m]) > 9 * 86400
-          or last_over_time(smart_selftest_age_seconds{test_type="extended"}[45m]) > 100 * 86400
+          min by (kubernetes_node, serial_number, test_type) (
+            last_over_time(smart_selftest_age_seconds{test_type="short"}[45m])
+          ) > 9 * 86400
+          or min by (kubernetes_node, serial_number, test_type) (
+            last_over_time(smart_selftest_age_seconds{test_type="extended"}[45m])
+          ) > 100 * 86400
           or (
-            max_over_time(smart_selftest_age_seconds{test_type="short"}[9d]) < 0
+            max by (kubernetes_node, serial_number, test_type) (
+              last_over_time(smart_selftest_age_seconds{test_type="short"}[45m])
+            ) < 0
             and on (kubernetes_node, serial_number, test_type)
-            present_over_time(smart_selftest_age_seconds{test_type="short"}[1d] offset 8d)
+            max by (kubernetes_node, serial_number, test_type) (
+              max_over_time(smart_selftest_age_seconds{test_type="short"}[9d])
+            ) < 0
+            and on (kubernetes_node, serial_number, test_type)
+            max by (kubernetes_node, serial_number, test_type) (
+              present_over_time(smart_selftest_age_seconds{test_type="short"}[1d] offset 8d)
+            )
           )
         )
         unless on (kubernetes_node, serial_number, test_type) (

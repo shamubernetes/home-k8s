@@ -1371,42 +1371,48 @@ class PrometheusAlertRuleTests(unittest.TestCase):
                 ],
             },
             {
-                "name": "CephMonElectionStorm fires when total mon elections exceed 2 in 15m",
+                "name": "CephMonElectionStorm ignores 1-2 cluster elections across 3 monitors and fires at 3+",
                 "interval": "1m",
                 "input_series": [
                     {
-                        "series": 'ceph_mon_num_elections{ceph_daemon="mon.g"}',
-                        "values": "6+0x15 7+0x20 8+0x10",
+                        "series": 'ceph_mon_num_elections{cluster="rook-ceph",ceph_daemon="mon.g"}',
+                        "values": "6+0x15 7+0x4 8+0x20 9+0x4 10+0x4 11+0x10",
                     },
                     {
-                        "series": 'ceph_mon_num_elections{ceph_daemon="mon.h"}',
-                        "values": "9+0x15 9+0x20 10+0x10",
+                        "series": 'ceph_mon_num_elections{cluster="rook-ceph",ceph_daemon="mon.h"}',
+                        "values": "9+0x15 10+0x4 11+0x20 12+0x4 13+0x4 14+0x10",
                     },
                     {
-                        "series": 'ceph_mon_num_elections{ceph_daemon="mon.i"}',
-                        "values": "11+0x15 11+0x20 12+0x10",
+                        "series": 'ceph_mon_num_elections{cluster="rook-ceph",ceph_daemon="mon.i"}',
+                        "values": "11+0x15 12+0x4 13+0x20 14+0x4 15+0x4 16+0x10",
                     },
                 ],
                 "alert_rule_test": [
                     {
-                        "eval_time": "20m",
+                        "eval_time": "18m",
                         "alertname": "CephMonElectionStorm",
                         "exp_alerts": [],
                     },
                     {
-                        "eval_time": "38m",
+                        "eval_time": "22m",
+                        "alertname": "CephMonElectionStorm",
+                        "exp_alerts": [],
+                    },
+                    {
+                        "eval_time": "52m",
                         "alertname": "CephMonElectionStorm",
                         "exp_alerts": [
                             {
                                 "exp_labels": {
                                     "severity": "warning",
+                                    "cluster": "rook-ceph",
                                 },
                                 "exp_annotations": {
                                     "summary": "Ceph monitors are re-electing repeatedly.",
                                     "description": (
-                                        "3 Ceph monitor elections occurred in the last 15 minutes. A node may be "
-                                        "dropping off the network or stalling; kernel RBD watches expire after 30s and "
-                                        "subsequent exclusive-lock grabs can fence the client."
+                                        "At least 3 Ceph monitor elections occurred in the last 15 minutes on cluster "
+                                        "rook-ceph. A node may be dropping off the network or stalling; kernel RBD "
+                                        "watches expire after 30s and subsequent exclusive-lock grabs can fence the client."
                                     ),
                                 },
                             }
@@ -1546,16 +1552,24 @@ class PrometheusAlertRuleTests(unittest.TestCase):
                 ],
             },
             {
-                "name": "untested drive stays quiet during initial weekly window and alerts once 9d pass without a short test",
-                "interval": "1h",
+                "name": "untested drive ignores obsolete replaced pod series once healthy and alerts if still untested after 9d",
+                "interval": "30m",
                 "input_series": [
                     {
-                        "series": 'smart_selftest_age_seconds{instance="k8s-rhea",kubernetes_node="k8s-rhea",serial_number="NEVER",test_type="short"}',
-                        "values": "-1+0x230",
+                        "series": 'smart_selftest_age_seconds{pod="smart-maintenance-old",instance="k8s-rhea",kubernetes_node="k8s-rhea",serial_number="NEVER",test_type="short"}',
+                        "values": "-1+0x48 _x412",
                     },
                     {
-                        "series": 'smart_selftest_age_seconds{instance="k8s-rhea",kubernetes_node="k8s-rhea",serial_number="TESTED",test_type="short"}',
-                        "values": "-1+0x72 0+3600x158",
+                        "series": 'smart_selftest_age_seconds{pod="smart-maintenance-new",instance="k8s-rhea",kubernetes_node="k8s-rhea",serial_number="NEVER",test_type="short"}',
+                        "values": "_x49 -1+0x411",
+                    },
+                    {
+                        "series": 'smart_selftest_age_seconds{pod="smart-maintenance-old",instance="k8s-rhea",kubernetes_node="k8s-rhea",serial_number="TESTED",test_type="short"}',
+                        "values": "-1+0x48 _x412",
+                    },
+                    {
+                        "series": 'smart_selftest_age_seconds{pod="smart-maintenance-new",instance="k8s-rhea",kubernetes_node="k8s-rhea",serial_number="TESTED",test_type="short"}',
+                        "values": "_x49 -1+0x95 0+1800x316",
                     },
                 ],
                 "promql_expr_test": [

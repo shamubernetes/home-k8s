@@ -1,0 +1,33 @@
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/gateway.envoyproxy.io/backendtrafficpolicy_v1alpha1.json
+# A release can migrate the database so that the old copy no longer works. That copy then commits nothing and
+# answers 421, which Kanvil uses for nothing else, and Envoy repeats the request until the new copy takes it.
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: BackendTrafficPolicy
+metadata:
+  name: kanvil
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: HTTPRoute
+    name: kanvil-envoy
+  # Keeps the gateway's compression, keepalive and timeouts.
+  mergeType: StrategicMerge
+  retry:
+    numRetries: 40
+    perRetry:
+      backOff:
+        baseInterval: 250ms
+        maxInterval: 1s
+    retryOn:
+      triggers:
+      - reset-before-request
+      - retriable-status-codes
+      httpStatusCodes:
+      - 421
+  # Many requests can wait at once, and Envoy's own limit is 3.
+  circuitBreaker:
+    maxParallelRetries: 1024
+  # Envoy can only repeat a body it holds. Larger uploads still pass, without a retry.
+  requestBuffer:
+    mode: LimitOnly
+    limit: 1Mi

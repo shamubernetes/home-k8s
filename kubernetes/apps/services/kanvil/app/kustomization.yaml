@@ -5,6 +5,7 @@ resources:
 - ./objectbucketclaim.yaml
 - ./ocirepository.yaml
 - ./helmrelease.yaml
+- ./backendtrafficpolicy.yaml
 components:
 - ../../../../components/helmrelease-defaults
 - ../../../../components/envoy-httproute-internal

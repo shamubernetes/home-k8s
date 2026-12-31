@@ -30,6 +30,11 @@ def timestamp(value):
     return value.astimezone(UTC).isoformat().replace("+00:00", "Z")
 
 
+def serve(server: ThreadingHTTPServer) -> None:
+    # shutdown() waits for the next poll, which defaults to half a second.
+    server.serve_forever(poll_interval=0.01)
+
+
 class FakeAlertmanager:
     def __init__(self):
         self.cluster_status = "ready"
@@ -48,7 +53,7 @@ class FakeAlertmanager:
         self.mirror_source: FakeAlertmanager | None = None
         self.mirror_matchers: list[dict[str, object]] | None = None
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), self.handler())
-        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread = threading.Thread(target=serve, args=(self.server,), daemon=True)
         self.thread.start()
 
     @property
@@ -257,7 +262,7 @@ class FakeStatusApi:
         self.fail_creates = False
         self.fail_resolves = False
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), self.handler())
-        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread = threading.Thread(target=serve, args=(self.server,), daemon=True)
         self.thread.start()
 
     @property

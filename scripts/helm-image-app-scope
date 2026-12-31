@@ -1,11 +1,18 @@
 #!/usr/bin/env bash
 # Read changed file paths on stdin and print the <category>/<app> directories
-# they belong to. Print nothing when any path is outside a single app, because
-# such a file can change how other apps render and every app must be checked.
+# they belong to. Print nothing when any other path could change how an app
+# renders, because every app must then be checked. Print "none", which matches no
+# app, when no changed path can affect a render.
 set -euo pipefail
 
 awk -F/ '
-  !/^kubernetes\/apps\/[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+\/./ { shared = 1 }
-  { apps[$3 "/" $4] = 1 }
-  END { if (!shared) for (app in apps) print app }
+  /^kubernetes\/apps\/[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+\/./ { apps[$3 "/" $4] = 1; found = 1; next }
+  /^[^\/]+\.md$/ || /^(docs|scripts\/tests|scripts\/lib\/maintenance)\/./ { next }
+  /^scripts\/(cluster-maintenance|pr-deliver|reconcile-app|verify-rollout|lib\/rollout_scope\.py)$/ { next }
+  { shared = 1 }
+  END {
+    if (shared || NR == 0) exit
+    if (!found) print "none"
+    for (app in apps) print app
+  }
 ' | sort

@@ -293,7 +293,7 @@ fi
 printf '# app-directory<TAB>rendered-image\n' > "${repo}/scripts/helm-image-pin-baseline.txt"
 
 # The shard plan covers the selected apps, and one empty shard when there are none.
-for scope in 'test/alt test/third=2' 'test/non-hr=0'; do
+for scope in 'test/alt test/third=2' 'test/non-hr=0' 'none=0'; do
   tr ' ' '\n' <<< "${scope%=*}" > "${tmpdir}/changed-apps"
   planned=$(
     cd "$repo"
@@ -324,10 +324,15 @@ for shared in \
   kubernetes/flux/vars/cluster-settings.yaml \
   kubernetes/templates/example.yaml \
   scripts/validate-app \
+  scripts/lib/common.sh \
   .mise.toml \
   .github/workflows/meta-static-analysis.yaml; do
   assert_scope '' "$app_file" "$shared"
 done
+# Files that cannot change a render neither widen the check nor select an app.
+unrelated=(AGENTS.md docs/agent-operations.md scripts/tests/test-validation.sh scripts/pr-deliver)
+assert_scope 'media/plex' "$app_file" "${unrelated[@]}"
+assert_scope 'none' "${unrelated[@]}"
 
 if (
   cd "$repo"

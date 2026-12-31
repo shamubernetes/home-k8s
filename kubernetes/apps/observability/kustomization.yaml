@@ -5,6 +5,8 @@ resources:
 - ./namespace.yaml
 - ./prometheus-operator-crds/ks.yaml
 - ./kube-prometheus-stack/ks.yaml
+- ./blackbox-exporter/ks.yaml
+- ./prometheus-adapter/ks.yaml
 - ./gatus/ks.yaml
 - ./victoria-logs/ks.yaml
 - ./victoria-traces/ks.yaml

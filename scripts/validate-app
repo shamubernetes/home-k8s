@@ -450,9 +450,10 @@ while IFS= read -r release_name; do
     --helmrelease "$hr" --values "$values_subst" --label "${app_path} (${release_name})"
 
   printf '    %s -> %s (%s)\n' "$release_name" "$chart_ref" "${version:-no explicit version}"
-  # helm template cannot see that the cluster serves the stable HTTPRoute API.
+  # helm template cannot see that the cluster serves stable Gateway and APIService APIs.
   helm_args=(template "$release_name" "$chart_ref" -n "$target_namespace" -f "$values_subst"
-    --api-versions gateway.networking.k8s.io/v1/HTTPRoute)
+    --api-versions gateway.networking.k8s.io/v1/HTTPRoute
+    --api-versions apiregistration.k8s.io/v1)
   if [[ $tests_enabled != true ]]; then
     helm_args+=(--skip-tests)
   fi

@@ -1,0 +1,28 @@
+apiVersion: gate.kantai.xyz/v1alpha1
+kind: PlaybackGate
+metadata:
+  name: plex
+spec:
+  helmRelease:
+    name: plex
+    namespace: media
+  workload:
+    name: plex
+    namespace: media
+  tracearr:
+    url: http://tracearr.observability.svc.cluster.local:3000
+    serverId: e7c3b256-cbbf-42ed-8c7d-efb1768544c7
+    tokenSecretRef:
+      name: intermission-tracearr
+      key: TRACEARR_TOKEN
+  policy:
+    countPaused: true
+    pausedStaleAfter: 30m
+    quietPeriod: 10m
+    pollInterval: 30s
+    unknownSignal: hold
+    maxHold: 24h
+    forceWindow:
+      start: "05:00"
+      end: "07:00"
+      timeZone: America/New_York

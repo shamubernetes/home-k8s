@@ -190,6 +190,7 @@ def kubectl_get_json(
     *,
     selector: str | None = None,
     field_selector: str | None = None,
+    show_managed_fields: bool = False,
     stage: str,
 ) -> dict[str, Any]:
     cmd = [kubectl_bin, *kubectl_kubeconfig_args()]
@@ -202,6 +203,8 @@ def kubectl_get_json(
         cmd.extend(["-l", selector])
     if field_selector:
         cmd.extend(["--field-selector", field_selector])
+    if show_managed_fields:
+        cmd.append("--show-managed-fields")
     cmd.extend(["-o", "json"])
     result = run_cmd(cmd)
     if result.returncode != 0:
@@ -219,6 +222,41 @@ def kubectl_get_json(
     if not isinstance(parsed, dict):
         raise RolloutCheckPending(stage, f"unexpected JSON payload for {kind}")
     return parsed
+
+
+def _is_intermission_held_helmrelease(
+    kubectl_bin: str,
+    namespace: str,
+    name: str,
+    obj: dict[str, Any],
+) -> bool:
+    """Return True when a suspended HelmRelease's spec.suspend is SSA-owned by intermission."""
+    if (obj.get("spec") or {}).get("suspend") is not True:
+        return False
+    managed_fields = (obj.get("metadata") or {}).get("managedFields")
+    if not isinstance(managed_fields, list):
+        with_mf = kubectl_get_json(
+            kubectl_bin,
+            "helmrelease.helm.toolkit.fluxcd.io",
+            namespace,
+            name,
+            show_managed_fields=True,
+            stage=f"helmrelease:{namespace}/{name}",
+        )
+        managed_fields = (with_mf.get("metadata") or {}).get("managedFields")
+    if not isinstance(managed_fields, list):
+        return False
+    for entry in managed_fields:
+        if not isinstance(entry, dict):
+            continue
+        if entry.get("manager") != "intermission" or entry.get("operation") != "Apply":
+            continue
+        fields_v1 = entry.get("fieldsV1")
+        if isinstance(fields_v1, dict):
+            spec_fields = fields_v1.get("f:spec")
+            if isinstance(spec_fields, dict) and "f:suspend" in spec_fields:
+                return True
+    return False
 
 
 def condition_summary(obj: dict[str, Any], cond_type: str = "Ready") -> tuple[bool, str]:
@@ -1216,13 +1254,16 @@ def verify_once(
                         res_name,
                         stage=f"helmrelease:{eff_ns}/{res_name}",
                     )
-                    hr_ok, hr_detail = condition_summary(obj)
-                    if not hr_ok:
-                        raise RolloutCheckPending(f"helmrelease:{eff_ns}/{res_name}", hr_detail)
                     spec = obj.get("spec") or {}
                     release_name = str(spec.get("releaseName") or res_name)
                     target_ns = str(spec.get("targetNamespace") or eff_ns)
-                    verified_children.append(f"HelmRelease/{eff_ns}/{res_name}")
+                    if _is_intermission_held_helmrelease(kubectl_bin, eff_ns, res_name, obj):
+                        verified_children.append(f"HelmRelease/{eff_ns}/{res_name} (held by intermission)")
+                    else:
+                        hr_ok, hr_detail = condition_summary(obj)
+                        if not hr_ok:
+                            raise RolloutCheckPending(f"helmrelease:{eff_ns}/{res_name}", hr_detail)
+                        verified_children.append(f"HelmRelease/{eff_ns}/{res_name}")
                     verified_children.extend(
                         verify_helmrelease_workloads(
                             kubectl_bin, target_ns, res_name, release_name, seen_workloads

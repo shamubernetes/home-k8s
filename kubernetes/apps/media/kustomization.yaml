@@ -5,6 +5,7 @@ resources:
 - ./namespace.yaml
 - ./isponsorblocktv/ks.yaml
 - ./plex/ks.yaml
+- ./intermission/ks.yaml
 - ./kometa/ks.yaml
 - ./stash/ks.yaml
 - ./tubearchivist/ks.yaml

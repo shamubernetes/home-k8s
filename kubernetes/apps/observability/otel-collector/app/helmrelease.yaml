@@ -9,7 +9,7 @@ spec:
   chart:
     spec:
       chart: opentelemetry-collector
-      version: 0.185.0
+      version: 0.185.1
       sourceRef:
         kind: HelmRepository
         name: opentelemetry

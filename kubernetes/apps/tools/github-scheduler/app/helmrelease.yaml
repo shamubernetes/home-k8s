@@ -38,7 +38,7 @@ spec:
           app:
             image:
               repository: ghcr.io/maudecode/pipeline
-              tag: 2.9.0@sha256:b720834a90d9c801a0de36e0e0f53e212d7fb289f716aa00bd933f754bb4f815
+              tag: 2.9.1@sha256:4759df960fb39439260ace19f14e4982fb61f2de08122b7975888d7d3bf13cb9
             # The image defaults to PORT=8080.
             env:
               DATABASE_URL_FILE: /run/secrets/database/url

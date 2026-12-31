@@ -3,7 +3,8 @@
     "flux-operator-mcp": {
       "command": "flux-operator-mcp",
       "args": [
-        "serve"
+        "serve",
+        "--kube-as=system:serviceaccount:flux-system:flux-operator-mcp"
       ],
       "env": {
         "KUBECONFIG": "./kubernetes/kubeconfig"

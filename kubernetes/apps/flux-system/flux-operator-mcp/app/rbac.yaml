@@ -1,0 +1,69 @@
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/kubernetes/master/clusterrole-rbac-v1.json
+# Least-privilege RBAC for flux-operator-mcp (modeled on kashalls/infrastructure).
+# Paired with ValidatingAdmissionPolicy/flux-operator-mcp so patches on Flux CRDs
+# can only toggle spec.suspend or update reconcile annotations. Secrets, RBAC,
+# pod exec, create, update, and delete are deliberately omitted.
+# Local clients impersonate this identity via `.mcp.json`
+# (`--kube-as=system:serviceaccount:flux-system:flux-operator-mcp`) or a
+# short-lived token (`kubectl create token flux-operator-mcp -n flux-system`).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: flux-operator-mcp
+rules:
+  - apiGroups: [""]
+    resources: ["nodes", "persistentvolumes"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["apiextensions.k8s.io"]
+    resources: ["customresourcedefinitions"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["fluxcd.controlplane.io"]
+    resources: ["fluxinstances", "fluxreports", "resourcesets", "resourcesetinputproviders"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["fluxcd.controlplane.io"]
+    resources: ["fluxinstances", "resourcesetinputproviders", "resourcesets"]
+    verbs: ["patch"]
+  - apiGroups: ["helm.toolkit.fluxcd.io"]
+    resources: ["helmreleases"]
+    verbs: ["patch"]
+  - apiGroups: ["kustomize.toolkit.fluxcd.io"]
+    resources: ["kustomizations"]
+    verbs: ["patch"]
+  - apiGroups: ["notification.toolkit.fluxcd.io"]
+    resources: ["alerts", "providers", "receivers"]
+    verbs: ["patch"]
+  - apiGroups: ["source.extensions.fluxcd.io"]
+    resources: ["artifactgenerators"]
+    verbs: ["patch"]
+  - apiGroups: ["source.toolkit.fluxcd.io"]
+    resources: ["buckets", "gitrepositories", "helmcharts", "helmrepositories", "ocirepositories"]
+    verbs: ["patch"]
+---
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/kubernetes/master/clusterrolebinding-rbac-v1.json
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: flux-operator-mcp
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: flux-operator-mcp
+subjects:
+  - kind: ServiceAccount
+    name: flux-operator-mcp
+    namespace: flux-system
+---
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/kubernetes/master/clusterrolebinding-rbac-v1.json
+# Built-in view aggregates flux-operator-view and flux-view-flux-system while excluding secrets and RBAC.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: flux-operator-mcp-view
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: view
+subjects:
+  - kind: ServiceAccount
+    name: flux-operator-mcp
+    namespace: flux-system

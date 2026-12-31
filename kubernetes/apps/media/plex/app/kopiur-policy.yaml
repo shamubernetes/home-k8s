@@ -101,6 +101,10 @@ spec:
                   - name: tmp
                     emptyDir: {}
   mover:
+    cache:
+      mode: Ephemeral
+      capacity: 12Gi
+      storageClassName: ceph-block
     securityContext:
       allowPrivilegeEscalation: false
       capabilities:

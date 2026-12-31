@@ -14,8 +14,8 @@ spec:
   path: ./kubernetes/apps/media/calibre-web-automated/app
   prune: true
   sourceRef:
-    kind: GitRepository
-    name: "${KS_GIT_REPO_NAME}"
+    kind: ExternalArtifact
+    name: media-calibre-web-automated
   wait: false
   interval: "${KS_INTERVAL}"
   retryInterval: "${KS_RETRY_INTERVAL}"
@@ -43,8 +43,8 @@ spec:
   path: ./kubernetes/apps/media/calibre-web-automated/backup-backends
   prune: true
   sourceRef:
-    kind: GitRepository
-    name: ${KS_GIT_REPO_NAME}
+    kind: ExternalArtifact
+    name: media-calibre-web-automated
   wait: true
   interval: ${KS_INTERVAL}
   retryInterval: ${KS_RETRY_INTERVAL}

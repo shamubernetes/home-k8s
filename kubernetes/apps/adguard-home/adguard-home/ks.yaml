@@ -14,8 +14,8 @@ spec:
   path: ./kubernetes/apps/adguard-home/adguard-home/app
   prune: true
   sourceRef:
-    kind: GitRepository
-    name: "${KS_GIT_REPO_NAME}"
+    kind: ExternalArtifact
+    name: adguard-home-adguard-home
   wait: false
   interval: "${KS_INTERVAL}"
   retryInterval: "${KS_RETRY_INTERVAL}"

@@ -14,8 +14,8 @@ spec:
   path: ./kubernetes/apps/observability/siren/app
   prune: true
   sourceRef:
-    kind: GitRepository
-    name: "${KS_GIT_REPO_NAME}"
+    kind: ExternalArtifact
+    name: observability-siren
   wait: false
   interval: "${KS_INTERVAL}"
   retryInterval: "${KS_RETRY_INTERVAL}"

@@ -17,8 +17,8 @@ spec:
   path: ./kubernetes/apps/kopiur-system/canary/app
   prune: true
   sourceRef:
-    kind: GitRepository
-    name: "${KS_GIT_REPO_NAME}"
+    kind: ExternalArtifact
+    name: kopiur-system-canary
   # SnapshotReplication in Kopiur 0.10.0 leaves observedGeneration stale after
   # schedule-only updates. Keep explicit health checks for every other canary
   # resource; Kopiur's PrometheusRule covers replication failures and staleness.

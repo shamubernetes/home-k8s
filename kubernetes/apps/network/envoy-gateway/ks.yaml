@@ -14,8 +14,8 @@ spec:
   path: ./kubernetes/apps/network/envoy-gateway/controller
   prune: true
   sourceRef:
-    kind: GitRepository
-    name: "${KS_GIT_REPO_NAME}"
+    kind: ExternalArtifact
+    name: network-envoy-gateway
   wait: true
   interval: "${KS_INTERVAL}"
   retryInterval: "${KS_RETRY_INTERVAL}"
@@ -44,8 +44,8 @@ spec:
   path: ./kubernetes/apps/network/envoy-gateway/config
   prune: true
   sourceRef:
-    kind: GitRepository
-    name: "${KS_GIT_REPO_NAME}"
+    kind: ExternalArtifact
+    name: network-envoy-gateway
   wait: true
   interval: "${KS_INTERVAL}"
   retryInterval: "${KS_RETRY_INTERVAL}"
@@ -73,8 +73,8 @@ spec:
   prune: true
   deletionPolicy: Orphan
   sourceRef:
-    kind: GitRepository
-    name: "${KS_GIT_REPO_NAME}"
+    kind: ExternalArtifact
+    name: network-envoy-gateway
   wait: true
   interval: "${KS_INTERVAL}"
   retryInterval: "${KS_RETRY_INTERVAL}"

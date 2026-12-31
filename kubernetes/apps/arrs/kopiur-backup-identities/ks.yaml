@@ -16,8 +16,8 @@ spec:
   path: ./kubernetes/apps/arrs/kopiur-backup-identities/app
   prune: true
   sourceRef:
-    kind: GitRepository
-    name: ${KS_GIT_REPO_NAME}
+    kind: ExternalArtifact
+    name: arrs-kopiur-backup-identities
   wait: true
   interval: ${KS_INTERVAL}
   retryInterval: ${KS_RETRY_INTERVAL}

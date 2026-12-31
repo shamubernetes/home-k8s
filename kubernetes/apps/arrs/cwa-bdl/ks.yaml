@@ -17,8 +17,8 @@ spec:
   path: ./kubernetes/apps/arrs/cwa-bdl/app
   prune: true
   sourceRef:
-    kind: GitRepository
-    name: "${KS_GIT_REPO_NAME}"
+    kind: ExternalArtifact
+    name: arrs-cwa-bdl
   wait: false
   # Replication is verified separately: its observedGeneration may stay stale.
   healthChecks:

@@ -16,8 +16,8 @@ spec:
   path: ./kubernetes/apps/home-assistant/home-assistant/app
   prune: true
   sourceRef:
-    kind: GitRepository
-    name: "${KS_GIT_REPO_NAME}"
+    kind: ExternalArtifact
+    name: home-assistant-home-assistant
   wait: false
   interval: "${KS_INTERVAL}"
   retryInterval: "${KS_RETRY_INTERVAL}"
@@ -42,8 +42,8 @@ spec:
   path: ./kubernetes/apps/home-assistant/home-assistant/backup-backends
   prune: true
   sourceRef:
-    kind: GitRepository
-    name: ${KS_GIT_REPO_NAME}
+    kind: ExternalArtifact
+    name: home-assistant-home-assistant
   wait: true
   interval: ${KS_INTERVAL}
   retryInterval: ${KS_RETRY_INTERVAL}

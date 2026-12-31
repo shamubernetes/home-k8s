@@ -18,8 +18,8 @@ spec:
   path: ./kubernetes/apps/security/pocket-id/app
   prune: true
   sourceRef:
-    kind: GitRepository
-    name: "${KS_GIT_REPO_NAME}"
+    kind: ExternalArtifact
+    name: security-pocket-id
   wait: false
   interval: "${KS_INTERVAL}"
   retryInterval: "${KS_RETRY_INTERVAL}"
@@ -47,8 +47,8 @@ spec:
   path: ./kubernetes/apps/security/pocket-id/backup-backends
   prune: true
   sourceRef:
-    kind: GitRepository
-    name: ${KS_GIT_REPO_NAME}
+    kind: ExternalArtifact
+    name: security-pocket-id
   wait: true
   interval: ${KS_INTERVAL}
   retryInterval: ${KS_RETRY_INTERVAL}

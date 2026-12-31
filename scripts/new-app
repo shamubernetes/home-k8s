@@ -134,12 +134,23 @@ cat >> "${base}/ks.yaml" <<EOF
   path: ./kubernetes/apps/${category}/${app}/app
   prune: true
   sourceRef:
+EOF
+if [[ "$category" == "flux-system" ]]; then
+cat >> "${base}/ks.yaml" <<'EOF'
     kind: GitRepository
-    name: "\${KS_GIT_REPO_NAME}"
+    name: "${KS_GIT_REPO_NAME}"
+EOF
+else
+cat >> "${base}/ks.yaml" <<EOF
+    kind: ExternalArtifact
+    name: ${category}-${app}
+EOF
+fi
+cat >> "${base}/ks.yaml" <<'EOF'
   wait: false
-  interval: "\${KS_INTERVAL}"
-  retryInterval: "\${KS_RETRY_INTERVAL}"
-  timeout: "\${KS_TIMEOUT}"
+  interval: "${KS_INTERVAL}"
+  retryInterval: "${KS_RETRY_INTERVAL}"
+  timeout: "${KS_TIMEOUT}"
   postBuild:
     substitute:
       APP: *app

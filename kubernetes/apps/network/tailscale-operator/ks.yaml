@@ -14,8 +14,8 @@ spec:
   path: ./kubernetes/apps/network/tailscale-operator/relay
   prune: true
   sourceRef:
-    kind: GitRepository
-    name: "${KS_GIT_REPO_NAME}"
+    kind: ExternalArtifact
+    name: network-tailscale-operator
   wait: true
   interval: "${KS_INTERVAL}"
   retryInterval: "${KS_RETRY_INTERVAL}"
@@ -43,8 +43,8 @@ spec:
   path: ./kubernetes/apps/network/tailscale-operator/connector
   prune: true
   sourceRef:
-    kind: GitRepository
-    name: "${KS_GIT_REPO_NAME}"
+    kind: ExternalArtifact
+    name: network-tailscale-operator
   wait: true
   interval: "${KS_INTERVAL}"
   retryInterval: "${KS_RETRY_INTERVAL}"

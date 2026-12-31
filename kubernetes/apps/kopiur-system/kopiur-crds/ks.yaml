@@ -14,8 +14,8 @@ spec:
   path: ./kubernetes/apps/kopiur-system/kopiur-crds/app
   prune: false # CRDs must survive operator removal and rollback
   sourceRef:
-    kind: GitRepository
-    name: "${KS_GIT_REPO_NAME}"
+    kind: ExternalArtifact
+    name: kopiur-system-kopiur-crds
   wait: true
   interval: "${KS_INTERVAL}"
   retryInterval: "${KS_RETRY_INTERVAL}"

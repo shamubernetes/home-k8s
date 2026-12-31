@@ -17,8 +17,8 @@ spec:
   path: ./kubernetes/apps/services/documenso/app
   prune: true
   sourceRef:
-    kind: GitRepository
-    name: home-kubernetes
+    kind: ExternalArtifact
+    name: services-documenso
   wait: true
   timeout: 10m
   retryInterval: 1m

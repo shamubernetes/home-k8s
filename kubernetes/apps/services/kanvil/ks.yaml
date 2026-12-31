@@ -15,8 +15,8 @@ spec:
   path: ./kubernetes/apps/services/kanvil/prereqs
   prune: true
   sourceRef:
-    kind: GitRepository
-    name: home-kubernetes
+    kind: ExternalArtifact
+    name: services-kanvil
   wait: true
 ---
 # yaml-language-server: $schema=https://k8s-schemas.pages.dev/kustomize.toolkit.fluxcd.io/kustomization_v1.json
@@ -42,8 +42,8 @@ spec:
   path: ./kubernetes/apps/services/kanvil/app
   prune: true
   sourceRef:
-    kind: GitRepository
-    name: home-kubernetes
+    kind: ExternalArtifact
+    name: services-kanvil
   wait: true
   postBuild:
     substitute:

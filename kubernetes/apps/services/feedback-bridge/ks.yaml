@@ -18,8 +18,8 @@ spec:
   path: ./kubernetes/apps/services/feedback-bridge/app
   prune: true
   sourceRef:
-    kind: GitRepository
-    name: home-kubernetes
+    kind: ExternalArtifact
+    name: services-feedback-bridge
   wait: true
   postBuild:
     substituteFrom:

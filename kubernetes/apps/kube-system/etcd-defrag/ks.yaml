@@ -14,8 +14,8 @@ spec:
   path: ./kubernetes/apps/kube-system/etcd-defrag/app
   prune: true
   sourceRef:
-    kind: GitRepository
-    name: "${KS_GIT_REPO_NAME}"
+    kind: ExternalArtifact
+    name: kube-system-etcd-defrag
   wait: true
   interval: "${KS_INTERVAL}"
   retryInterval: "${KS_RETRY_INTERVAL}"

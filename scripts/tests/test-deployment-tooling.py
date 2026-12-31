@@ -400,10 +400,13 @@ fi
             )
             self.assertEqual(result.returncode, 0, result.stderr)
             app = category / "example/app"
+            ks = (category / "example/ks.yaml").read_text()
             kustomization = (app / "kustomization.yaml").read_text()
             oci = (app / "ocirepository.yaml").read_text()
             helmrelease = (app / "helmrelease.yaml").read_text()
             route = (app / "httproute-envoy.yaml").read_text()
+            self.assertIn("kind: ExternalArtifact", ks)
+            self.assertIn("name: tools-example", ks)
             self.assertIn("./ocirepository.yaml", kustomization)
             self.assertIn("./httproute-envoy.yaml", kustomization)
             self.assertIn("tag: 5.5.1", oci)

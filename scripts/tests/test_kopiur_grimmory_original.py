@@ -9,6 +9,8 @@ import tarfile
 import tempfile
 import unittest
 
+from lib.test_helpers import REPO_ROOT, load_script_module
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import kopiur_grimmory_original as original
 
@@ -289,7 +291,6 @@ class OriginalTests(unittest.TestCase):
 
     def test_mixed_db_test_handles_unset_tmpdir_and_retains_failure_log(self):
         from unittest.mock import patch
-        from lib.test_helpers import REPO_ROOT, load_script_module
 
         mixed = load_script_module('k8s92_mixed_db_test_unit', REPO_ROOT / 'scripts/k8s92-mixed-db-test.py')
         with tempfile.TemporaryDirectory() as sandbox:

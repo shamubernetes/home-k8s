@@ -1,0 +1,18 @@
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/cilium.io/ciliumclusterwidenetworkpolicy_v2.json
+apiVersion: cilium.io/v2
+kind: CiliumClusterwideNetworkPolicy
+metadata:
+  name: block-all-egress
+spec:
+  description: >-
+    Opt-in cluster-wide egress default-deny policy for pods labeled
+    egress.policy.home.arpa/block-all=true. Enables egress default-deny
+    without adding egress allow rules so only traffic permitted by other
+    additive policies (or none at all) can leave the pod.
+  endpointSelector:
+    matchLabels:
+      egress.policy.home.arpa/block-all: "true"
+  enableDefaultDeny:
+    ingress: false
+    egress: true
+  egress: []

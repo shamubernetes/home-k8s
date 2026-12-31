@@ -326,6 +326,43 @@ Run `scripts/cluster-maintenance probe` to exercise Alertmanager's create/read/d
 lifecycle with a unique, preflighted alert name. The probe rejects any collision,
 verifies both members, and expires itself in cleanup even when verification fails.
 
+## Network Policies (Cilium)
+
+Do not enable cluster-wide `policyAuditMode: true` on Cilium; it disables
+enforcement for existing network policies across the cluster.
+
+### Opt-in cluster-wide egress labels
+
+`kubernetes/apps/kube-system/cilium/config/` defines opt-in
+`CiliumClusterwideNetworkPolicy` rules selected by pod labels under
+`egress.policy.home.arpa/*`. Existing workloads are unaffected until labeled.
+Each label enables egress default-deny (`enableDefaultDeny.egress: true`,
+`ingress: false`) and composes additively with other labels and app-local
+`CiliumNetworkPolicy` rules:
+
+- `egress.policy.home.arpa/dns: "true"` (`allow-dns-egress`) — allow UDP/TCP 53 to `kube-system` CoreDNS (`k8s-app: kube-dns`).
+- `egress.policy.home.arpa/internet: "true"` (`allow-internet-egress`) — allow public WAN egress (`0.0.0.0/0` excluding `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `100.64.0.0/10`, and `169.254.0.0/16`).
+- `egress.policy.home.arpa/kube-api: "true"` (`allow-kube-api-egress`) — allow TCP 6443 to entity `kube-apiserver`.
+- `egress.policy.home.arpa/block-all: "true"` (`block-all-egress`) — enable egress default-deny with no egress allow rules so only explicitly permitted additive egress (or none) leaves the pod.
+
+### Opt-in namespace default-deny component
+
+`kubernetes/components/network-policy/` is a reusable Kustomize `Component`
+that installs four namespace-scoped `CiliumNetworkPolicy` resources:
+
+- `namespace-default-deny` — default-deny all ingress and egress for every pod in the namespace (`endpointSelector: {}`).
+- `allow-coredns-egress` — allow UDP/TCP 53 to CoreDNS for all pods in the namespace.
+- `allow-observability-scrape` — allow metrics scraping from `observability` Prometheus (`kube-prometheus-stack`) and VictoriaMetrics (`victoria-metrics-ha`).
+- `allow-kopiur-mover` — allow Kopiur jobs (`app.kubernetes.io/managed-by: kopiur`) to reach `kube-apiserver` (TCP/6443), the NAS SMB repository (`${IPAM_IP_NFS}/32` TCP/445), and Cloudflare R2 over public HTTPS (TCP/443).
+
+Include `../../../../components/network-policy` at most once per namespace (in
+the primary app Kustomization for a single-app namespace such as
+`external-secrets`, or in a dedicated namespace-level Kustomization for
+multi-app namespaces only after every workload in that namespace has its
+explicit allow policies in place). Pair it with app-specific
+`CiliumNetworkPolicy` manifests (or `egress.policy.home.arpa/*` pod labels)
+for workload ingress and egress.
+
 ## App-Template (bjw-s) Pattern
 
 When using `app-template` charts:

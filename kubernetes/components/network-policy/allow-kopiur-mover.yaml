@@ -1,0 +1,41 @@
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/cilium.io/ciliumnetworkpolicy_v2.json
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: allow-kopiur-mover
+spec:
+  description: >-
+    Allow Kopiur mover, discovery, verification, maintenance, and replication
+    jobs in the namespace to reach kube-apiserver (TCP/6443), the NAS SMB
+    repository (TCP/445), and Cloudflare R2 S3 over public HTTPS (TCP/443).
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/managed-by: kopiur
+  enableDefaultDeny:
+    ingress: false
+    egress: false
+  egress:
+  - toEntities:
+    - kube-apiserver
+    toPorts:
+    - ports:
+      - port: "6443"
+        protocol: TCP
+  - toCIDR:
+    - "${IPAM_IP_NFS}/32"
+    toPorts:
+    - ports:
+      - port: "445"
+        protocol: TCP
+  - toCIDRSet:
+    - cidr: 0.0.0.0/0
+      except:
+      - 10.0.0.0/8
+      - 172.16.0.0/12
+      - 192.168.0.0/16
+      - 100.64.0.0/10
+      - 169.254.0.0/16
+    toPorts:
+    - ports:
+      - port: "443"
+        protocol: TCP

@@ -14,6 +14,7 @@ spec:
       refreshInterval: 5m
       rerenderInterval: 1h
       maxDiffConcurrency: 1
+      renderConcurrency: "8"
       prFilterExpr: '!pr.draft && pr.baseRef == "main"'
       renderForkPrs: false
       restrictEgress: "true"
@@ -28,6 +29,9 @@ spec:
       statusCheckName: Konflate
       prComments: true
       publicUrl: https://konflate.${HOME_DOMAIN}
+      extraEnv:
+      - name: GOMEMLIMIT
+        value: 3072MiB
     secret:
       existingSecret: konflate-github-app
     serviceAccount:

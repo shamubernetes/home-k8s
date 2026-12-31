@@ -1740,20 +1740,51 @@ class PrometheusAlertRuleTests(unittest.TestCase):
         self.assertTrue(FLUX_PROVIDER.exists(), f"missing {FLUX_PROVIDER}")
         self.assertTrue(FLUX_ALERT.exists(), f"missing {FLUX_ALERT}")
 
-        provider = load_yaml(FLUX_PROVIDER)
-        self.assertEqual(provider["apiVersion"], "notification.toolkit.fluxcd.io/v1")
-        self.assertEqual(provider["kind"], "Provider")
-        self.assertEqual(provider["spec"]["type"], "alertmanager")
-        self.assertEqual(
-            provider["spec"]["address"],
-            "http://alertmanager-operated.observability.svc.cluster.local:9093/api/v2/alerts/",
-        )
+        rendered = subprocess.run(
+            ["kubectl", "kustomize", str(FLUX_RULES.parent)],
+            text=True,
+            capture_output=True,
+            check=True,
+        ).stdout
+        docs = load_yaml_docs(text=rendered)
 
-        alert = load_yaml(FLUX_ALERT)
-        self.assertEqual(alert["apiVersion"], "notification.toolkit.fluxcd.io/v1")
-        self.assertEqual(alert["kind"], "Alert")
-        self.assertEqual(alert["spec"]["providerRef"]["name"], provider["metadata"]["name"])
-        self.assertEqual(alert["spec"]["eventSeverity"], "error")
+        providers = {
+            d["metadata"]["name"]: d
+            for d in docs
+            if d.get("apiVersion") == "notification.toolkit.fluxcd.io/v1"
+            and d.get("kind") == "Provider"
+        }
+        alerts = {
+            d["metadata"]["name"]: d
+            for d in docs
+            if d.get("apiVersion") == "notification.toolkit.fluxcd.io/v1"
+            and d.get("kind") == "Alert"
+        }
+
+        expected_replicas = {
+            "alertmanager-0": "http://alertmanager-kube-prometheus-stack-0.alertmanager-operated.observability.svc.cluster.local:9093/api/v2/alerts/",
+            "alertmanager-1": "http://alertmanager-kube-prometheus-stack-1.alertmanager-operated.observability.svc.cluster.local:9093/api/v2/alerts/",
+        }
+        self.assertEqual(set(providers.keys()), set(expected_replicas.keys()))
+        self.assertEqual(set(alerts.keys()), set(expected_replicas.keys()))
+        for name, expected_url in expected_replicas.items():
+            provider = providers[name]
+            self.assertEqual(provider["spec"]["type"], "alertmanager")
+            self.assertEqual(provider["spec"]["address"], expected_url)
+            alert = alerts[name]
+            self.assertEqual(alert["spec"]["providerRef"]["name"], name)
+            self.assertEqual(alert["spec"]["eventSeverity"], "error")
+
+        # Both HA replica alerts must receive identical eventSources and exclusionList via replacement.
+        self.assertEqual(
+            alerts["alertmanager-1"]["spec"]["eventSources"],
+            alerts["alertmanager-0"]["spec"]["eventSources"],
+        )
+        self.assertEqual(
+            alerts["alertmanager-1"]["spec"]["exclusionList"],
+            alerts["alertmanager-0"]["spec"]["exclusionList"],
+        )
+        alert = alerts["alertmanager-0"]
 
         sources = alert["spec"]["eventSources"]
         by_kind: dict[str, set[str]] = {}
@@ -2028,7 +2059,11 @@ class PrometheusAlertRuleTests(unittest.TestCase):
         metric_names = {m["name"] for m in maint["metrics"]}
         self.assertEqual(
             metric_names,
-            {"quick_last_run_timestamp_seconds", "full_last_run_timestamp_seconds"},
+            {
+                "created_timestamp_seconds",
+                "quick_last_run_timestamp_seconds",
+                "full_last_run_timestamp_seconds",
+            },
         )
         self.assertEqual(
             maint["labelsFromPath"].get("lease_owned_reason"),

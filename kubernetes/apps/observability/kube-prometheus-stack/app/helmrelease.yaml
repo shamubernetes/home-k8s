@@ -261,6 +261,12 @@ spec:
                 repository_kind: [spec, repository, kind]
                 lease_owned_reason: [status, conditions, "[type=LeaseOwned]", reason]
               metrics:
+              - name: created_timestamp_seconds
+                help: Creation Unix timestamp of the Maintenance CR from metadata.creationTimestamp.
+                each:
+                  type: Gauge
+                  gauge:
+                    path: [metadata, creationTimestamp]
               - name: quick_last_run_timestamp_seconds
                 help: Unix timestamp of the last quick maintenance run from Maintenance.status.quick.lastRunAt.
                 each:

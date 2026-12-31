@@ -7,3 +7,32 @@ resources:
 - ./prometheusrule.yaml
 - ./provider.yaml
 - ./alert.yaml
+replacements:
+- source:
+    group: notification.toolkit.fluxcd.io
+    version: v1
+    kind: Alert
+    name: alertmanager-0
+    fieldPath: spec.eventSources
+  targets:
+  - select:
+      group: notification.toolkit.fluxcd.io
+      version: v1
+      kind: Alert
+      name: alertmanager-1
+    fieldPaths:
+    - spec.eventSources
+- source:
+    group: notification.toolkit.fluxcd.io
+    version: v1
+    kind: Alert
+    name: alertmanager-0
+    fieldPath: spec.exclusionList
+  targets:
+  - select:
+      group: notification.toolkit.fluxcd.io
+      version: v1
+      kind: Alert
+      name: alertmanager-1
+    fieldPaths:
+    - spec.exclusionList

@@ -319,6 +319,33 @@ class KopiurMaintenanceAndCacheAlertTests(unittest.TestCase):
                     'series': 'kopiur_maintenance_full_last_run_timestamp_seconds{namespace="observability",exported_namespace="arrs",name="bazarr-nas-smb",repository="bazarr-nas-smb",repository_kind="Repository",lease_owned_reason="LeaseClaimed"}',
                     'values': '3600+0x200',
                 },
+                # Enabled active repo that has NEVER recorded a quick or full run (>18h / >36h old)
+                {
+                    'series': 'kopiur_repository_maintenance_configured{kind="Repository",namespace="tools",name="never-ran-r2"}',
+                    'values': '1+0x200',
+                },
+                {
+                    'series': 'kopiur_maintenance_created_timestamp_seconds{namespace="observability",exported_namespace="tools",name="never-ran-r2",repository="never-ran-r2",repository_kind="Repository",lease_owned_reason="LeaseClaimed"}',
+                    'values': '3600+0x200',
+                },
+                # Newly created enabled repo (<18h / <36h old) with no run yet must NOT alert
+                {
+                    'series': 'kopiur_repository_maintenance_configured{kind="Repository",namespace="tools",name="brand-new-r2"}',
+                    'values': '1+0x200',
+                },
+                {
+                    'series': 'kopiur_maintenance_created_timestamp_seconds{namespace="observability",exported_namespace="tools",name="brand-new-r2",repository="brand-new-r2",repository_kind="Repository",lease_owned_reason="LeaseClaimed"}',
+                    'values': '140000+0x200',
+                },
+                # Suspended repo with no run ever must NOT alert
+                {
+                    'series': 'kopiur_repository_maintenance_configured{kind="Repository",namespace="services",name="suspended-never-ran"}',
+                    'values': '1+0x200',
+                },
+                {
+                    'series': 'kopiur_maintenance_created_timestamp_seconds{namespace="observability",exported_namespace="services",name="suspended-never-ran",repository="suspended-never-ran",repository_kind="Repository",lease_owned_reason="RepositorySuspended"}',
+                    'values': '3600+0x200',
+                },
             ],
             'alert_rule_test': [
                 {
@@ -339,6 +366,16 @@ class KopiurMaintenanceAndCacheAlertTests(unittest.TestCase):
                             'summary': 'Kopiur quick maintenance is stale for arrs/radarr-nas-smb.',
                             'description': 'Repository arrs/radarr-nas-smb has maintenance enabled but has not completed quick maintenance in over 18 hours.',
                         },
+                    }, {
+                        'exp_labels': {
+                            'severity': 'warning',
+                            'namespace': 'tools',
+                            'repository': 'never-ran-r2',
+                        },
+                        'exp_annotations': {
+                            'summary': 'Kopiur quick maintenance is stale for tools/never-ran-r2.',
+                            'description': 'Repository tools/never-ran-r2 has maintenance enabled but has not completed quick maintenance in over 18 hours.',
+                        },
                     }],
                 },
                 {
@@ -358,6 +395,16 @@ class KopiurMaintenanceAndCacheAlertTests(unittest.TestCase):
                         'exp_annotations': {
                             'summary': 'Kopiur full maintenance is stale for arrs/radarr-nas-smb.',
                             'description': 'Repository arrs/radarr-nas-smb has maintenance enabled but has not completed full maintenance in over 36 hours.',
+                        },
+                    }, {
+                        'exp_labels': {
+                            'severity': 'warning',
+                            'namespace': 'tools',
+                            'repository': 'never-ran-r2',
+                        },
+                        'exp_annotations': {
+                            'summary': 'Kopiur full maintenance is stale for tools/never-ran-r2.',
+                            'description': 'Repository tools/never-ran-r2 has maintenance enabled but has not completed full maintenance in over 36 hours.',
                         },
                     }],
                 },

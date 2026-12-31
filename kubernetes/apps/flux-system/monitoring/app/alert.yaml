@@ -1,11 +1,11 @@
 apiVersion: notification.toolkit.fluxcd.io/v1
 kind: Alert
 metadata:
-  name: alertmanager
+  name: alertmanager-0
   namespace: flux-system
 spec:
   providerRef:
-    name: alertmanager
+    name: alertmanager-0
   eventSeverity: error
   eventSources:
   - kind: GitRepository
@@ -137,6 +137,12 @@ spec:
     namespace: observability
   - kind: HelmRelease
     name: "*"
+    namespace: observability-agents
+  - kind: OCIRepository
+    name: "*"
+    namespace: observability-agents
+  - kind: HelmRelease
+    name: "*"
     namespace: op
   - kind: OCIRepository
     name: "*"
@@ -201,3 +207,16 @@ spec:
   - ".*client rate limiter Wait returned an error.*"
   - ".*dependency '.*' is not ready.*"
   - ".*Reconciliation in progress.*"
+---
+apiVersion: notification.toolkit.fluxcd.io/v1
+kind: Alert
+metadata:
+  name: alertmanager-1
+  namespace: flux-system
+spec:
+  providerRef:
+    name: alertmanager-1
+  eventSeverity: error
+  # Populated via kustomization.yaml replacements from alertmanager-0 to keep fan-out DRY.
+  eventSources: []
+  exclusionList: []

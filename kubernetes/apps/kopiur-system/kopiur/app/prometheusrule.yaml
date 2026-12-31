@@ -16,15 +16,41 @@ spec:
           Kopiur quick maintenance is stale for {{ $labels.namespace }}/{{ $labels.repository }}.
       expr: |-
         (
-          time() - max by (namespace, repository) (
-            label_replace(
-              kopiur_maintenance_quick_last_run_timestamp_seconds{lease_owned_reason!="RepositorySuspended"},
-              "namespace",
-              "$1",
-              "exported_namespace",
-              "(.*)"
+          (
+            time() - max by (namespace, repository) (
+              label_replace(
+                kopiur_maintenance_quick_last_run_timestamp_seconds{lease_owned_reason!="RepositorySuspended"},
+                "namespace",
+                "$1",
+                "exported_namespace",
+                "(.*)"
+              )
+            ) > 18 * 3600
+          )
+          or
+          (
+            (
+              time() - max by (namespace, repository) (
+                label_replace(
+                  kopiur_maintenance_created_timestamp_seconds{lease_owned_reason!="RepositorySuspended"},
+                  "namespace",
+                  "$1",
+                  "exported_namespace",
+                  "(.*)"
+                )
+              ) > 18 * 3600
             )
-          ) > 18 * 3600
+            unless on (namespace, repository)
+            max by (namespace, repository) (
+              label_replace(
+                kopiur_maintenance_quick_last_run_timestamp_seconds,
+                "namespace",
+                "$1",
+                "exported_namespace",
+                "(.*)"
+              )
+            )
+          )
         )
         and on (namespace, repository)
         (
@@ -44,15 +70,41 @@ spec:
           Kopiur full maintenance is stale for {{ $labels.namespace }}/{{ $labels.repository }}.
       expr: |-
         (
-          time() - max by (namespace, repository) (
-            label_replace(
-              kopiur_maintenance_full_last_run_timestamp_seconds{lease_owned_reason!="RepositorySuspended"},
-              "namespace",
-              "$1",
-              "exported_namespace",
-              "(.*)"
+          (
+            time() - max by (namespace, repository) (
+              label_replace(
+                kopiur_maintenance_full_last_run_timestamp_seconds{lease_owned_reason!="RepositorySuspended"},
+                "namespace",
+                "$1",
+                "exported_namespace",
+                "(.*)"
+              )
+            ) > 36 * 3600
+          )
+          or
+          (
+            (
+              time() - max by (namespace, repository) (
+                label_replace(
+                  kopiur_maintenance_created_timestamp_seconds{lease_owned_reason!="RepositorySuspended"},
+                  "namespace",
+                  "$1",
+                  "exported_namespace",
+                  "(.*)"
+                )
+              ) > 36 * 3600
             )
-          ) > 36 * 3600
+            unless on (namespace, repository)
+            max by (namespace, repository) (
+              label_replace(
+                kopiur_maintenance_full_last_run_timestamp_seconds,
+                "namespace",
+                "$1",
+                "exported_namespace",
+                "(.*)"
+              )
+            )
+          )
         )
         and on (namespace, repository)
         (

@@ -1,0 +1,2 @@
+# Follow sourced files, which are not arguments when only one script is staged.
+external-sources=true

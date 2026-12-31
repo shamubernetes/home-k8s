@@ -169,6 +169,14 @@ class SandboxRuntimeClassTests(unittest.TestCase):
         )
         self.assertEqual(cronjob_pod_spec.get("runtimeClassName"), "gvisor")
 
+    def test_cilium_socket_lb_host_namespace_only_for_sandbox_runtimes(self) -> None:
+        cilium_values = load_yaml(REPO_ROOT / "kubernetes/apps/kube-system/cilium/app/helm-values.yaml")
+        self.assertIs(
+            (cilium_values.get("socketLB") or {}).get("hostNamespaceOnly"),
+            True,
+            "Cilium must set socketLB.hostNamespaceOnly=true so gVisor/Kata pods receive ClusterIP Service DNAT",
+        )
+
 
 class FluxMcpRbacAndAdmissionPolicyTests(unittest.TestCase):
     def test_flux_operator_mcp_registration_and_least_privilege_rbac(self) -> None:

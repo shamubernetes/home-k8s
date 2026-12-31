@@ -181,6 +181,35 @@ assert_envoy_oidc_externalsecret() {
   ' "$file" >/dev/null
 }
 
+assert_envoy_oidc_pocketid_client() {
+  local file=$1
+  local oidc_item=$2
+  local client_id=$3
+  local oidc_secret=$4
+  local host=$5
+  local expected_group=${6:-protected-apps}
+
+  oidc_item="$oidc_item" \
+  client_id="$client_id" \
+  oidc_secret="$oidc_secret" \
+  host="$host" \
+  expected_group="$expected_group" \
+  yq -e '
+    .kind == "PocketIDOIDCClient" and
+    .metadata.name == strenv(oidc_item) and
+    .spec.clientID == strenv(client_id) and
+    (.spec.callbackUrls | length) == 1 and
+    .spec.callbackUrls[0] == ("https://" + strenv(host) + "/oauth2/callback") and
+    (.spec.allowedUserGroups | length) == 1 and
+    .spec.allowedUserGroups[0].groupName == strenv(expected_group) and
+    .spec.isPublic == false and
+    .spec.pkceEnabled == true and
+    .spec.secret.name == strenv(oidc_secret) and
+    .spec.secret.keys.clientID == "client-id" and
+    .spec.secret.keys.clientSecret == "client-secret"
+  ' "$file" >/dev/null
+}
+
 assert_envoy_dns_service() {
   local file=$1
   local resource_name=$2
@@ -264,7 +293,7 @@ for doc in documents:
     ):
         rendered_docs.append(doc)
     elif re.search(
-        r"(?m)^kind:\s*(?:ExternalSecret|HTTPRoute|SecurityPolicy|Service)\s*$",
+        r"(?m)^kind:\s*(?:ExternalSecret|HTTPRoute|PocketIDOIDCClient|SecurityPolicy|Service)\s*$",
         doc,
     ):
         rendered_docs.append(render(doc))

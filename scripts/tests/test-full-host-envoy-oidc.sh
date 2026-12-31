@@ -10,20 +10,34 @@ trap 'rm -rf "$tmpdir"' EXIT
 
 validate_full_host() {
   local category=$1 app_dir=$2 resource_name=$3 host_name=$4 backend_name=$5 backend_port=$6
+  local cred_source=${7:-externalsecret} client_id=${8:-}
   local ks_path="kubernetes/apps/${category}/${app_dir}/ks.yaml"
   local app="kubernetes/apps/${category}/${app_dir}/app"
   local host="${host_name}.\${HOME_DOMAIN}"
-  local oidc_item="${resource_name}-oidc" oidc_secret="${resource_name}-oidc-secret"
+  local oidc_item="${resource_name}-oidc"
+  local oidc_secret="${resource_name}-oidc-secret"
   local browser_route="${resource_name}-envoy-browser" api_route="${resource_name}-envoy-api"
   local dns_service="${resource_name}-envoy-dns"
   local work="${tmpdir}/${resource_name}"
   local rendered="${work}/rendered.yaml"
   mkdir -p "$work"
 
+  if [[ $cred_source == operator ]]; then
+    oidc_secret="${resource_name}-oidc-credentials"
+  fi
+
   render_envoy_app_manifests "$ks_path" "$app" "$rendered"
 
   local present=0
-  extract_rendered_resource "$rendered" ExternalSecret "$oidc_item" "$work/es.yaml" && ((present += 1)) || true
+  if [[ $cred_source == operator ]]; then
+    extract_rendered_resource "$rendered" PocketIDOIDCClient "$oidc_item" "$work/client.yaml" && ((present += 1)) || true
+    if extract_rendered_resource "$rendered" ExternalSecret "$oidc_item" "$work/es.yaml"; then
+      printf 'unexpected legacy ExternalSecret %s rendered alongside PocketIDOIDCClient for %s\n' "$oidc_item" "$resource_name" >&2
+      return 1
+    fi
+  else
+    extract_rendered_resource "$rendered" ExternalSecret "$oidc_item" "$work/es.yaml" && ((present += 1)) || true
+  fi
   extract_rendered_resource "$rendered" HTTPRoute "$browser_route" "$work/browser.yaml" && ((present += 1)) || true
   extract_rendered_resource "$rendered" SecurityPolicy "$oidc_item" "$work/policy.yaml" && ((present += 1)) || true
   if ((present == 0)); then return 0; fi
@@ -51,10 +65,19 @@ validate_full_host() {
     "$oidc_secret" \
     "$host" \
     "$resource_name"
-  assert_envoy_oidc_externalsecret \
-    "$work/es.yaml" \
-    "$oidc_item" \
-    "$oidc_secret"
+  if [[ $cred_source == operator ]]; then
+    assert_envoy_oidc_pocketid_client \
+      "$work/client.yaml" \
+      "$oidc_item" \
+      "$client_id" \
+      "$oidc_secret" \
+      "$host"
+  else
+    assert_envoy_oidc_externalsecret \
+      "$work/es.yaml" \
+      "$oidc_item" \
+      "$oidc_secret"
+  fi
 
   local app_controller api_controller app_ingress_present api_ingress_present state
   app_controller=$(yq -r '.spec.values.ingress.app.annotations."external-dns.kubernetes.io/controller" // ""' "$app/helmrelease.yaml")
@@ -81,5 +104,5 @@ validate_full_host() {
   fi
   printf 'ok: %s full-host Envoy OIDC contract (%s)\n' "$resource_name" "$state"
 }
-validate_full_host arrs listenarr listenarr listenarr listenarr 4545
+validate_full_host arrs listenarr listenarr listenarr listenarr 4545 operator listenarr-envoy
 validate_full_host arrs profilarr profilarr profilarr profilarr 6868

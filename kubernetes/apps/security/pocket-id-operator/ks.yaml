@@ -1,0 +1,62 @@
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/kustomize.toolkit.fluxcd.io/kustomization_v1.json
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: &app pocket-id-operator
+  namespace: "${KS_NAMESPACE}"
+spec:
+  targetNamespace: &namespace security
+  commonMetadata:
+    labels:
+      app.kubernetes.io/name: *app
+  path: ./kubernetes/apps/security/pocket-id-operator/app
+  prune: true
+  sourceRef:
+    kind: ExternalArtifact
+    name: security-pocket-id-operator
+  wait: true
+  interval: "${KS_INTERVAL}"
+  retryInterval: "${KS_RETRY_INTERVAL}"
+  timeout: "${KS_TIMEOUT}"
+  postBuild:
+    substitute:
+      APP: *app
+      NAMESPACE: *namespace
+---
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/kustomize.toolkit.fluxcd.io/kustomization_v1.json
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: pocket-id-operator-config
+  namespace: "${KS_NAMESPACE}"
+spec:
+  targetNamespace: security
+  commonMetadata:
+    labels:
+      app.kubernetes.io/name: pocket-id-operator
+  dependsOn:
+  - name: pocket-id
+  - name: pocket-id-operator
+  path: ./kubernetes/apps/security/pocket-id-operator/config
+  prune: true
+  sourceRef:
+    kind: ExternalArtifact
+    name: security-pocket-id-operator
+  wait: true
+  healthChecks:
+  - apiVersion: pocketid.internal/v1alpha1
+    kind: PocketIDInstance
+    name: pocket-id
+    namespace: security
+  healthCheckExprs:
+  - apiVersion: pocketid.internal/v1alpha1
+    kind: PocketIDInstance
+    current: status.conditions.exists(c, c.type == "Ready" && c.status == "True")
+    failed: status.conditions.exists(c, c.type == "Ready" && c.status == "False")
+  interval: "${KS_INTERVAL}"
+  retryInterval: "${KS_RETRY_INTERVAL}"
+  timeout: "${KS_TIMEOUT}"
+  postBuild:
+    substitute:
+      APP: pocket-id-operator
+      NAMESPACE: security

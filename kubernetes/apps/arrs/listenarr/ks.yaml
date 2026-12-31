@@ -11,6 +11,7 @@ spec:
       app.kubernetes.io/name: *app
   dependsOn:
   - name: kopiur
+  - name: pocket-id-operator-config
   - name: rook-ceph-cluster
   - name: snapshot-controller
   - name: external-secrets-secret-store
@@ -53,6 +54,7 @@ spec:
     substitute:
       APP: *app
       NAMESPACE: *namespace
+      OIDC_SECRET_NAME: listenarr-oidc-credentials
       VOLSYNC_CAPACITY: 5Gi
       VOLSYNC_SCHEDULE: "${VOLSYNC_SCHEDULE_LISTENARR}"
       VOLSYNC_R2_SCHEDULE: "${VOLSYNC_R2_SCHEDULE_LISTENARR}"

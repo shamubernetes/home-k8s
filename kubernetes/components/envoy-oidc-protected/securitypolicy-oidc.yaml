@@ -14,11 +14,11 @@ spec:
     clientIDRef:
       group: ""
       kind: Secret
-      name: "${APP}-oidc-secret"
+      name: "${OIDC_SECRET_NAME:-${APP}-oidc-secret}"
     clientSecret:
       group: ""
       kind: Secret
-      name: "${APP}-oidc-secret"
+      name: "${OIDC_SECRET_NAME:-${APP}-oidc-secret}"
     redirectURL: "https://${ENVOY_SUBDOMAIN:-${APP}}.${HOME_DOMAIN}/oauth2/callback"
     logoutPath: /oauth2/logout
     scopes:

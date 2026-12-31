@@ -7,3 +7,4 @@ resources:
 - ./securitypolicy-metrics.yaml
 components:
 - ../../../../components/helmrelease-defaults
+- ../../../../components/app-template-defaults

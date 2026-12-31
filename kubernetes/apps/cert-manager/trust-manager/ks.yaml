@@ -1,0 +1,56 @@
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/kustomize.toolkit.fluxcd.io/kustomization_v1.json
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: &app trust-manager
+  namespace: "${KS_NAMESPACE}"
+spec:
+  targetNamespace: &namespace cert-manager
+  commonMetadata:
+    labels:
+      app.kubernetes.io/name: *app
+  dependsOn:
+  - name: cert-manager
+  - name: prometheus-operator-crds
+  path: ./kubernetes/apps/cert-manager/trust-manager/app
+  prune: true
+  sourceRef:
+    kind: ExternalArtifact
+    name: cert-manager-trust-manager
+  wait: true
+  interval: "${KS_INTERVAL}"
+  retryInterval: "${KS_RETRY_INTERVAL}"
+  timeout: "${KS_TIMEOUT}"
+  postBuild:
+    substitute:
+      APP: *app
+      NAMESPACE: *namespace
+
+# yamllint disable-line rule:document-start
+---
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/kustomize.toolkit.fluxcd.io/kustomization_v1.json
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: &app trust-manager-bundles
+  namespace: "${KS_NAMESPACE}"
+spec:
+  targetNamespace: &namespace cert-manager
+  commonMetadata:
+    labels:
+      app.kubernetes.io/name: *app
+  dependsOn:
+  - name: trust-manager
+  path: ./kubernetes/apps/cert-manager/trust-manager/bundles
+  prune: true
+  sourceRef:
+    kind: ExternalArtifact
+    name: cert-manager-trust-manager
+  wait: true
+  interval: "${KS_INTERVAL}"
+  retryInterval: "${KS_RETRY_INTERVAL}"
+  timeout: "${KS_TIMEOUT}"
+  postBuild:
+    substitute:
+      APP: *app
+      NAMESPACE: *namespace

@@ -1,0 +1,10 @@
+# Copy to terraform.tfvars (gitignored) to override defaults for your UniFi controller.
+unifi_api_url        = "https://10.100.47.1"
+unifi_site           = "default"
+unifi_allow_insecure = true
+iot_network_name     = "IoT"
+cluster_network_name = "Kubernetes"
+mqtt_broker_ip       = "10.100.47.213"
+mqtt_ports           = ["1883", "8883"]
+adguard_dns_ips      = ["10.100.47.200", "10.100.47.201", "10.100.47.202"]
+enable_bgp           = true

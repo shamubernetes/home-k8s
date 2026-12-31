@@ -1,0 +1,51 @@
+# yaml-language-server: $schema=https://json.schemastore.org/github-workflow.json
+name: "OpenTofu - Validate"
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: ["main"]
+    paths:
+    - "opentofu/**"
+    - "unifi/**"
+    - ".github/workflows/opentofu-validate.yaml"
+    - ".mise.toml"
+    - "mise.lock"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: "opentofu-validate-${{ github.event.pull_request.number || github.ref }}"
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    name: OpenTofu - Format & Validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+    - name: Checkout
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+
+    - name: Setup OpenTofu
+      uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
+      with:
+        install_args: opentofu
+        cache: true
+        fetch_from_github: false
+
+    - name: Check formatting
+      run: tofu fmt -check -recursive opentofu
+
+    - name: Validate OpenTofu stacks (offline)
+      shell: bash
+      run: |
+        set -euo pipefail
+        for stack in opentofu/cloudflare opentofu/unifi; do
+          printf '==> validating %s\n' "$stack"
+          tofu -chdir="$stack" init -backend=false -input=false -lockfile=readonly
+          tofu -chdir="$stack" validate
+        done

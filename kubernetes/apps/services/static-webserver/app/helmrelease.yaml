@@ -49,12 +49,9 @@ spec:
       annotations:
         kubectl.kubernetes.io/restartedAt: "2026-08-10T18:54:57Z"
       securityContext:
-        runAsNonRoot: true
         runAsUser: 568
         runAsGroup: 568
         fsGroup: 568
-        fsGroupChangePolicy: OnRootMismatch
-        seccompProfile: {type: RuntimeDefault}
     service:
       app:
         controller: web-static

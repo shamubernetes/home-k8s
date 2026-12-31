@@ -4,6 +4,8 @@ kind: Kustomization
 resources:
   - ./ocirepository.yaml
   - ./helmrelease.yaml
+  - ./networkpolicy.yaml
   - ./prometheusrule.yaml
 components:
   - ../../../../components/helmrelease-defaults
+  - ../../../../components/network-policy

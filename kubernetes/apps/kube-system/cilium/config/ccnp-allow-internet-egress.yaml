@@ -1,0 +1,25 @@
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/cilium.io/ciliumclusterwidenetworkpolicy_v2.json
+apiVersion: cilium.io/v2
+kind: CiliumClusterwideNetworkPolicy
+metadata:
+  name: allow-internet-egress
+spec:
+  description: >-
+    Opt-in cluster-wide egress policy allowing pods labeled
+    egress.policy.home.arpa/internet=true to reach public WAN destinations
+    while blocking RFC1918, CGNAT/Tailscale, link-local, and cluster CIDRs.
+  endpointSelector:
+    matchLabels:
+      egress.policy.home.arpa/internet: "true"
+  enableDefaultDeny:
+    ingress: false
+    egress: true
+  egress:
+  - toCIDRSet:
+    - cidr: 0.0.0.0/0
+      except:
+      - 10.0.0.0/8
+      - 172.16.0.0/12
+      - 192.168.0.0/16
+      - 100.64.0.0/10
+      - 169.254.0.0/16

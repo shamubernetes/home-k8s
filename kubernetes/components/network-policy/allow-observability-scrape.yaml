@@ -1,0 +1,23 @@
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/cilium.io/ciliumnetworkpolicy_v2.json
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: allow-observability-scrape
+spec:
+  description: >-
+    Allow Prometheus and VictoriaMetrics pods in observability to scrape
+    metrics endpoints across the namespace.
+  endpointSelector: {}
+  enableDefaultDeny:
+    ingress: false
+    egress: false
+  ingress:
+  - fromEndpoints:
+    - matchLabels:
+        k8s:io.kubernetes.pod.namespace: observability
+        app.kubernetes.io/name: prometheus
+        app.kubernetes.io/instance: kube-prometheus-stack
+    - matchLabels:
+        k8s:io.kubernetes.pod.namespace: observability
+        app.kubernetes.io/name: victoria-metrics-single
+        app.kubernetes.io/instance: victoria-metrics-ha

@@ -1,6 +1,8 @@
 customization:
     systemExtensions:
         officialExtensions:
+            - siderolabs/gvisor
             - siderolabs/i915-ucode
             - siderolabs/intel-ice-firmware
             - siderolabs/intel-ucode
+            - siderolabs/kata-containers

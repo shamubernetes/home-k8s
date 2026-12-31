@@ -52,7 +52,7 @@ record what you did in the ticket.
 
 | Situation | Action |
 | --- | --- |
-| Another maintenance window is open | Read its PR number from the reason in `scripts/cluster-maintenance status --id <id>` and compare the Flux Kustomizations. If your PR is platform or shared, the two share no Kustomization, and neither touches Ceph, Cilium, CloudNativePG or Flux, rerun with `--independent-silence <id>` for each open window. Otherwise wait until `status` reports the window expired, then rerun. A workload PR always waits for a cluster-wide window. |
+| Another maintenance window is open | `scripts/pr-deliver` records every live PR's Flux Kustomizations (`--kustomization`) and lets disjoint non-exclusive windows run at the same time automatically. When windows share a Kustomization, target an exclusive component (`rook-ceph`, `cilium`, `cloudnative-pg`, `flux-operator`, `flux-instance`, or `kubernetes/flux/`), or meet a manual window with no recorded Kustomizations, `scripts/pr-deliver` waits in FIFO order under `~/.local/state/home-k8s/delivery-queue/` and re-verifies PR head, required checks, and mergeability before merging. If `--queue-timeout` expires (exit code `4`), check the blocking window with `scripts/cluster-maintenance status --id <id>` and rerun once it ends. |
 | An alert your PR did not cause blocks `begin` | Find its open ticket, or file one. Then rerun with `--allow-active-alert` and the alert's exact labels. |
 | An alert your PR did not cause blocks `end` | Find or file its ticket and stop renewing. Once `status` reports the window expired, run `scripts/cluster-maintenance repair --id <id> --allow-active-alert <labels>` with the window's `MAINTENANCE_STATE_FILE`. If your rollout and functional check passed, the ticket is done. |
 | Your PR caused a regression | Fix it or revert it in a new PR now. The PR that caused a regression owns the fix. |
@@ -108,9 +108,21 @@ live verification and maintenance closure succeed.
      platform PRs proceed automatically.
    - Opens an owned, bounded **30-minute** Alertmanager HA silence via
      `scripts/cluster-maintenance begin` using an isolated per-PR state file
-     (`~/.local/state/home-k8s/pr-<number>-maintenance.json`), automatically
-     namespace-scoped (`--scope-file`) for ordinary workloads or cluster-wide
-     for platform/shared changes.
+     (`~/.local/state/home-k8s/pr-<number>-maintenance.json`), recording the
+     PR's target Flux Kustomizations (`--kustomization`) while keeping silence
+     matchers namespace-scoped (`--scope-file`) for ordinary workloads and
+     cluster-wide for platform/shared changes. Disjoint non-exclusive PR
+     windows open concurrently without `--independent-silence`. On a conflict
+     (exit code `4` from `cluster-maintenance begin` due to a shared
+     Kustomization, an exclusive target in `rook-ceph`/`cilium`/`cloudnative-pg`/
+     `flux-operator`/`flux-instance`/`kubernetes/flux/`, or a manual window
+     without recorded Kustomizations), `scripts/pr-deliver` waits in a local
+     lock-backed FIFO queue under `~/.local/state/home-k8s/delivery-queue/`,
+     ignores stale entries whose owning process died, re-verifies PR head,
+     required checks, and mergeability before opening a window, and exits with
+     code `4` if `--queue-timeout` (default `1800`s) expires before anything is
+     merged. Non-conflict refusals (such as an unhealthy Alertmanager HA
+     cluster) still fail immediately with exit code `1`.
    - Merges with `--squash --match-head-commit <verified-sha>` and captures the
      exact 40-character `mergeCommit.oid`.
    - Runs `scripts/verify-rollout --commit <merge-sha>` to prove:

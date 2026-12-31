@@ -31,6 +31,41 @@ ALWAYS_PROTECTED_NAMESPACES: frozenset[str] = frozenset({
     "kube-system",
 })
 
+# Flux Kustomizations whose rollouts can destabilize unrelated workloads across
+# the cluster and therefore must never overlap with any other maintenance window.
+EXCLUSIVE_KUSTOMIZATIONS: frozenset[str] = frozenset({
+    "cilium",
+    "cilium-config",
+    "cloudnative-pg",
+    "cloudnative-pg-cluster",
+    "cloudnative-pg-plugin",
+    "cluster",
+    "flux-instance",
+    "flux-operator",
+    "rook-ceph",
+    "rook-ceph-cluster",
+    "rook-ceph-csi",
+})
+
+
+def is_exclusive_kustomizations(kustomizations: Iterable[str]) -> bool:
+    """Return True when any target Kustomization requires an exclusive window."""
+    return any(name in EXCLUSIVE_KUSTOMIZATIONS for name in kustomizations)
+
+
+def kustomizations_conflict(
+    left: Iterable[str] | None,
+    right: Iterable[str] | None,
+) -> bool:
+    """Return True when two Kustomization target sets cannot hold concurrent windows."""
+    if not left or not right:
+        return True
+    left_set = set(left)
+    right_set = set(right)
+    if is_exclusive_kustomizations(left_set) or is_exclusive_kustomizations(right_set):
+        return True
+    return bool(left_set & right_set)
+
 CLUSTER_WIDE_LIVE_PREFIXES: tuple[str, ...] = (
     "kubernetes/bootstrap/",
     "kubernetes/components/",

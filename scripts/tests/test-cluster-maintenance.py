@@ -213,7 +213,20 @@ class FakeAlertmanager:
                 length = int(self.headers.get("Content-Length", "0"))
                 payload = json.loads(self.rfile.read(length))
                 owner.posts.append(payload)
-                silence_id = owner.post_silence_id_override or payload.get("id", "maintenance-1")
+                if owner.post_silence_id_override:
+                    silence_id = owner.post_silence_id_override
+                elif payload.get("id"):
+                    silence_id = payload["id"]
+                else:
+                    index = 1
+                    while (
+                        owner.silences.get(f"maintenance-{index}", {})
+                        .get("status", {})
+                        .get("state")
+                        == "active"
+                    ):
+                        index += 1
+                    silence_id = f"maintenance-{index}"
                 if (
                     owner.preserve_existing_ends_at_on_post
                     and silence_id in owner.silences
@@ -529,7 +542,8 @@ class ClusterMaintenanceTest(unittest.TestCase):
         self.alertmanager.add_managed_silence('approved')
         self.alertmanager.add_managed_silence('not-approved')
         result = self.run_command('begin', '--reason', 'separate backup',
-                                  '--independent-silence', 'approved', expected=1)
+                                  '--independent-silence', 'approved',
+                                  expected=self.module.CONFLICT_EXIT_CODE)
         self.assertIn('not-approved', result.stderr)
         self.assertEqual(self.alertmanager.posts, [])
 
@@ -965,7 +979,7 @@ class ClusterMaintenanceTest(unittest.TestCase):
     def test_begin_rejects_an_overlapping_owned_window(self):
         self.alertmanager.add_managed_silence("existing-maintenance")
         result = self.run_command(
-            "begin", "--reason", "routine maintenance", expected=1
+            "begin", "--reason", "routine maintenance", expected=self.module.CONFLICT_EXIT_CODE
         )
         self.assertIn("already active", result.stderr)
         self.assertEqual(self.alertmanager.posts, [])
@@ -1830,6 +1844,286 @@ class ClusterMaintenanceTest(unittest.TestCase):
                     msg=f"stdout:\n{result.stdout}\nstderr:\n{result.stderr}",
                 )
                 self.assertIn("usage:", result.stdout)
+
+    def test_disjoint_kustomizations_hold_concurrent_windows_across_platform_and_workload(self):
+        env_a = self.command_env(
+            MAINTENANCE_STATE_FILE=str(Path(self.tmpdir.name, "state-a.json"))
+        )
+        env_b = self.command_env(
+            MAINTENANCE_STATE_FILE=str(Path(self.tmpdir.name, "state-b.json"))
+        )
+        env_c = self.command_env(
+            MAINTENANCE_STATE_FILE=str(Path(self.tmpdir.name, "state-c.json"))
+        )
+        first = json.loads(
+            self.run_command(
+                "begin",
+                "--reason",
+                "PR #101: kuberhealthy",
+                "--kustomization",
+                "kuberhealthy",
+                env=env_a,
+            ).stdout
+        )
+        second = json.loads(
+            self.run_command(
+                "begin",
+                "--reason",
+                "PR #102: gatus",
+                "--kustomization",
+                "gatus",
+                env=env_b,
+            ).stdout
+        )
+        third = json.loads(
+            self.run_command(
+                "begin",
+                "--reason",
+                "PR #103: kanvil",
+                *self.scoped_args(),
+                "--kustomization",
+                "kanvil",
+                env=env_c,
+            ).stdout
+        )
+        ids = {first["silenceId"], second["silenceId"], third["silenceId"]}
+        self.assertEqual(len(ids), 3)
+        self.assertEqual(first["kustomizations"], ["kuberhealthy"])
+        self.assertEqual(second["kustomizations"], ["gatus"])
+        self.assertEqual(third["kustomizations"], ["kanvil"])
+        # Silence matchers stay unchanged: cluster-wide for platform, namespace-scoped for workload.
+        self.assertEqual(
+            self.module.matcher_signature(self.alertmanager.silences[first["silenceId"]]["matchers"]),
+            self.module.matcher_signature(self.module.MAINTENANCE_MATCHERS),
+        )
+        self.assertTrue(
+            any(
+                m["name"] == "namespace"
+                for m in self.alertmanager.silences[third["silenceId"]]["matchers"]
+            )
+        )
+        status_first = json.loads(
+            self.run_command("status", "--id", first["silenceId"], env=env_a).stdout
+        )
+        self.assertEqual(status_first["kustomizations"], ["kuberhealthy"])
+        saved_third = json.loads(Path(self.tmpdir.name, "state-c.json").read_text())
+        self.assertEqual(saved_third["kustomizations"], ["kanvil"])
+        self.run_command("end", "--id", second["silenceId"], env=env_b)
+        self.assertEqual(
+            self.alertmanager.silences[first["silenceId"]]["status"]["state"], "active"
+        )
+        self.assertEqual(
+            self.alertmanager.silences[third["silenceId"]]["status"]["state"], "active"
+        )
+        self.run_command("end", "--id", first["silenceId"], env=env_a)
+        self.run_command("end", "--id", third["silenceId"], env=env_c)
+
+    def test_shared_kustomization_conflicts_with_conflict_exit_code_and_rejects_bypass(self):
+        env_a = self.command_env(
+            MAINTENANCE_STATE_FILE=str(Path(self.tmpdir.name, "state-a.json"))
+        )
+        env_b = self.command_env(
+            MAINTENANCE_STATE_FILE=str(Path(self.tmpdir.name, "state-b.json"))
+        )
+        first = json.loads(
+            self.run_command(
+                "begin",
+                "--reason",
+                "PR #201: shared component",
+                "--kustomization",
+                "cluster-apps",
+                "--kustomization",
+                "plex",
+                env=env_a,
+            ).stdout
+        )
+        conflict = self.run_command(
+            "begin",
+            "--reason",
+            "PR #202: plex",
+            "--kustomization",
+            "plex",
+            expected=self.module.CONFLICT_EXIT_CODE,
+            env=env_b,
+        )
+        self.assertIn(first["silenceId"], conflict.stderr)
+        bypass = self.run_command(
+            "begin",
+            "--reason",
+            "PR #202: plex",
+            "--kustomization",
+            "plex",
+            "--independent-silence",
+            first["silenceId"],
+            expected=1,
+            env=env_b,
+        )
+        self.assertIn("overlapping or unknown scope", bypass.stderr)
+
+    def test_exclusive_kustomizations_conflict_in_both_directions(self):
+        for exclusive_target in (
+            "rook-ceph",
+            "rook-ceph-cluster",
+            "rook-ceph-csi",
+            "cilium",
+            "cilium-config",
+            "cloudnative-pg",
+            "cloudnative-pg-cluster",
+            "cloudnative-pg-plugin",
+            "flux-operator",
+            "flux-instance",
+            "cluster",
+        ):
+            with self.subTest(target=exclusive_target):
+                self.alertmanager.silences.clear()
+                self.alertmanager.posts.clear()
+                state_a = Path(self.tmpdir.name, f"ex-a-{exclusive_target}.json")
+                state_b = Path(self.tmpdir.name, f"ex-b-{exclusive_target}.json")
+                env_a = self.command_env(MAINTENANCE_STATE_FILE=str(state_a))
+                env_b = self.command_env(MAINTENANCE_STATE_FILE=str(state_b))
+
+                # Exclusive PR waits for any open window with recorded targets.
+                normal = json.loads(
+                    self.run_command(
+                        "begin",
+                        "--reason",
+                        "normal window",
+                        "--kustomization",
+                        "kuberhealthy",
+                        env=env_a,
+                    ).stdout
+                )
+                self.run_command(
+                    "begin",
+                    "--reason",
+                    f"exclusive {exclusive_target}",
+                    "--kustomization",
+                    exclusive_target,
+                    expected=self.module.CONFLICT_EXIT_CODE,
+                    env=env_b,
+                )
+                self.run_command("end", "--id", normal["silenceId"], env=env_a)
+
+                # Once exclusive window is open, later non-exclusive PRs wait for it.
+                exclusive = json.loads(
+                    self.run_command(
+                        "begin",
+                        "--reason",
+                        f"exclusive {exclusive_target}",
+                        "--kustomization",
+                        exclusive_target,
+                        env=env_b,
+                    ).stdout
+                )
+                self.run_command(
+                    "begin",
+                    "--reason",
+                    "later normal window",
+                    "--kustomization",
+                    "gatus",
+                    expected=self.module.CONFLICT_EXIT_CODE,
+                    env=env_a,
+                )
+                self.run_command("end", "--id", exclusive["silenceId"], env=env_b)
+
+    def test_forced_window_records_kustomization_and_conflicts_only_on_overlap(self):
+        env_fast = self.command_env(
+            MAINTENANCE_STATE_FILE=str(Path(self.tmpdir.name, "fast.json"))
+        )
+        env_same = self.command_env(
+            MAINTENANCE_STATE_FILE=str(Path(self.tmpdir.name, "same.json"))
+        )
+        env_other = self.command_env(
+            MAINTENANCE_STATE_FILE=str(Path(self.tmpdir.name, "other.json"))
+        )
+        fast = json.loads(
+            self.run_command(
+                "begin",
+                "--reason",
+                "fast-update PR 55: kanvil",
+                *self.scoped_args(),
+                "--kustomization",
+                "kanvil",
+                "--force",
+                env=env_fast,
+            ).stdout
+        )
+        self.assertEqual(fast["kustomizations"], ["kanvil"])
+        self.run_command(
+            "begin",
+            "--reason",
+            "same app PR",
+            "--kustomization",
+            "kanvil",
+            expected=self.module.CONFLICT_EXIT_CODE,
+            env=env_same,
+        )
+        other = json.loads(
+            self.run_command(
+                "begin",
+                "--reason",
+                "disjoint app PR",
+                "--kustomization",
+                "kuberhealthy",
+                env=env_other,
+            ).stdout
+        )
+        self.assertEqual(other["kustomizations"], ["kuberhealthy"])
+        self.run_command("end", "--id", other["silenceId"], env=env_other)
+        self.run_command("end", "--id", fast["silenceId"], env=env_fast)
+
+    def test_unrecorded_window_keeps_legacy_conflict_rules_and_unhealthy_am_exits_one(self):
+        env_a = self.command_env(
+            MAINTENANCE_STATE_FILE=str(Path(self.tmpdir.name, "legacy-a.json"))
+        )
+        env_b = self.command_env(
+            MAINTENANCE_STATE_FILE=str(Path(self.tmpdir.name, "legacy-b.json"))
+        )
+        # Window without recorded Kustomizations blocks a Kustomization-recorded window.
+        manual = json.loads(
+            self.run_command("begin", "--reason", "manual maintenance", env=env_a).stdout
+        )
+        self.run_command(
+            "begin",
+            "--reason",
+            "PR with kustomization",
+            "--kustomization",
+            "kuberhealthy",
+            expected=self.module.CONFLICT_EXIT_CODE,
+            env=env_b,
+        )
+        # Unhealthy Alertmanager still fails with exit 1 (not CONFLICT_EXIT_CODE).
+        self.alertmanager.peers = [{"name": "am-0"}]
+        unhealthy = self.run_command(
+            "begin",
+            "--reason",
+            "PR with unhealthy AM",
+            "--kustomization",
+            "gatus",
+            expected=1,
+            env=env_b,
+        )
+        self.assertIn("two ready peers", unhealthy.stderr)
+        self.alertmanager.peers = [{"name": "am-0"}, {"name": "am-1"}]
+        self.run_command("end", "--id", manual["silenceId"], env=env_a)
+
+    def test_invalid_kustomization_names_and_marker_injection_fail_closed(self):
+        for bad in ("BadName", "has space", "../evil", "foo/bar"):
+            with self.subTest(kustomization=bad):
+                self.run_command(
+                    "begin",
+                    "--reason",
+                    "bad kustomization",
+                    "--kustomization",
+                    bad,
+                    expected=1,
+                )
+        self.run_command(
+            "begin",
+            "--reason",
+            "injected" + self.module.KUSTOMIZATIONS_MARKER + '["kuberhealthy"]',
+            expected=1,
+        )
 
 
 if __name__ == "__main__":

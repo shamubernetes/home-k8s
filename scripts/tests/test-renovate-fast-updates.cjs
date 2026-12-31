@@ -532,9 +532,21 @@ test('staging the maintenance helper fetches its package layout at the same revi
   assert.equal(fs.existsSync(staleFile), false);
   assert(readCalls.includes('scripts/cluster-maintenance'));
   assert(readCalls.includes('scripts/lib/__init__.py'));
+  assert(readCalls.includes('scripts/lib/rollout_scope.py'));
   assert(readCalls.includes('scripts/lib/maintenance/__init__.py'));
   const help = execFileSync('python3', [helper, '--help'], { cwd: scratch, encoding: 'utf8' });
   assert(help.includes('usage:'));
+  assert(help.includes('begin'));
+
+  const target = runner.targetsFromPreset(preset)[0];
+  const beginArgs = runner.maintenanceBeginArgs({ pr: { number: 42 }, target }, '/tmp/scope.json');
+  assert.deepEqual(beginArgs, [
+    '--reason', `fast-update PR 42: ${target.image}`,
+    '--duration', '30m',
+    '--scope-file', '/tmp/scope.json',
+    '--kustomization', runner.targetKustomization(target),
+    '--force',
+  ]);
 
   for (const badEntries of [
     {},

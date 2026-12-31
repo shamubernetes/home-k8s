@@ -87,12 +87,14 @@ assert_envoy_oidc_securitypolicy() {
   local oidc_secret=$4
   local host=$5
   local resource_name=$6
+  local expected_group=${7:-protected-apps}
 
   oidc_item="$oidc_item" \
   browser_route="$browser_route" \
   oidc_secret="$oidc_secret" \
   host="$host" \
   resource_name="$resource_name" \
+  expected_group="$expected_group" \
   yq -e '
     .kind == "SecurityPolicy" and
     .metadata.name == strenv(oidc_item) and
@@ -105,17 +107,53 @@ assert_envoy_oidc_securitypolicy() {
     .spec.oidc.clientSecret.name == strenv(oidc_secret) and
     .spec.oidc.redirectURL == ("https://" + strenv(host) + "/oauth2/callback") and
     .spec.oidc.logoutPath == "/oauth2/logout" and
-    (.spec.oidc.scopes | length) == 3 and
+    (.spec.oidc.scopes | length) == 4 and
     .spec.oidc.scopes[0] == "openid" and
     .spec.oidc.scopes[1] == "profile" and
     .spec.oidc.scopes[2] == "email" and
+    .spec.oidc.scopes[3] == "groups" and
     .spec.oidc.forwardAccessToken == false and
     .spec.oidc.forwardIDToken == null and
     .spec.oidc.passThroughAuthHeader == false and
     .spec.oidc.cookieConfig.sameSite == "Lax" and
     .spec.oidc.cookieNames.accessToken == (strenv(resource_name) + "-access-token") and
-    .spec.oidc.cookieNames.idToken == (strenv(resource_name) + "-id-token")
+    .spec.oidc.cookieNames.idToken == (strenv(resource_name) + "-id-token") and
+    (.spec.jwt.providers | length) == 1 and
+    .spec.jwt.providers[0].name == "pocket-id" and
+    .spec.jwt.providers[0].issuer == "https://sso.${HOME_DOMAIN}" and
+    .spec.jwt.providers[0].remoteJWKS.uri == "https://sso.${HOME_DOMAIN}/.well-known/jwks.json" and
+    (.spec.jwt.providers[0].extractFrom.cookies | length) == 1 and
+    .spec.jwt.providers[0].extractFrom.cookies[0] == (strenv(resource_name) + "-id-token") and
+    .spec.authorization.defaultAction == "Deny" and
+    (.spec.authorization.rules | length) == 1 and
+    .spec.authorization.rules[0].name == "allow-pocket-id-group" and
+    .spec.authorization.rules[0].action == "Allow" and
+    .spec.authorization.rules[0].principal.jwt.provider == "pocket-id" and
+    (.spec.authorization.rules[0].principal.jwt.claims | length) == 1 and
+    .spec.authorization.rules[0].principal.jwt.claims[0].name == "groups" and
+    .spec.authorization.rules[0].principal.jwt.claims[0].valueType == "StringArray" and
+    (.spec.authorization.rules[0].principal.jwt.claims[0].values | length) == 1 and
+    .spec.authorization.rules[0].principal.jwt.claims[0].values[0] == strenv(expected_group)
   ' "$file" >/dev/null
+}
+
+assert_envoy_oidc_group_override() {
+  local workdir=$1
+  local policy_file="${workdir}/group-override-policy.yaml"
+
+  APP=admin-ui \
+  HOME_DOMAIN='${HOME_DOMAIN}' \
+  POCKETID_GROUP=maude_admin \
+  flux envsubst < kubernetes/components/envoy-oidc-protected/securitypolicy-oidc.yaml > "$policy_file"
+
+  assert_envoy_oidc_securitypolicy \
+    "$policy_file" \
+    "admin-ui-oidc" \
+    "admin-ui-envoy-browser" \
+    "admin-ui-oidc-secret" \
+    'admin-ui.${HOME_DOMAIN}' \
+    "admin-ui" \
+    "maude_admin"
 }
 
 assert_envoy_oidc_externalsecret() {

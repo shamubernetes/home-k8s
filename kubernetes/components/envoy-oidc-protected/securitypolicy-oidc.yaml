@@ -25,6 +25,7 @@ spec:
     - openid
     - profile
     - email
+    - groups
     refreshToken: true
     forwardAccessToken: false
     passThroughAuthHeader: false
@@ -33,3 +34,25 @@ spec:
     cookieNames:
       accessToken: "${APP}-access-token"
       idToken: "${APP}-id-token"
+  jwt:
+    providers:
+    - name: pocket-id
+      issuer: "https://sso.${HOME_DOMAIN}"
+      remoteJWKS:
+        uri: "https://sso.${HOME_DOMAIN}/.well-known/jwks.json"
+      extractFrom:
+        cookies:
+        - "${APP}-id-token"
+  authorization:
+    defaultAction: Deny
+    rules:
+    - name: allow-pocket-id-group
+      action: Allow
+      principal:
+        jwt:
+          provider: pocket-id
+          claims:
+          - name: groups
+            valueType: StringArray
+            values:
+            - "${POCKETID_GROUP:-protected-apps}"

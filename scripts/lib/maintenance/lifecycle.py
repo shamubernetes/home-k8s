@@ -9,12 +9,17 @@ import time
 import uuid
 
 from .lock import begin_lock
+from .ownership import (
+    build_kustomization_ownership,
+    uses_kustomization_alert_ownership,
+)
 from .policy import (
     COMMENT_PREFIX,
     EXCLUDED_ALERTS,
     MANAGED_BY,
     VISIBLE_ALERTS,
     VISIBLE_APPLICATIONS,
+    backup_alert,
     format_silence_comment,
     is_exclusive_kustomizations,
     matcher_signature,
@@ -25,6 +30,7 @@ from .policy import (
     silence_kustomizations,
     silence_scope,
     validate_begin_inputs,
+    validate_kustomizations,
     validate_recovery,
     validate_scope,
     windows_compatible,
@@ -32,15 +38,19 @@ from .policy import (
 from .state import (
     MaintenanceConflictError,
     MaintenanceError,
+    alert_identity,
+    alert_identity_key,
     alert_matches_selector,
     clear_state,
     compact_alert,
     load_state,
     parse_timestamp,
+    reported_alert,
     state_path,
     timestamp,
     utc_now,
     validate_persisted_alert_selectors,
+    validate_persisted_alerts,
     write_state,
 )
 from .status_api import StatusApi
@@ -61,6 +71,21 @@ def active_owned_silences(cluster):
     return list(found.values())
 
 
+def _active_warning_critical_identities(alerts_snapshot):
+    recorded = {}
+    for _, alerts in alerts_snapshot:
+        for alert in alerts:
+            labels = alert.get("labels", {})
+            if (
+                labels.get("severity") in {"warning", "critical"}
+                and labels.get("alertname") not in EXCLUDED_ALERTS
+            ):
+                identity = alert_identity(alert)
+                if identity.get("alertname"):
+                    recorded[alert_identity_key(identity)] = identity
+    return [recorded[key] for key in sorted(recorded)]
+
+
 def unsilenced_blockers(
     cluster,
     allowed_alerts=None,
@@ -68,11 +93,17 @@ def unsilenced_blockers(
     scope=None,
     recovery_alerts=None,
     alerts_snapshot=None,
+    kustomizations=None,
+    ownership=None,
+    return_reported=False,
 ):
     allowed_alerts = allowed_alerts or []
     recovery_alerts = recovery_alerts or []
     blockers = {}
     allowed = {}
+    reported = {}
+    use_ownership = uses_kustomization_alert_ownership(kustomizations)
+    resolved_ownership = ownership
     snapshot = cluster.all_alerts() if alerts_snapshot is None else alerts_snapshot
     for _, alerts in snapshot:
         for alert in alerts:
@@ -84,7 +115,19 @@ def unsilenced_blockers(
                 and labels.get("alertname") not in EXCLUDED_ALERTS
             ):
                 item = compact_alert(alert)
-                if nonblocking_alert(alert, scope):
+                if use_ownership:
+                    if backup_alert(alert):
+                        continue
+                    if resolved_ownership is None:
+                        resolved_ownership = build_kustomization_ownership(
+                            kustomizations,
+                            allow_missing_kustomizations=True,
+                        )
+                    if not resolved_ownership.owns_alert(alert):
+                        summary = reported_alert(alert)
+                        reported[json.dumps(summary, sort_keys=True)] = summary
+                        continue
+                elif nonblocking_alert(alert, scope):
                     continue
                 if any(alert_matches_selector(alert, selector) for selector in allowed_alerts):
                     allowed[json.dumps(item, sort_keys=True)] = item
@@ -92,6 +135,12 @@ def unsilenced_blockers(
                     continue
                 else:
                     blockers[json.dumps(item, sort_keys=True)] = item
+    if return_reported:
+        reported_list = sorted(
+            reported.values(),
+            key=lambda entry: (entry["alertname"], json.dumps(entry, sort_keys=True)),
+        )
+        return list(blockers.values()), list(allowed.values()), reported_list
     return list(blockers.values()), list(allowed.values())
 
 
@@ -294,13 +343,16 @@ def _begin_locked(cluster, lock, reason, duration, allowed_alerts=None, status_a
                 if any(alert_matches_selector(alert, baseline) for alert in matching
                        for baseline in (allowed_alerts or [])):
                     raise MaintenanceError("recovery alerts cannot also be admitted as baselines")
-    blockers, allowed = unsilenced_blockers(
+    active_alerts_at_begin = _active_warning_critical_identities(alerts_snapshot)
+    blockers, allowed, reported_alerts = unsilenced_blockers(
         cluster,
         allowed_alerts,
         include_suppressed=True,
         scope=scope,
         recovery_alerts=recovery_alerts,
         alerts_snapshot=alerts_snapshot,
+        kustomizations=None if force else kustomizations,
+        return_reported=True,
     )
     if blockers and not force:
         names = ", ".join(item["alertname"] for item in blockers)
@@ -342,6 +394,8 @@ def _begin_locked(cluster, lock, reason, duration, allowed_alerts=None, status_a
             "independentMaintenance": concurrent,
             "maintenanceScope": scope,
             "kustomizations": kustomizations,
+            "activeAlertsAtBegin": active_alerts_at_begin,
+            "reportedAlerts": [] if force else reported_alerts,
             "forced": force,
             "forcedOverAlerts": blockers if force else [],
         }
@@ -359,6 +413,7 @@ def _begin_locked(cluster, lock, reason, duration, allowed_alerts=None, status_a
                     "independentMaintenance": result["independentMaintenance"],
                     "maintenanceScope": result["maintenanceScope"],
                     "kustomizations": result["kustomizations"],
+                    "activeAlertsAtBegin": active_alerts_at_begin,
                     "forced": result["forced"],
                 },
                 exclusive=True,
@@ -511,10 +566,28 @@ def end(cluster, silence_id):
     }
 
 
-def post_maintenance_blockers(cluster, allowed_alerts=None, required_clearance=None, scope=None):
+def post_maintenance_blockers(
+    cluster,
+    allowed_alerts=None,
+    required_clearance=None,
+    scope=None,
+    kustomizations=None,
+    active_alerts_at_begin=None,
+    ownership=None,
+):
     scope = validate_scope(scope)
+    if kustomizations is not None:
+        kustomizations = validate_kustomizations(kustomizations)
+    use_ownership = uses_kustomization_alert_ownership(kustomizations)
+    begin_keys = (
+        {alert_identity_key(entry) for entry in (active_alerts_at_begin or [])}
+        if use_ownership
+        else set()
+    )
+    resolved_ownership = ownership
     cluster.require_healthy()
     blockers = {}
+    reported = {}
     for member, alerts in cluster.all_alerts():
         for alert in alerts:
             labels = alert.get("labels", {})
@@ -526,10 +599,41 @@ def post_maintenance_blockers(cluster, allowed_alerts=None, required_clearance=N
                 alert_matches_selector(alert, {k: v for k, v in selector.items() if k != "severity"})
                 for selector in (required_clearance or [])
             )
-            if not recovery_incident and (nonblocking_alert(alert, scope) or any(alert_matches_selector(alert, selector)
-                                             for selector in (allowed_alerts or []))):
-                continue
             key = json.dumps(labels, sort_keys=True)
+            if use_ownership:
+                if not recovery_incident:
+                    if backup_alert(alert):
+                        continue
+                    is_preexisting = alert_identity_key(alert) in begin_keys
+                    is_allowed = any(
+                        alert_matches_selector(alert, selector)
+                        for selector in (allowed_alerts or [])
+                    )
+                    if is_preexisting or is_allowed:
+                        entry = reported.setdefault(key, reported_alert(alert, members=[]))
+                        if member.name not in entry["members"]:
+                            entry["members"].append(member.name)
+                            entry["members"].sort()
+                        continue
+                    if resolved_ownership is None:
+                        resolved_ownership = build_kustomization_ownership(
+                            kustomizations,
+                            allow_missing_kustomizations=False,
+                        )
+                    if not resolved_ownership.owns_alert(alert):
+                        entry = reported.setdefault(key, reported_alert(alert, members=[]))
+                        if member.name not in entry["members"]:
+                            entry["members"].append(member.name)
+                            entry["members"].sort()
+                        continue
+            elif not recovery_incident and (
+                nonblocking_alert(alert, scope)
+                or any(
+                    alert_matches_selector(alert, selector)
+                    for selector in (allowed_alerts or [])
+                )
+            ):
+                continue
             blockers.setdefault(key, {"members": [], **compact_alert(alert)})["members"].append(
                 member.name
             )
@@ -539,6 +643,10 @@ def post_maintenance_blockers(cluster, allowed_alerts=None, required_clearance=N
             "refusing to end maintenance while warning/critical alerts remain active: "
             + json.dumps(details, separators=(",", ":"))
         )
+    return sorted(
+        reported.values(),
+        key=lambda item: (item["alertname"], json.dumps(item, sort_keys=True)),
+    )
 
 
 def coordinated_end(cluster, silence_id, status_api=None):
@@ -554,10 +662,26 @@ def coordinated_end(cluster, silence_id, status_api=None):
     recovery_alerts = validate_persisted_alert_selectors(
         state.get("recoveryActiveAlerts", []), "recoveryActiveAlerts"
     )
+    raw_kustomizations = state.get("kustomizations")
+    kustomizations = (
+        validate_kustomizations(raw_kustomizations)
+        if raw_kustomizations is not None
+        else None
+    )
+    active_alerts_at_begin = validate_persisted_alerts(
+        state.get("activeAlertsAtBegin", []), "activeAlertsAtBegin"
+    )
     # Ending a forced window only makes alerts visible again, so nothing holds it open.
+    reported_alerts = []
     if state.get("forced") is not True:
-        post_maintenance_blockers(cluster, allowed_active_alerts, recovery_alerts,
-                                  state.get("maintenanceScope"))
+        reported_alerts = post_maintenance_blockers(
+            cluster,
+            allowed_active_alerts,
+            recovery_alerts,
+            state.get("maintenanceScope"),
+            kustomizations=kustomizations,
+            active_alerts_at_begin=active_alerts_at_begin,
+        )
     current = status(cluster, silence_id)
     if current["state"] == "active":
         result = end(cluster, silence_id)
@@ -581,6 +705,7 @@ def coordinated_end(cluster, silence_id, status_api=None):
     clear_state(silence_id)
     result["noticeId"] = notice_id
     result["noticeState"] = "resolved" if notice_id else "not-posted"
+    result["reportedAlerts"] = reported_alerts
     return result
 
 
@@ -648,12 +773,24 @@ def coordinated_repair(cluster, silence_id, allowed_alerts=None, status_api=None
     recovery_alerts = validate_persisted_alert_selectors(
         state.get("recoveryActiveAlerts", []), "recoveryActiveAlerts"
     )
+    raw_kustomizations = state.get("kustomizations")
+    kustomizations = (
+        validate_kustomizations(raw_kustomizations)
+        if raw_kustomizations is not None
+        else None
+    )
+    active_alerts_at_begin = validate_persisted_alerts(
+        state.get("activeAlertsAtBegin", []), "activeAlertsAtBegin"
+    )
+    reported_alerts = []
     if state.get("forced") is not True:
-        post_maintenance_blockers(
+        reported_alerts = post_maintenance_blockers(
             cluster,
             [*persisted_active_alerts, *repair_alerts],
             recovery_alerts,
             state.get("maintenanceScope"),
+            kustomizations=kustomizations,
+            active_alerts_at_begin=active_alerts_at_begin,
         )
     state_changed = False
     if repair_alerts != persisted_repair_alerts:
@@ -676,6 +813,7 @@ def coordinated_repair(cluster, silence_id, allowed_alerts=None, status_api=None
         "noticeId": notice_id,
         "noticeState": "resolved" if notice_id else "not-posted",
         "repairState": "cleared",
+        "reportedAlerts": reported_alerts,
     }
 
 

@@ -20,7 +20,7 @@ spec:
         tlsServername: mqtt.${HOME_DOMAIN}
       publicOrigin: https://fleet.${HOME_DOMAIN}
     databaseInit:
-      enabled: true
+      enabled: false
     env:
       existingSecret: zoo-fleet-secret
     persistence:

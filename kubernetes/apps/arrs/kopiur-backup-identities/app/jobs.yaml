@@ -14,6 +14,7 @@ spec:
     metadata:
       labels:
         app.kubernetes.io/name: bazarr-kopiur-scoped-grants
+        k8s92.phase: backup-identities
     spec:
       restartPolicy: Never
       automountServiceAccountToken: false
@@ -64,13 +65,13 @@ spec:
         - name: PGPASSWORD
           valueFrom:
             secretKeyRef:
-              name: bazarr-db-init-secret
-              key: INIT_POSTGRES_SUPER_PASS
+              name: cloudnative-pg-secret
+              key: password
         - name: APPLICATION_OWNER
           valueFrom:
             secretKeyRef:
-              name: bazarr-db-init-secret
-              key: INIT_POSTGRES_USER
+              name: postgres17-role-bazarr
+              key: username
         - name: BACKUP_USER
           valueFrom:
             secretKeyRef:
@@ -129,6 +130,7 @@ spec:
     metadata:
       labels:
         app.kubernetes.io/name: radarr-kopiur-scoped-grants
+        k8s92.phase: backup-identities
     spec:
       restartPolicy: Never
       automountServiceAccountToken: false
@@ -179,13 +181,13 @@ spec:
         - name: PGPASSWORD
           valueFrom:
             secretKeyRef:
-              name: radarr-db-init-secret
-              key: INIT_POSTGRES_SUPER_PASS
+              name: cloudnative-pg-secret
+              key: password
         - name: APPLICATION_OWNER
           valueFrom:
             secretKeyRef:
-              name: radarr-db-init-secret
-              key: INIT_POSTGRES_USER
+              name: postgres17-role-radarr
+              key: username
         - name: BACKUP_USER
           valueFrom:
             secretKeyRef:
@@ -244,6 +246,7 @@ spec:
     metadata:
       labels:
         app.kubernetes.io/name: radarr-3d-kopiur-scoped-grants
+        k8s92.phase: backup-identities
     spec:
       restartPolicy: Never
       automountServiceAccountToken: false
@@ -294,13 +297,13 @@ spec:
         - name: PGPASSWORD
           valueFrom:
             secretKeyRef:
-              name: radarr-3d-db-init-secret
-              key: INIT_POSTGRES_SUPER_PASS
+              name: cloudnative-pg-secret
+              key: password
         - name: APPLICATION_OWNER
           valueFrom:
             secretKeyRef:
-              name: radarr-3d-db-init-secret
-              key: INIT_POSTGRES_USER
+              name: postgres17-role-radarr-3d
+              key: username
         - name: BACKUP_USER
           valueFrom:
             secretKeyRef:
@@ -359,6 +362,7 @@ spec:
     metadata:
       labels:
         app.kubernetes.io/name: sonarr-kopiur-scoped-grants
+        k8s92.phase: backup-identities
     spec:
       restartPolicy: Never
       automountServiceAccountToken: false
@@ -409,13 +413,13 @@ spec:
         - name: PGPASSWORD
           valueFrom:
             secretKeyRef:
-              name: sonarr-db-init-secret
-              key: INIT_POSTGRES_SUPER_PASS
+              name: cloudnative-pg-secret
+              key: password
         - name: APPLICATION_OWNER
           valueFrom:
             secretKeyRef:
-              name: sonarr-db-init-secret
-              key: INIT_POSTGRES_USER
+              name: postgres17-role-sonarr
+              key: username
         - name: BACKUP_USER
           valueFrom:
             secretKeyRef:
@@ -474,6 +478,7 @@ spec:
     metadata:
       labels:
         app.kubernetes.io/name: whisparr-kopiur-scoped-grants
+        k8s92.phase: backup-identities
     spec:
       restartPolicy: Never
       automountServiceAccountToken: false
@@ -524,13 +529,13 @@ spec:
         - name: PGPASSWORD
           valueFrom:
             secretKeyRef:
-              name: whisparr-db-init-secret
-              key: INIT_POSTGRES_SUPER_PASS
+              name: cloudnative-pg-secret
+              key: password
         - name: APPLICATION_OWNER
           valueFrom:
             secretKeyRef:
-              name: whisparr-db-init-secret
-              key: INIT_POSTGRES_USER
+              name: postgres17-role-whisparr
+              key: username
         - name: BACKUP_USER
           valueFrom:
             secretKeyRef:

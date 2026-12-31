@@ -22,7 +22,8 @@ Create a `zoo-fleet` item in the `Kubernetes` vault with:
 
 - `ZOO_FLEET_POSTGRES_USER` and `ZOO_FLEET_POSTGRES_PASS`: dedicated database
   role credentials. External Secrets percent-encodes both values into
-  `DATABASE_URL` while preserving the raw values required by `postgres-init`.
+  `DATABASE_URL` in `zoo-fleet-secret`, while CloudNativePG reconciles the
+  `zoo_fleet` role and database declaratively in the `database` namespace.
 - `PUBLISH_TOKEN_SHA256` and `OPERATOR_TOKEN_SHA256`: lowercase SHA-256
   digests of the two API bearer tokens. Keep the raw tokens in their callers,
   not in the server item.
@@ -33,9 +34,7 @@ Create a `zoo-fleet` item in the `Kubernetes` vault with:
   matching private key. The service stores this policy reference and public
   key; it never reads the private key.
 
-The existing `cloudnative-pg` item supplies `POSTGRES_SUPER_PASS` to the
-short-lived `postgres-init` init container. The existing `mosquitto` item
-supplies `ADMIN_USERNAME` and `ADMIN_PASSWORD`.
+The existing `mosquitto` item supplies `ADMIN_USERNAME` and `ADMIN_PASSWORD`.
 
 Zoo Fleet deliberately shares that Mosquitto administrative control-plane
 identity because it continuously manages Dynamic Security clients, roles, and

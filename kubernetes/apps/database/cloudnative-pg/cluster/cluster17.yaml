@@ -23,6 +23,143 @@ spec:
   superuserSecret:
     name: cloudnative-pg-secret
   enableSuperuserAccess: true
+  managed:
+    roles:
+    - name: apollo
+      ensure: present
+      login: true
+      passwordSecret:
+        name: postgres17-role-apollo
+    - name: atuin
+      ensure: present
+      login: true
+      passwordSecret:
+        name: postgres17-role-atuin
+    - name: bazarr
+      ensure: present
+      login: true
+      passwordSecret:
+        name: postgres17-role-bazarr
+    - name: chaptarr
+      ensure: present
+      login: true
+      passwordSecret:
+        name: postgres17-role-chaptarr
+    - name: convex
+      ensure: present
+      login: true
+      passwordSecret:
+        name: postgres17-role-convex
+    - name: cowbell
+      ensure: present
+      login: true
+      passwordSecret:
+        name: postgres17-role-cowbell
+    - name: documenso
+      ensure: present
+      login: true
+      passwordSecret:
+        name: postgres17-role-documenso
+    - name: firecrawl
+      ensure: present
+      login: true
+      passwordSecret:
+        name: postgres17-role-firecrawl
+    - name: gate
+      ensure: present
+      login: true
+      passwordSecret:
+        name: postgres17-role-gate
+    - name: gatus
+      ensure: present
+      login: true
+      passwordSecret:
+        name: postgres17-role-gatus
+    - name: grafana
+      ensure: present
+      login: true
+      passwordSecret:
+        name: postgres17-role-grafana
+    - name: hass
+      ensure: present
+      login: true
+      passwordSecret:
+        name: postgres17-role-hass
+    - name: kanvil
+      ensure: present
+      login: true
+      passwordSecret:
+        name: postgres17-role-kanvil
+    - name: n8n
+      ensure: present
+      login: true
+      passwordSecret:
+        name: postgres17-role-n8n
+    - name: pelican
+      ensure: present
+      login: true
+      passwordSecret:
+        name: postgres17-role-pelican
+    - name: pipeline
+      ensure: present
+      login: true
+      passwordSecret:
+        name: postgres17-role-pipeline
+    - name: pocket_id
+      ensure: present
+      login: true
+      passwordSecret:
+        name: postgres17-role-pocket-id
+    - name: prowlarr
+      ensure: present
+      login: true
+      passwordSecret:
+        name: postgres17-role-prowlarr
+    - name: radarr
+      ensure: present
+      login: true
+      passwordSecret:
+        name: postgres17-role-radarr
+    - name: radarr_3d
+      ensure: present
+      login: true
+      passwordSecret:
+        name: postgres17-role-radarr-3d
+    - name: renovate
+      ensure: present
+      login: true
+      passwordSecret:
+        name: postgres17-role-renovate
+    - name: romm
+      ensure: present
+      login: true
+      passwordSecret:
+        name: postgres17-role-romm
+    - name: sonarr
+      ensure: present
+      login: true
+      passwordSecret:
+        name: postgres17-role-sonarr
+    - name: tracearr
+      ensure: present
+      login: true
+      passwordSecret:
+        name: postgres17-role-tracearr
+    - name: whisparr
+      ensure: present
+      login: true
+      passwordSecret:
+        name: postgres17-role-whisparr
+    - name: zoo
+      ensure: present
+      login: true
+      passwordSecret:
+        name: postgres17-role-zoo
+    - name: zoo_fleet
+      ensure: present
+      login: true
+      passwordSecret:
+        name: postgres17-role-zoo-fleet
   postgresql:
     synchronous:
       method: any

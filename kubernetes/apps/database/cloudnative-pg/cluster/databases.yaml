@@ -1,0 +1,389 @@
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/postgresql.cnpg.io/database_v1.json
+apiVersion: postgresql.cnpg.io/v1
+kind: Database
+metadata:
+  name: postgres17-apollo
+spec:
+  name: apollo
+  owner: apollo
+  cluster:
+    name: postgres17
+  ensure: present
+  databaseReclaimPolicy: retain
+---
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/postgresql.cnpg.io/database_v1.json
+apiVersion: postgresql.cnpg.io/v1
+kind: Database
+metadata:
+  name: postgres17-atuin
+spec:
+  name: atuin
+  owner: atuin
+  cluster:
+    name: postgres17
+  ensure: present
+  databaseReclaimPolicy: retain
+---
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/postgresql.cnpg.io/database_v1.json
+apiVersion: postgresql.cnpg.io/v1
+kind: Database
+metadata:
+  name: postgres17-bazarr
+spec:
+  name: bazarr
+  owner: bazarr
+  cluster:
+    name: postgres17
+  ensure: present
+  databaseReclaimPolicy: retain
+---
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/postgresql.cnpg.io/database_v1.json
+apiVersion: postgresql.cnpg.io/v1
+kind: Database
+metadata:
+  name: postgres17-chaptarr-cache
+spec:
+  name: chaptarr_cache
+  owner: chaptarr
+  cluster:
+    name: postgres17
+  ensure: present
+  databaseReclaimPolicy: retain
+---
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/postgresql.cnpg.io/database_v1.json
+apiVersion: postgresql.cnpg.io/v1
+kind: Database
+metadata:
+  name: postgres17-chaptarr-log
+spec:
+  name: chaptarr_log
+  owner: chaptarr
+  cluster:
+    name: postgres17
+  ensure: present
+  databaseReclaimPolicy: retain
+---
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/postgresql.cnpg.io/database_v1.json
+apiVersion: postgresql.cnpg.io/v1
+kind: Database
+metadata:
+  name: postgres17-chaptarr-main
+spec:
+  name: chaptarr_main
+  owner: chaptarr
+  cluster:
+    name: postgres17
+  ensure: present
+  databaseReclaimPolicy: retain
+---
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/postgresql.cnpg.io/database_v1.json
+apiVersion: postgresql.cnpg.io/v1
+kind: Database
+metadata:
+  name: postgres17-convex
+spec:
+  name: convex
+  owner: convex
+  cluster:
+    name: postgres17
+  ensure: present
+  databaseReclaimPolicy: retain
+---
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/postgresql.cnpg.io/database_v1.json
+apiVersion: postgresql.cnpg.io/v1
+kind: Database
+metadata:
+  name: postgres17-cowbell
+spec:
+  name: cowbell
+  owner: cowbell
+  cluster:
+    name: postgres17
+  ensure: present
+  databaseReclaimPolicy: retain
+---
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/postgresql.cnpg.io/database_v1.json
+apiVersion: postgresql.cnpg.io/v1
+kind: Database
+metadata:
+  name: postgres17-documenso
+spec:
+  name: documenso
+  owner: documenso
+  cluster:
+    name: postgres17
+  ensure: present
+  databaseReclaimPolicy: retain
+---
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/postgresql.cnpg.io/database_v1.json
+apiVersion: postgresql.cnpg.io/v1
+kind: Database
+metadata:
+  name: postgres17-firecrawl-nuq
+spec:
+  name: firecrawl_nuq
+  owner: firecrawl
+  cluster:
+    name: postgres17
+  ensure: present
+  databaseReclaimPolicy: retain
+---
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/postgresql.cnpg.io/database_v1.json
+apiVersion: postgresql.cnpg.io/v1
+kind: Database
+metadata:
+  name: postgres17-gate
+spec:
+  name: gate
+  owner: gate
+  cluster:
+    name: postgres17
+  ensure: present
+  databaseReclaimPolicy: retain
+---
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/postgresql.cnpg.io/database_v1.json
+apiVersion: postgresql.cnpg.io/v1
+kind: Database
+metadata:
+  name: postgres17-gatus
+spec:
+  name: gatus
+  owner: gatus
+  cluster:
+    name: postgres17
+  ensure: present
+  databaseReclaimPolicy: retain
+---
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/postgresql.cnpg.io/database_v1.json
+apiVersion: postgresql.cnpg.io/v1
+kind: Database
+metadata:
+  name: postgres17-grafana
+spec:
+  name: grafana
+  owner: grafana
+  cluster:
+    name: postgres17
+  ensure: present
+  databaseReclaimPolicy: retain
+---
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/postgresql.cnpg.io/database_v1.json
+apiVersion: postgresql.cnpg.io/v1
+kind: Database
+metadata:
+  name: postgres17-homeassistant
+spec:
+  name: homeassistant
+  owner: hass
+  cluster:
+    name: postgres17
+  ensure: present
+  databaseReclaimPolicy: retain
+---
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/postgresql.cnpg.io/database_v1.json
+apiVersion: postgresql.cnpg.io/v1
+kind: Database
+metadata:
+  name: postgres17-kanvil
+spec:
+  name: kanvil
+  owner: kanvil
+  cluster:
+    name: postgres17
+  ensure: present
+  databaseReclaimPolicy: retain
+---
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/postgresql.cnpg.io/database_v1.json
+apiVersion: postgresql.cnpg.io/v1
+kind: Database
+metadata:
+  name: postgres17-n8n
+spec:
+  name: n8n
+  owner: n8n
+  cluster:
+    name: postgres17
+  ensure: present
+  databaseReclaimPolicy: retain
+---
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/postgresql.cnpg.io/database_v1.json
+apiVersion: postgresql.cnpg.io/v1
+kind: Database
+metadata:
+  name: postgres17-pelican
+spec:
+  name: pelican
+  owner: pelican
+  cluster:
+    name: postgres17
+  ensure: present
+  databaseReclaimPolicy: retain
+---
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/postgresql.cnpg.io/database_v1.json
+apiVersion: postgresql.cnpg.io/v1
+kind: Database
+metadata:
+  name: postgres17-pipeline
+spec:
+  name: pipeline
+  owner: pipeline
+  cluster:
+    name: postgres17
+  ensure: present
+  databaseReclaimPolicy: retain
+---
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/postgresql.cnpg.io/database_v1.json
+apiVersion: postgresql.cnpg.io/v1
+kind: Database
+metadata:
+  name: postgres17-pocket-id
+spec:
+  name: pocket_id
+  owner: pocket_id
+  cluster:
+    name: postgres17
+  ensure: present
+  databaseReclaimPolicy: retain
+---
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/postgresql.cnpg.io/database_v1.json
+apiVersion: postgresql.cnpg.io/v1
+kind: Database
+metadata:
+  name: postgres17-prowlarr-main
+spec:
+  name: prowlarr_main
+  owner: prowlarr
+  cluster:
+    name: postgres17
+  ensure: present
+  databaseReclaimPolicy: retain
+---
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/postgresql.cnpg.io/database_v1.json
+apiVersion: postgresql.cnpg.io/v1
+kind: Database
+metadata:
+  name: postgres17-radarr-3d-main
+spec:
+  name: radarr_3d_main
+  owner: radarr_3d
+  cluster:
+    name: postgres17
+  ensure: present
+  databaseReclaimPolicy: retain
+---
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/postgresql.cnpg.io/database_v1.json
+apiVersion: postgresql.cnpg.io/v1
+kind: Database
+metadata:
+  name: postgres17-radarr-main
+spec:
+  name: radarr_main
+  owner: radarr
+  cluster:
+    name: postgres17
+  ensure: present
+  databaseReclaimPolicy: retain
+---
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/postgresql.cnpg.io/database_v1.json
+apiVersion: postgresql.cnpg.io/v1
+kind: Database
+metadata:
+  name: postgres17-renovate
+spec:
+  name: renovate
+  owner: renovate
+  cluster:
+    name: postgres17
+  ensure: present
+  databaseReclaimPolicy: retain
+---
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/postgresql.cnpg.io/database_v1.json
+apiVersion: postgresql.cnpg.io/v1
+kind: Database
+metadata:
+  name: postgres17-romm
+spec:
+  name: romm
+  owner: romm
+  cluster:
+    name: postgres17
+  ensure: present
+  databaseReclaimPolicy: retain
+---
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/postgresql.cnpg.io/database_v1.json
+apiVersion: postgresql.cnpg.io/v1
+kind: Database
+metadata:
+  name: postgres17-sonarr-main
+spec:
+  name: sonarr_main
+  owner: sonarr
+  cluster:
+    name: postgres17
+  ensure: present
+  databaseReclaimPolicy: retain
+---
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/postgresql.cnpg.io/database_v1.json
+apiVersion: postgresql.cnpg.io/v1
+kind: Database
+metadata:
+  name: postgres17-tracearr
+spec:
+  name: tracearr
+  owner: tracearr
+  cluster:
+    name: postgres17
+  ensure: present
+  databaseReclaimPolicy: retain
+---
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/postgresql.cnpg.io/database_v1.json
+apiVersion: postgresql.cnpg.io/v1
+kind: Database
+metadata:
+  name: postgres17-whisparrv3-logs
+spec:
+  name: whisparrv3_logs
+  owner: whisparr
+  cluster:
+    name: postgres17
+  ensure: present
+  databaseReclaimPolicy: retain
+---
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/postgresql.cnpg.io/database_v1.json
+apiVersion: postgresql.cnpg.io/v1
+kind: Database
+metadata:
+  name: postgres17-whisparrv3-main
+spec:
+  name: whisparrv3_main
+  owner: whisparr
+  cluster:
+    name: postgres17
+  ensure: present
+  databaseReclaimPolicy: retain
+---
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/postgresql.cnpg.io/database_v1.json
+apiVersion: postgresql.cnpg.io/v1
+kind: Database
+metadata:
+  name: postgres17-zoo
+spec:
+  name: zoo
+  owner: zoo
+  cluster:
+    name: postgres17
+  ensure: present
+  databaseReclaimPolicy: retain
+---
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/postgresql.cnpg.io/database_v1.json
+apiVersion: postgresql.cnpg.io/v1
+kind: Database
+metadata:
+  name: postgres17-zoo-fleet
+spec:
+  name: zoo_fleet
+  owner: zoo_fleet
+  cluster:
+    name: postgres17
+  ensure: present
+  databaseReclaimPolicy: retain

@@ -5,6 +5,7 @@ resources:
 - ./ocirepository.yaml
 - ./externalsecret.yaml
 - ./externalsecret-tracearr.yaml
+- ./externalsecrets-roles.yaml
 - ./helmrelease.yaml
 components:
 - ../../../../components/helmrelease-defaults

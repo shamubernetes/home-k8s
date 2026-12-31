@@ -5,9 +5,10 @@ metadata:
   name: kopiur-backup-identities
   namespace: ${KS_NAMESPACE}
 spec:
-  targetNamespace: arrs
+  targetNamespace: database
   dependsOn:
   - name: external-secrets-secret-store
+  - name: cloudnative-pg-cluster
   - name: bazarr
   - name: radarr
   - name: radarr-3d

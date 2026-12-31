@@ -4,5 +4,6 @@ kind: Kustomization
 resources:
 - ./ocirepository.yaml
 - ./helmrelease.yaml
+- ./prometheusrule.yaml
 components:
 - ../../../../components/helmrelease-defaults

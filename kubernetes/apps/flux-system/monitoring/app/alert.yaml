@@ -1,0 +1,203 @@
+apiVersion: notification.toolkit.fluxcd.io/v1
+kind: Alert
+metadata:
+  name: alertmanager
+  namespace: flux-system
+spec:
+  providerRef:
+    name: alertmanager
+  eventSeverity: error
+  eventSources:
+  - kind: GitRepository
+    name: "*"
+    namespace: flux-system
+  - kind: Kustomization
+    name: "*"
+    namespace: flux-system
+  - kind: FluxInstance
+    name: "*"
+    namespace: flux-system
+  - kind: ArtifactGenerator
+    name: "*"
+    namespace: flux-system
+  # Flux notification-controller matches eventSources by exact namespace (no wildcard).
+  - kind: HelmRelease
+    name: "*"
+    namespace: actions-runner-system
+  - kind: OCIRepository
+    name: "*"
+    namespace: actions-runner-system
+  - kind: HelmRelease
+    name: "*"
+    namespace: adguard-home
+  - kind: OCIRepository
+    name: "*"
+    namespace: adguard-home
+  - kind: HelmRelease
+    name: "*"
+    namespace: arrs
+  - kind: OCIRepository
+    name: "*"
+    namespace: arrs
+  - kind: HelmRelease
+    name: "*"
+    namespace: cert-manager
+  - kind: OCIRepository
+    name: "*"
+    namespace: cert-manager
+  - kind: HelmRelease
+    name: "*"
+    namespace: database
+  - kind: OCIRepository
+    name: "*"
+    namespace: database
+  - kind: HelmRelease
+    name: "*"
+    namespace: external-secrets
+  - kind: OCIRepository
+    name: "*"
+    namespace: external-secrets
+  - kind: HelmRelease
+    name: "*"
+    namespace: feedback-updates
+  - kind: OCIRepository
+    name: "*"
+    namespace: feedback-updates
+  - kind: HelmRelease
+    name: "*"
+    namespace: flux-system
+  - kind: OCIRepository
+    name: "*"
+    namespace: flux-system
+  - kind: HelmRelease
+    name: "*"
+    namespace: games
+  - kind: OCIRepository
+    name: "*"
+    namespace: games
+  - kind: HelmRelease
+    name: "*"
+    namespace: git-mirror-operator-system
+  - kind: OCIRepository
+    name: "*"
+    namespace: git-mirror-operator-system
+  - kind: HelmRelease
+    name: "*"
+    namespace: home-assistant
+  - kind: OCIRepository
+    name: "*"
+    namespace: home-assistant
+  - kind: HelmRelease
+    name: "*"
+    namespace: iot
+  - kind: OCIRepository
+    name: "*"
+    namespace: iot
+  - kind: HelmRelease
+    name: "*"
+    namespace: kopiur-canary
+  - kind: OCIRepository
+    name: "*"
+    namespace: kopiur-canary
+  - kind: HelmRelease
+    name: "*"
+    namespace: kopiur-system
+  - kind: OCIRepository
+    name: "*"
+    namespace: kopiur-system
+  - kind: HelmRelease
+    name: "*"
+    namespace: kube-system
+  - kind: OCIRepository
+    name: "*"
+    namespace: kube-system
+  - kind: HelmRelease
+    name: "*"
+    namespace: kyverno
+  - kind: OCIRepository
+    name: "*"
+    namespace: kyverno
+  - kind: HelmRelease
+    name: "*"
+    namespace: media
+  - kind: OCIRepository
+    name: "*"
+    namespace: media
+  - kind: HelmRelease
+    name: "*"
+    namespace: network
+  - kind: OCIRepository
+    name: "*"
+    namespace: network
+  - kind: HelmRelease
+    name: "*"
+    namespace: observability
+  - kind: OCIRepository
+    name: "*"
+    namespace: observability
+  - kind: HelmRelease
+    name: "*"
+    namespace: op
+  - kind: OCIRepository
+    name: "*"
+    namespace: op
+  - kind: HelmRelease
+    name: "*"
+    namespace: openebs-system
+  - kind: OCIRepository
+    name: "*"
+    namespace: openebs-system
+  - kind: HelmRelease
+    name: "*"
+    namespace: renovate
+  - kind: OCIRepository
+    name: "*"
+    namespace: renovate
+  - kind: HelmRelease
+    name: "*"
+    namespace: rook-ceph
+  - kind: OCIRepository
+    name: "*"
+    namespace: rook-ceph
+  - kind: HelmRelease
+    name: "*"
+    namespace: security
+  - kind: OCIRepository
+    name: "*"
+    namespace: security
+  - kind: HelmRelease
+    name: "*"
+    namespace: services
+  - kind: OCIRepository
+    name: "*"
+    namespace: services
+  - kind: HelmRelease
+    name: "*"
+    namespace: system-upgrade
+  - kind: OCIRepository
+    name: "*"
+    namespace: system-upgrade
+  - kind: HelmRelease
+    name: "*"
+    namespace: tailscale
+  - kind: OCIRepository
+    name: "*"
+    namespace: tailscale
+  - kind: HelmRelease
+    name: "*"
+    namespace: tools
+  - kind: OCIRepository
+    name: "*"
+    namespace: tools
+  - kind: HelmRelease
+    name: "*"
+    namespace: volsync-system
+  - kind: OCIRepository
+    name: "*"
+    namespace: volsync-system
+  exclusionList:
+  - ".*(context deadline exceeded|i/o timeout|TLS handshake timeout|connection reset by peer|connection refused|unexpected EOF|no such host|server misbehaving).*"
+  - ".*(502 Bad Gateway|503 Service Unavailable|504 Gateway Timeout|429 Too Many Requests).*"
+  - ".*client rate limiter Wait returned an error.*"
+  - ".*dependency '.*' is not ready.*"
+  - ".*Reconciliation in progress.*"

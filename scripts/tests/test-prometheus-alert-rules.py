@@ -13,7 +13,7 @@ import subprocess
 import tempfile
 import unittest
 
-from lib.test_helpers import REPO_ROOT as ROOT, load_yaml
+from lib.test_helpers import REPO_ROOT as ROOT, load_yaml, load_yaml_docs
 
 KUBE_PROM_HR = ROOT / "kubernetes/apps/observability/kube-prometheus-stack/app/helmrelease.yaml"
 ALERTMANAGER_CFG = ROOT / "kubernetes/apps/observability/kube-prometheus-stack/app/alertmanagerconfig.yaml"
@@ -22,6 +22,8 @@ CERT_MANAGER_RULES = ROOT / "kubernetes/apps/cert-manager/cert-manager/app/prome
 EXTERNAL_DNS_CF_RULES = ROOT / "kubernetes/apps/network/external-dns/cloudflare/prometheusrule.yaml"
 EXTERNAL_DNS_UNIFI_RULES = ROOT / "kubernetes/apps/network/external-dns/unifi/prometheusrule.yaml"
 FLUX_RULES = ROOT / "kubernetes/apps/flux-system/monitoring/app/prometheusrule.yaml"
+FLUX_PROVIDER = ROOT / "kubernetes/apps/flux-system/monitoring/app/provider.yaml"
+FLUX_ALERT = ROOT / "kubernetes/apps/flux-system/monitoring/app/alert.yaml"
 TALOS_LOGS_RELAY_RULES = (
     ROOT / "kubernetes/apps/observability-agents/talos-logs-relay/app/prometheusrule.yaml"
 )
@@ -1655,6 +1657,383 @@ class PrometheusAlertRuleTests(unittest.TestCase):
             urllib.request.urlopen(empty_req, timeout=5)
         self.assertEqual(ctx.exception.code, 400)
         ctx.exception.close()
+
+    def test_flux_resource_suspended_too_long_alert(self) -> None:
+        groups = load_yaml(FLUX_RULES, expression=".spec.groups")
+        tests = [
+            {
+                "name": "fires after 25h for suspended Kustomization and HelmRelease, respects opt-out and ignores other kinds",
+                "interval": "5m",
+                "input_series": [
+                    {
+                        "series": 'gotk_resource_info{customresource_kind="Kustomization",exported_namespace="flux-system",name="forgotten-ks",suspended="true",ready="True"}',
+                        "values": "1+0x320",
+                    },
+                    {
+                        "series": 'gotk_resource_info{customresource_kind="HelmRelease",exported_namespace="services",name="forgotten-hr",suspended="true",ready="True"}',
+                        "values": "1+0x320",
+                    },
+                    {
+                        "series": 'gotk_resource_info{customresource_kind="Kustomization",exported_namespace="flux-system",name="retired-app",suspended="true",suspend_alert_exempt="true",ready="True"}',
+                        "values": "1+0x320",
+                    },
+                    {
+                        "series": 'gotk_resource_info{customresource_kind="HelmRelease",exported_namespace="services",name="active-hr",ready="True"}',
+                        "values": "1+0x320",
+                    },
+                    {
+                        "series": 'gotk_resource_info{customresource_kind="GitRepository",exported_namespace="flux-system",name="suspended-repo",suspended="true",ready="True"}',
+                        "values": "1+0x320",
+                    },
+                ],
+                "alert_rule_test": [
+                    {
+                        "eval_time": "24h30m",
+                        "alertname": "FluxResourceSuspendedTooLong",
+                        "exp_alerts": [],
+                    },
+                    {
+                        "eval_time": "26h",
+                        "alertname": "FluxResourceSuspendedTooLong",
+                        "exp_alerts": [
+                            {
+                                "exp_labels": {
+                                    "severity": "warning",
+                                    "exported_namespace": "flux-system",
+                                    "name": "forgotten-ks",
+                                    "kind": "Kustomization",
+                                },
+                                "exp_annotations": {
+                                    "summary": "Kustomization flux-system/forgotten-ks has been suspended for more than 25 hours.",
+                                    "description": (
+                                        "Kustomization flux-system/forgotten-ks has been suspended for more than 25 hours. "
+                                        'Resume it once maintenance is complete or annotate it with alerts.home.arpa/allow-suspended="true" if intentionally retired.'
+                                    ),
+                                },
+                            },
+                            {
+                                "exp_labels": {
+                                    "severity": "warning",
+                                    "exported_namespace": "services",
+                                    "name": "forgotten-hr",
+                                    "kind": "HelmRelease",
+                                },
+                                "exp_annotations": {
+                                    "summary": "HelmRelease services/forgotten-hr has been suspended for more than 25 hours.",
+                                    "description": (
+                                        "HelmRelease services/forgotten-hr has been suspended for more than 25 hours. "
+                                        'Resume it once maintenance is complete or annotate it with alerts.home.arpa/allow-suspended="true" if intentionally retired.'
+                                    ),
+                                },
+                            },
+                        ],
+                    },
+                ],
+            },
+        ]
+        result = run_promtool_suite(groups, tests)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_flux_alertmanager_provider_alert_and_routing_contract(self) -> None:
+        import re
+
+        self.assertTrue(FLUX_PROVIDER.exists(), f"missing {FLUX_PROVIDER}")
+        self.assertTrue(FLUX_ALERT.exists(), f"missing {FLUX_ALERT}")
+
+        provider = load_yaml(FLUX_PROVIDER)
+        self.assertEqual(provider["apiVersion"], "notification.toolkit.fluxcd.io/v1")
+        self.assertEqual(provider["kind"], "Provider")
+        self.assertEqual(provider["spec"]["type"], "alertmanager")
+        self.assertEqual(
+            provider["spec"]["address"],
+            "http://alertmanager-operated.observability.svc.cluster.local:9093/api/v2/alerts/",
+        )
+
+        alert = load_yaml(FLUX_ALERT)
+        self.assertEqual(alert["apiVersion"], "notification.toolkit.fluxcd.io/v1")
+        self.assertEqual(alert["kind"], "Alert")
+        self.assertEqual(alert["spec"]["providerRef"]["name"], provider["metadata"]["name"])
+        self.assertEqual(alert["spec"]["eventSeverity"], "error")
+
+        sources = alert["spec"]["eventSources"]
+        by_kind: dict[str, set[str]] = {}
+        for src in sources:
+            self.assertEqual(src["name"], "*")
+            ns = src.get("namespace") or alert["metadata"].get("namespace", "flux-system")
+            self.assertNotEqual(ns, "*", "Flux notification-controller does not support wildcard namespaces")
+            by_kind.setdefault(src["kind"], set()).add(ns)
+
+        for required_kind in (
+            "GitRepository",
+            "OCIRepository",
+            "HelmRelease",
+            "Kustomization",
+            "FluxInstance",
+            "ArtifactGenerator",
+        ):
+            self.assertIn(required_kind, by_kind, f"missing eventSource kind {required_kind}")
+
+        # Every namespace owning a HelmRelease or OCIRepository in kubernetes/apps must be covered.
+        apps_root = ROOT / "kubernetes/apps"
+        ks_by_dir: dict[Path, str] = {}
+        for ks in sorted(apps_root.rglob("ks.yaml")):
+            docs = load_yaml_docs(ks)
+            for doc in docs or []:
+                if not isinstance(doc, dict) or doc.get("kind") != "Kustomization":
+                    continue
+                spec = doc.get("spec") or {}
+                ns = str(spec.get("targetNamespace") or "").strip()
+                path_val = str(spec.get("path") or "").strip()
+                if ns and path_val and not ns.startswith("${"):
+                    ks_by_dir[(ROOT / path_val.lstrip("./")).resolve()] = ns
+
+        expected_hr_ns: set[str] = set()
+        expected_oci_ns: set[str] = set()
+        for manifest in sorted(apps_root.rglob("*.yaml")):
+            text = manifest.read_text(encoding="utf-8", errors="ignore")
+            has_hr = "kind: HelmRelease" in text
+            has_oci = "kind: OCIRepository" in text
+            if not (has_hr or has_oci):
+                continue
+            resolved = manifest.resolve()
+            for ks_dir, ns in ks_by_dir.items():
+                if ks_dir in resolved.parents:
+                    if has_hr:
+                        expected_hr_ns.add(ns)
+                    if has_oci:
+                        expected_oci_ns.add(ns)
+                    break
+
+        self.assertTrue(expected_hr_ns, "failed to discover HelmRelease namespaces")
+        self.assertEqual(expected_hr_ns - by_kind["HelmRelease"], set())
+        self.assertEqual(expected_oci_ns - by_kind["OCIRepository"], set())
+
+        exclusions = alert["spec"].get("exclusionList") or []
+        self.assertTrue(exclusions, "exclusionList must exclude transient network errors")
+        compiled = [re.compile(pattern) for pattern in exclusions]
+        for transient in (
+            "failed to checkout and determine revision: dial tcp 140.82.114.4:443: i/o timeout",
+            "Get \"https://ghcr.io/v2/\": context deadline exceeded",
+            "read tcp 10.69.1.1:443: connection reset by peer",
+            "dependency 'flux-system/external-secrets-secret-store' is not ready",
+        ):
+            self.assertTrue(
+                any(r.search(transient) for r in compiled),
+                f"transient error not excluded: {transient}",
+            )
+        for actionable in (
+            "kustomize build failed: accumulating resources: open missing.yaml: no such file or directory",
+            "Helm upgrade failed for release arrs/radarr: template: chart/templates/deploy.yaml:12: nil pointer",
+            "admission webhook denied the request: Kyverno policy require-digest failed",
+        ):
+            self.assertFalse(
+                any(r.search(actionable) for r in compiled),
+                f"actionable error erroneously excluded: {actionable}",
+            )
+
+        # Flux alertmanager provider always sends severity=error; Cowtail route must capture it.
+        routes = load_yaml(ALERTMANAGER_CFG, expression=".spec.route.routes")
+        cowtail_route = next(r for r in routes if r.get("receiver") == "cowtail-investigate")
+        sev_matcher = next(m for m in cowtail_route["matchers"] if m.get("name") == "severity")
+        self.assertRegex("error", f"^(?:{sev_matcher['value']})$")
+
+    def test_cnpg_connection_saturation_and_replica_colocation(self) -> None:
+        groups = load_yaml(CNPG_RULES, expression=".spec.groups")
+        tests = [
+            {
+                "name": "PostgresConnectionsHigh fires above 85% of max_connections after 5m and ignores <=85% or zero max",
+                "interval": "1m",
+                "input_series": [
+                    # postgres17-1: 350 / 400 = 87.5% (>85%) -> fires
+                    {
+                        "series": 'cnpg_backends_total{namespace="database",job="database/postgres17",pod="postgres17-1",datname="app",state="active"}',
+                        "values": "200+0x10",
+                    },
+                    {
+                        "series": 'cnpg_backends_total{namespace="database",job="database/postgres17",pod="postgres17-1",datname="app",state="idle"}',
+                        "values": "150+0x10",
+                    },
+                    {
+                        "series": 'cnpg_pg_settings_setting{namespace="database",job="database/postgres17",pod="postgres17-1",name="max_connections"}',
+                        "values": "400+0x10",
+                    },
+                    # postgres17-2: 340 / 400 = 85.0% (boundary) -> quiet
+                    {
+                        "series": 'cnpg_backends_total{namespace="database",job="database/postgres17",pod="postgres17-2",datname="app",state="active"}',
+                        "values": "340+0x10",
+                    },
+                    {
+                        "series": 'cnpg_pg_settings_setting{namespace="database",job="database/postgres17",pod="postgres17-2",name="max_connections"}',
+                        "values": "400+0x10",
+                    },
+                    # Zero max_connections must not divide by zero
+                    {
+                        "series": 'cnpg_backends_total{namespace="database",job="database/timescaledb18",pod="timescaledb18-1",datname="tracearr",state="active"}',
+                        "values": "10+0x10",
+                    },
+                    {
+                        "series": 'cnpg_pg_settings_setting{namespace="database",job="database/timescaledb18",pod="timescaledb18-1",name="max_connections"}',
+                        "values": "0+0x10",
+                    },
+                ],
+                "alert_rule_test": [
+                    {
+                        "eval_time": "4m",
+                        "alertname": "PostgresConnectionsHigh",
+                        "exp_alerts": [],
+                    },
+                    {
+                        "eval_time": "6m",
+                        "alertname": "PostgresConnectionsHigh",
+                        "exp_alerts": [
+                            {
+                                "exp_labels": {
+                                    "severity": "warning",
+                                    "namespace": "database",
+                                    "job": "database/postgres17",
+                                    "pod": "postgres17-1",
+                                },
+                                "exp_annotations": {
+                                    "summary": "PostgreSQL pod database/postgres17-1 exceeded 85% of max_connections.",
+                                    "description": "PostgreSQL pod database/postgres17-1 (job database/postgres17) is using 87.5% of max_connections for more than 5 minutes.",
+                                },
+                            }
+                        ],
+                    },
+                ],
+            },
+            {
+                "name": "PostgresReplicasColocated fires when two Running pods of one CNPG cluster share a node and ignores poolers, other clusters, or Failed pods",
+                "interval": "1m",
+                "input_series": [
+                    # Colocated postgres17-1 and postgres17-2 on k8s-chronos -> fires
+                    {
+                        "series": 'kube_pod_info{namespace="database",pod="postgres17-1",created_by_kind="Cluster",created_by_name="postgres17",node="k8s-chronos"}',
+                        "values": "1+0x20",
+                    },
+                    {
+                        "series": 'kube_pod_labels{namespace="database",pod="postgres17-1",label_app_kubernetes_io_managed_by="cloudnative-pg",label_app_kubernetes_io_component="database"}',
+                        "values": "1+0x20",
+                    },
+                    {
+                        "series": 'kube_pod_status_phase{namespace="database",pod="postgres17-1",phase="Running"}',
+                        "values": "1+0x20",
+                    },
+                    {
+                        "series": 'kube_pod_info{namespace="database",pod="postgres17-2",created_by_kind="Cluster",created_by_name="postgres17",node="k8s-chronos"}',
+                        "values": "1+0x20",
+                    },
+                    {
+                        "series": 'kube_pod_labels{namespace="database",pod="postgres17-2",label_app_kubernetes_io_managed_by="cloudnative-pg",label_app_kubernetes_io_component="database"}',
+                        "values": "1+0x20",
+                    },
+                    {
+                        "series": 'kube_pod_status_phase{namespace="database",pod="postgres17-2",phase="Running"}',
+                        "values": "1+0x20",
+                    },
+                    # Different cluster (timescaledb18-1) on same node + Failed old pod + pooler pod -> quiet
+                    {
+                        "series": 'kube_pod_info{namespace="database",pod="timescaledb18-1",created_by_kind="Cluster",created_by_name="timescaledb18",node="k8s-chronos"}',
+                        "values": "1+0x20",
+                    },
+                    {
+                        "series": 'kube_pod_labels{namespace="database",pod="timescaledb18-1",label_app_kubernetes_io_managed_by="cloudnative-pg",label_app_kubernetes_io_component="database"}',
+                        "values": "1+0x20",
+                    },
+                    {
+                        "series": 'kube_pod_status_phase{namespace="database",pod="timescaledb18-1",phase="Running"}',
+                        "values": "1+0x20",
+                    },
+                    {
+                        "series": 'kube_pod_info{namespace="database",pod="timescaledb18-2",created_by_kind="Cluster",created_by_name="timescaledb18",node="k8s-chronos"}',
+                        "values": "1+0x20",
+                    },
+                    {
+                        "series": 'kube_pod_labels{namespace="database",pod="timescaledb18-2",label_app_kubernetes_io_managed_by="cloudnative-pg",label_app_kubernetes_io_component="database"}',
+                        "values": "1+0x20",
+                    },
+                    {
+                        "series": 'kube_pod_status_phase{namespace="database",pod="timescaledb18-2",phase="Failed"}',
+                        "values": "1+0x20",
+                    },
+                    {
+                        "series": 'kube_pod_info{namespace="database",pod="timescaledb18-pooler-abc",created_by_kind="ReplicaSet",created_by_name="timescaledb18-pooler",node="k8s-chronos"}',
+                        "values": "1+0x20",
+                    },
+                    {
+                        "series": 'kube_pod_labels{namespace="database",pod="timescaledb18-pooler-abc",label_app_kubernetes_io_managed_by="cloudnative-pg",label_app_kubernetes_io_component="pooler"}',
+                        "values": "1+0x20",
+                    },
+                    {
+                        "series": 'kube_pod_status_phase{namespace="database",pod="timescaledb18-pooler-abc",phase="Running"}',
+                        "values": "1+0x20",
+                    },
+                ],
+                "alert_rule_test": [
+                    {
+                        "eval_time": "14m",
+                        "alertname": "PostgresReplicasColocated",
+                        "exp_alerts": [],
+                    },
+                    {
+                        "eval_time": "16m",
+                        "alertname": "PostgresReplicasColocated",
+                        "exp_alerts": [
+                            {
+                                "exp_labels": {
+                                    "severity": "warning",
+                                    "namespace": "database",
+                                    "cluster": "postgres17",
+                                    "node": "k8s-chronos",
+                                },
+                                "exp_annotations": {
+                                    "summary": "CloudNativePG cluster database/postgres17 has colocated replicas on k8s-chronos.",
+                                    "description": "2 running instances of CloudNativePG cluster database/postgres17 are scheduled on node k8s-chronos for more than 15 minutes, reducing high-availability resilience.",
+                                },
+                            }
+                        ],
+                    },
+                ],
+            },
+        ]
+        result = run_promtool_suite(groups, tests)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_ksm_custom_resource_state_exposes_kopiur_maintenance_and_flux_optout(self) -> None:
+        ksm = load_yaml(KUBE_PROM_HR, expression='.spec.values."kube-state-metrics"')
+        extra_rules = ksm["rbac"]["extraRules"]
+        self.assertTrue(
+            any(
+                "kopiur.home-operations.com" in r.get("apiGroups", [])
+                and "maintenances" in r.get("resources", [])
+                for r in extra_rules
+            ),
+            "kube-state-metrics RBAC missing kopiur.home-operations.com/maintenances read rule",
+        )
+        resources = ksm["customResourceState"]["config"]["spec"]["resources"]
+        flux_ks = next(
+            r for r in resources if r["groupVersionKind"].get("kind") == "Kustomization"
+        )
+        flux_labels = flux_ks["metrics"][0]["each"]["info"]["labelsFromPath"]
+        self.assertEqual(
+            flux_labels.get("suspend_alert_exempt"),
+            ["metadata", "annotations", "alerts.home.arpa/allow-suspended"],
+        )
+        maint = next(
+            (r for r in resources if r["groupVersionKind"].get("kind") == "Maintenance"),
+            None,
+        )
+        self.assertIsNotNone(maint, "kube-state-metrics customResourceState missing Kopiur Maintenance")
+        self.assertEqual(maint["metricNamePrefix"], "kopiur_maintenance")
+        metric_names = {m["name"] for m in maint["metrics"]}
+        self.assertEqual(
+            metric_names,
+            {"quick_last_run_timestamp_seconds", "full_last_run_timestamp_seconds"},
+        )
+        self.assertEqual(
+            maint["labelsFromPath"].get("lease_owned_reason"),
+            ["status", "conditions", "[type=LeaseOwned]", "reason"],
+        )
 
 
 if __name__ == "__main__":

@@ -54,3 +54,29 @@ spec:
       for: 15m
       labels:
         severity: critical
+    - alert: FluxResourceSuspendedTooLong
+      annotations:
+        description: >-
+          {{ $labels.kind }} {{ $labels.exported_namespace }}/{{ $labels.name }} has been
+          suspended for more than 25 hours. Resume it once maintenance is complete or annotate
+          it with alerts.home.arpa/allow-suspended="true" if intentionally retired.
+        summary: >-
+          {{ $labels.kind }} {{ $labels.exported_namespace }}/{{ $labels.name }} has been
+          suspended for more than 25 hours.
+      expr: |
+        max by (exported_namespace, name, kind) (
+          label_replace(
+            gotk_resource_info{
+              customresource_kind=~"Kustomization|HelmRelease",
+              suspended="true",
+              suspend_alert_exempt!="true"
+            },
+            "kind",
+            "$1",
+            "customresource_kind",
+            "(.*)"
+          )
+        ) == 1
+      for: 25h
+      labels:
+        severity: warning

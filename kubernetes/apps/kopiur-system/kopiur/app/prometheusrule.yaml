@@ -1,0 +1,87 @@
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/monitoring.coreos.com/prometheusrule_v1.json
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: kopiur-maintenance-and-cache
+spec:
+  groups:
+  - name: kopiur.maintenance-and-cache.rules
+    rules:
+    - alert: KopiurMaintenanceQuickStale
+      annotations:
+        description: >-
+          Repository {{ $labels.namespace }}/{{ $labels.repository }} has maintenance enabled
+          but has not completed quick maintenance in over 18 hours.
+        summary: >-
+          Kopiur quick maintenance is stale for {{ $labels.namespace }}/{{ $labels.repository }}.
+      expr: |-
+        (
+          time() - max by (namespace, repository) (
+            label_replace(
+              kopiur_maintenance_quick_last_run_timestamp_seconds{lease_owned_reason!="RepositorySuspended"},
+              "namespace",
+              "$1",
+              "exported_namespace",
+              "(.*)"
+            )
+          ) > 18 * 3600
+        )
+        and on (namespace, repository)
+        (
+          max by (namespace, repository) (
+            label_replace(kopiur_repository_maintenance_configured, "repository", "$1", "name", "(.*)")
+          ) == 1
+        )
+      for: 30m
+      labels:
+        severity: warning
+    - alert: KopiurMaintenanceFullStale
+      annotations:
+        description: >-
+          Repository {{ $labels.namespace }}/{{ $labels.repository }} has maintenance enabled
+          but has not completed full maintenance in over 36 hours.
+        summary: >-
+          Kopiur full maintenance is stale for {{ $labels.namespace }}/{{ $labels.repository }}.
+      expr: |-
+        (
+          time() - max by (namespace, repository) (
+            label_replace(
+              kopiur_maintenance_full_last_run_timestamp_seconds{lease_owned_reason!="RepositorySuspended"},
+              "namespace",
+              "$1",
+              "exported_namespace",
+              "(.*)"
+            )
+          ) > 36 * 3600
+        )
+        and on (namespace, repository)
+        (
+          max by (namespace, repository) (
+            label_replace(kopiur_repository_maintenance_configured, "repository", "$1", "name", "(.*)")
+          ) == 1
+        )
+      for: 30m
+      labels:
+        severity: warning
+    - alert: KopiurCacheVolumeHighUtilization
+      annotations:
+        description: >-
+          Peak Kopiur mover cache utilization for {{ $labels.namespace }}/{{ $labels.persistentvolumeclaim }}
+          reached {{ $value | printf "%.1f" }}% in the last 6 hours. Increase moverDefaults.cache.capacity
+          before Kopia fails with ENOSPC.
+        summary: >-
+          Kopiur cache volume {{ $labels.namespace }}/{{ $labels.persistentvolumeclaim }}
+          exceeded 85% utilization.
+      expr: |-
+        100 * max by (namespace, persistentvolumeclaim) (
+          max_over_time(
+            (
+              kubelet_volume_stats_used_bytes{persistentvolumeclaim=~".*-kopia-cache"}
+              /
+              (kubelet_volume_stats_capacity_bytes{persistentvolumeclaim=~".*-kopia-cache"} > 0)
+            )[6h:1m]
+          )
+        ) > 85
+      for: 5m
+      labels:
+        severity: warning

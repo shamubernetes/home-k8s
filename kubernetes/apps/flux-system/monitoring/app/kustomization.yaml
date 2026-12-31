@@ -5,3 +5,5 @@ namespace: flux-system
 resources:
 - ./podmonitor.yaml
 - ./prometheusrule.yaml
+- ./provider.yaml
+- ./alert.yaml

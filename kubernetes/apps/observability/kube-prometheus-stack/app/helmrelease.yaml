@@ -169,6 +169,9 @@ spec:
         - apiGroups: [tuppr.home-operations.com]
           resources: [talosupgrades]
           verbs: [list, watch]
+        - apiGroups: [kopiur.home-operations.com]
+          resources: [maintenances]
+          verbs: [list, watch]
       customResourceState:
         enabled: true
         config:
@@ -189,6 +192,7 @@ spec:
                       name: [metadata, name]
                       exported_namespace: [metadata, namespace]
                       suspended: [spec, suspend]
+                      suspend_alert_exempt: [metadata, annotations, "alerts.home.arpa/allow-suspended"]
                       ready: [status, conditions, "[type=Ready]", status]
             - groupVersionKind:
                 group: helm.toolkit.fluxcd.io
@@ -245,6 +249,30 @@ spec:
                   type: Gauge
                   gauge:
                     path: [status, lastUpdated]
+            - groupVersionKind:
+                group: kopiur.home-operations.com
+                version: v1alpha1
+                kind: Maintenance
+              metricNamePrefix: kopiur_maintenance
+              labelsFromPath:
+                exported_namespace: [metadata, namespace]
+                name: [metadata, name]
+                repository: [spec, repository, name]
+                repository_kind: [spec, repository, kind]
+                lease_owned_reason: [status, conditions, "[type=LeaseOwned]", reason]
+              metrics:
+              - name: quick_last_run_timestamp_seconds
+                help: Unix timestamp of the last quick maintenance run from Maintenance.status.quick.lastRunAt.
+                each:
+                  type: Gauge
+                  gauge:
+                    path: [status, quick, lastRunAt]
+              - name: full_last_run_timestamp_seconds
+                help: Unix timestamp of the last full maintenance run from Maintenance.status.full.lastRunAt.
+                each:
+                  type: Gauge
+                  gauge:
+                    path: [status, full, lastRunAt]
       prometheus:
         monitor:
           enabled: true

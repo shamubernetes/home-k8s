@@ -14,6 +14,7 @@ import unittest
 from lib.test_helpers import REPO_ROOT as ROOT, load_yaml, load_yaml_docs
 
 RELEASE = ROOT / 'kubernetes/apps/kopiur-system/kopiur/app/helmrelease.yaml'
+CUSTOM_RULES = ROOT / 'kubernetes/apps/kopiur-system/kopiur/app/prometheusrule.yaml'
 NAMESPACE = 'home-assistant'
 LEGACY = 'home-assistant-native'
 REPLACEMENTS = [f'{LEGACY}-{part}' for part in ('bundle', 'config', 'git')]
@@ -232,6 +233,207 @@ class KopiurSnapshotFailureTests(unittest.TestCase):
             fixture.write_text(json.dumps({'evaluation_interval': '1m', 'tests': cases}))
             result = subprocess.run([os.environ.get('PROMTOOL', 'promtool'), 'test', 'rules',
                                      str(fixture)], text=True, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+
+class KopiurMaintenanceAndCacheAlertTests(unittest.TestCase):
+    def run_rules_suite(self, groups, tests, interval='1m'):
+        promtool = os.environ.get('PROMTOOL', 'promtool')
+        with tempfile.TemporaryDirectory(prefix='kopiur-maint-cache-') as temporary:
+            tmp_path = Path(temporary)
+            rules_file = tmp_path / 'rules.json'
+            tests_file = tmp_path / 'tests.json'
+            rules_file.write_text(json.dumps({'groups': groups}), encoding='utf-8')
+            check = subprocess.run(
+                [promtool, 'check', 'rules', str(rules_file)],
+                text=True, capture_output=True, check=False,
+            )
+            self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
+            tests_file.write_text(json.dumps({
+                'rule_files': ['rules.json'],
+                'evaluation_interval': interval,
+                'tests': tests,
+            }), encoding='utf-8')
+            return subprocess.run(
+                [promtool, 'test', 'rules', str(tests_file)],
+                text=True, capture_output=True, check=False,
+            )
+
+    def test_maintenance_freshness_alerts_respect_enabled_and_suspended_state(self):
+        self.assertTrue(CUSTOM_RULES.exists(), f'missing {CUSTOM_RULES}')
+        groups = load_yaml(CUSTOM_RULES, expression='.spec.groups')
+        # Evaluate at 48h (172800s): quick stale >18h (64800s), full stale >36h (129600s).
+        tests = [{
+            'name': 'quick and full maintenance staleness alert only on enabled unsuspended repos',
+            'interval': '15m',
+            'input_series': [
+                # Enabled active repo with stale quick (>18h) and stale full (>36h)
+                {
+                    'series': 'kopiur_repository_maintenance_configured{kind="Repository",namespace="arrs",name="radarr-nas-smb"}',
+                    'values': '1+0x200',
+                },
+                {
+                    'series': 'kopiur_maintenance_quick_last_run_timestamp_seconds{namespace="observability",exported_namespace="arrs",name="radarr-nas-smb",repository="radarr-nas-smb",repository_kind="Repository",lease_owned_reason="LeaseClaimed"}',
+                    'values': '3600+0x200',
+                },
+                {
+                    'series': 'kopiur_maintenance_full_last_run_timestamp_seconds{namespace="observability",exported_namespace="arrs",name="radarr-nas-smb",repository="radarr-nas-smb",repository_kind="Repository",lease_owned_reason="LeaseClaimed"}',
+                    'values': '3600+0x200',
+                },
+                # Enabled active repo with fresh quick and fresh full
+                {
+                    'series': 'kopiur_repository_maintenance_configured{kind="Repository",namespace="media",name="audiobookshelf-r2"}',
+                    'values': '1+0x200',
+                },
+                {
+                    'series': 'kopiur_maintenance_quick_last_run_timestamp_seconds{namespace="observability",exported_namespace="media",name="audiobookshelf-r2",repository="audiobookshelf-r2",repository_kind="Repository",lease_owned_reason="LeaseClaimed"}',
+                    'values': '150000+0x200',
+                },
+                {
+                    'series': 'kopiur_maintenance_full_last_run_timestamp_seconds{namespace="observability",exported_namespace="media",name="audiobookshelf-r2",repository="audiobookshelf-r2",repository_kind="Repository",lease_owned_reason="LeaseClaimed"}',
+                    'values': '100000+0x200',
+                },
+                # Suspended retired repo (homarr) with old timestamps must NOT alert
+                {
+                    'series': 'kopiur_repository_maintenance_configured{kind="Repository",namespace="services",name="homarr-nas-smb"}',
+                    'values': '1+0x200',
+                },
+                {
+                    'series': 'kopiur_maintenance_quick_last_run_timestamp_seconds{namespace="observability",exported_namespace="services",name="homarr-nas-smb",repository="homarr-nas-smb",repository_kind="Repository",lease_owned_reason="RepositorySuspended"}',
+                    'values': '3600+0x200',
+                },
+                {
+                    'series': 'kopiur_maintenance_full_last_run_timestamp_seconds{namespace="observability",exported_namespace="services",name="homarr-nas-smb",repository="homarr-nas-smb",repository_kind="Repository",lease_owned_reason="RepositorySuspended"}',
+                    'values': '3600+0x200',
+                },
+                # Repo with maintenance disabled (configured=0) must NOT alert
+                {
+                    'series': 'kopiur_repository_maintenance_configured{kind="Repository",namespace="arrs",name="bazarr-nas-smb"}',
+                    'values': '0+0x200',
+                },
+                {
+                    'series': 'kopiur_maintenance_quick_last_run_timestamp_seconds{namespace="observability",exported_namespace="arrs",name="bazarr-nas-smb",repository="bazarr-nas-smb",repository_kind="Repository",lease_owned_reason="LeaseClaimed"}',
+                    'values': '3600+0x200',
+                },
+                {
+                    'series': 'kopiur_maintenance_full_last_run_timestamp_seconds{namespace="observability",exported_namespace="arrs",name="bazarr-nas-smb",repository="bazarr-nas-smb",repository_kind="Repository",lease_owned_reason="LeaseClaimed"}',
+                    'values': '3600+0x200',
+                },
+            ],
+            'alert_rule_test': [
+                {
+                    'eval_time': '19h15m',
+                    'alertname': 'KopiurMaintenanceQuickStale',
+                    'exp_alerts': [],
+                },
+                {
+                    'eval_time': '20h',
+                    'alertname': 'KopiurMaintenanceQuickStale',
+                    'exp_alerts': [{
+                        'exp_labels': {
+                            'severity': 'warning',
+                            'namespace': 'arrs',
+                            'repository': 'radarr-nas-smb',
+                        },
+                        'exp_annotations': {
+                            'summary': 'Kopiur quick maintenance is stale for arrs/radarr-nas-smb.',
+                            'description': 'Repository arrs/radarr-nas-smb has maintenance enabled but has not completed quick maintenance in over 18 hours.',
+                        },
+                    }],
+                },
+                {
+                    'eval_time': '37h15m',
+                    'alertname': 'KopiurMaintenanceFullStale',
+                    'exp_alerts': [],
+                },
+                {
+                    'eval_time': '38h',
+                    'alertname': 'KopiurMaintenanceFullStale',
+                    'exp_alerts': [{
+                        'exp_labels': {
+                            'severity': 'warning',
+                            'namespace': 'arrs',
+                            'repository': 'radarr-nas-smb',
+                        },
+                        'exp_annotations': {
+                            'summary': 'Kopiur full maintenance is stale for arrs/radarr-nas-smb.',
+                            'description': 'Repository arrs/radarr-nas-smb has maintenance enabled but has not completed full maintenance in over 36 hours.',
+                        },
+                    }],
+                },
+            ],
+        }]
+        result = self.run_rules_suite(groups, tests, interval='15m')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_cache_volume_saturation_catches_ephemeral_peak_and_ignores_non_kopiur_pvcs(self):
+        self.assertTrue(CUSTOM_RULES.exists(), f'missing {CUSTOM_RULES}')
+        groups = load_yaml(CUSTOM_RULES, expression='.spec.groups')
+        tests = [{
+            'name': 'short-lived ephemeral kopia-cache spike >85% fires while <=85% and non-kopiur cache stay quiet',
+            'interval': '1m',
+            'input_series': [
+                # Short-lived mover ephemeral PVC peaks at 90% for 2m then disappears
+                {
+                    'series': 'kubelet_volume_stats_used_bytes{namespace="arrs",persistentvolumeclaim="radarr-vfy-q-123-abc-kopia-cache",node="k8s-coeus"}',
+                    'values': '_ _ 400 900 900 _ _ _ _ _ _ _ _ _ _',
+                },
+                {
+                    'series': 'kubelet_volume_stats_capacity_bytes{namespace="arrs",persistentvolumeclaim="radarr-vfy-q-123-abc-kopia-cache",node="k8s-coeus"}',
+                    'values': '_ _ 1000 1000 1000 _ _ _ _ _ _ _ _ _ _',
+                },
+                # Boundary: exactly 85% stays quiet
+                {
+                    'series': 'kubelet_volume_stats_used_bytes{namespace="arrs",persistentvolumeclaim="whisparr-primary-456-def-kopia-cache",node="k8s-tethys"}',
+                    'values': '850+0x15',
+                },
+                {
+                    'series': 'kubelet_volume_stats_capacity_bytes{namespace="arrs",persistentvolumeclaim="whisparr-primary-456-def-kopia-cache",node="k8s-tethys"}',
+                    'values': '1000+0x15',
+                },
+                # Unrelated app cache PVC at 95% must not match
+                {
+                    'series': 'kubelet_volume_stats_used_bytes{namespace="arrs",persistentvolumeclaim="seerr-cache",node="k8s-rhea"}',
+                    'values': '950+0x15',
+                },
+                {
+                    'series': 'kubelet_volume_stats_capacity_bytes{namespace="arrs",persistentvolumeclaim="seerr-cache",node="k8s-rhea"}',
+                    'values': '1000+0x15',
+                },
+                # Zero capacity guard
+                {
+                    'series': 'kubelet_volume_stats_used_bytes{namespace="arrs",persistentvolumeclaim="broken-kopia-cache",node="k8s-rhea"}',
+                    'values': '100+0x15',
+                },
+                {
+                    'series': 'kubelet_volume_stats_capacity_bytes{namespace="arrs",persistentvolumeclaim="broken-kopia-cache",node="k8s-rhea"}',
+                    'values': '0+0x15',
+                },
+            ],
+            'alert_rule_test': [
+                {
+                    'eval_time': '7m',
+                    'alertname': 'KopiurCacheVolumeHighUtilization',
+                    'exp_alerts': [],
+                },
+                {
+                    'eval_time': '10m',
+                    'alertname': 'KopiurCacheVolumeHighUtilization',
+                    'exp_alerts': [{
+                        'exp_labels': {
+                            'severity': 'warning',
+                            'namespace': 'arrs',
+                            'persistentvolumeclaim': 'radarr-vfy-q-123-abc-kopia-cache',
+                        },
+                        'exp_annotations': {
+                            'summary': 'Kopiur cache volume arrs/radarr-vfy-q-123-abc-kopia-cache exceeded 85% utilization.',
+                            'description': 'Peak Kopiur mover cache utilization for arrs/radarr-vfy-q-123-abc-kopia-cache reached 90.0% in the last 6 hours. Increase moverDefaults.cache.capacity before Kopia fails with ENOSPC.',
+                        },
+                    }],
+                },
+            ],
+        }]
+        result = self.run_rules_suite(groups, tests, interval='1m')
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
 

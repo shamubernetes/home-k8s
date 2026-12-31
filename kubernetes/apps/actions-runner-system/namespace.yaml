@@ -3,5 +3,10 @@ apiVersion: v1
 kind: Namespace
 metadata:
   name: actions-runner-system
+  labels:
+    # Ephemeral ARC runner pods run privileged docker:dind sidecars.
+    pod-security.kubernetes.io/enforce: privileged
+    pod-security.kubernetes.io/warn: restricted
+    pod-security.kubernetes.io/audit: restricted
   annotations:
     kustomize.toolkit.fluxcd.io/prune: disabled

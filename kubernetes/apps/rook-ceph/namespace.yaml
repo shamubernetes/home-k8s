@@ -3,6 +3,11 @@ apiVersion: v1
 kind: Namespace
 metadata:
   name: rook-ceph
+  labels:
+    # Ceph OSDs, CSI node plugins, and exporters require privileged/hostPath/hostNetwork access.
+    pod-security.kubernetes.io/enforce: privileged
+    pod-security.kubernetes.io/warn: restricted
+    pod-security.kubernetes.io/audit: restricted
   annotations:
     kustomize.toolkit.fluxcd.io/prune: disabled
     volsync.backube/privileged-movers: "true"

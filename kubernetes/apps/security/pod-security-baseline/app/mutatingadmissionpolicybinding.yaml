@@ -1,0 +1,7 @@
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/kubernetes/master/mutatingadmissionpolicybinding-admissionregistration-v1.json
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicyBinding
+metadata:
+  name: pod-security-baseline
+spec:
+  policyName: pod-security-baseline

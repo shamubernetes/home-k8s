@@ -4,3 +4,4 @@ kind: Kustomization
 resources:
 - ./namespace.yaml
 - ./pocket-id/ks.yaml
+- ./pod-security-baseline/ks.yaml

@@ -59,11 +59,6 @@ spec:
             storeRef: {name: op-secret-store, kind: ClusterSecretStore}
             data:
               - {secretKey: url, remoteRef: {key: The Zoo - Gate, property: DATABASE_URL}}
-              - {secretKey: INIT_POSTGRES_HOST, remoteRef: {key: The Zoo - Gate, property: INIT_POSTGRES_HOST}}
-              - {secretKey: INIT_POSTGRES_DBNAME, remoteRef: {key: The Zoo - Gate, property: INIT_POSTGRES_DBNAME}}
-              - {secretKey: INIT_POSTGRES_USER, remoteRef: {key: The Zoo - Gate, property: INIT_POSTGRES_USER}}
-              - {secretKey: INIT_POSTGRES_PASS, remoteRef: {key: The Zoo - Gate, property: INIT_POSTGRES_PASS}}
-              - {secretKey: INIT_POSTGRES_SUPER_PASS, remoteRef: {key: cloudnative-pg, property: POSTGRES_SUPER_PASS}}
           - name: zoo-auth
             targetSecretName: zoo-auth
             managementPolicy: Owner
@@ -79,11 +74,6 @@ spec:
             storeRef: {name: op-secret-store, kind: ClusterSecretStore}
             data:
               - {secretKey: url, remoteRef: {key: The Zoo - Website, property: DATABASE_URL}}
-              - {secretKey: INIT_POSTGRES_HOST, remoteRef: {key: The Zoo - Website, property: INIT_POSTGRES_HOST}}
-              - {secretKey: INIT_POSTGRES_DBNAME, remoteRef: {key: The Zoo - Website, property: INIT_POSTGRES_DBNAME}}
-              - {secretKey: INIT_POSTGRES_USER, remoteRef: {key: The Zoo - Website, property: INIT_POSTGRES_USER}}
-              - {secretKey: INIT_POSTGRES_PASS, remoteRef: {key: The Zoo - Website, property: INIT_POSTGRES_PASS}}
-              - {secretKey: INIT_POSTGRES_SUPER_PASS, remoteRef: {key: cloudnative-pg, property: POSTGRES_SUPER_PASS}}
           - name: cowbell-runtime
             targetSecretName: cowbell-runtime
             managementPolicy: Owner
@@ -104,11 +94,6 @@ spec:
             data:
               - {secretKey: pooled-url, remoteRef: {key: The Zoo - Cowbell, property: DATABASE_URL}}
               - {secretKey: direct-url, remoteRef: {key: The Zoo - Cowbell, property: COWBELL_LISTENER_DATABASE_URL}}
-              - {secretKey: INIT_POSTGRES_HOST, remoteRef: {key: The Zoo - Cowbell, property: INIT_POSTGRES_HOST}}
-              - {secretKey: INIT_POSTGRES_DBNAME, remoteRef: {key: The Zoo - Cowbell, property: INIT_POSTGRES_DBNAME}}
-              - {secretKey: INIT_POSTGRES_USER, remoteRef: {key: The Zoo - Cowbell, property: INIT_POSTGRES_USER}}
-              - {secretKey: INIT_POSTGRES_PASS, remoteRef: {key: The Zoo - Cowbell, property: INIT_POSTGRES_PASS}}
-              - {secretKey: INIT_POSTGRES_SUPER_PASS, remoteRef: {key: cloudnative-pg, property: POSTGRES_SUPER_PASS}}
           - name: shared-rabbitmq
             targetSecretName: shared-rabbitmq
             managementPolicy: Owner
@@ -160,12 +145,6 @@ spec:
               databaseURL: {name: gate-postgres, key: url}
               sessionSecret: {name: gate-auth, key: session-secret}
               oidcSigningKeys: {name: gate-auth, key: oidc-signing-keys-json}
-            databaseInitialization:
-              hostSecretRef: {name: gate-postgres, key: INIT_POSTGRES_HOST}
-              databaseNameSecretRef: {name: gate-postgres, key: INIT_POSTGRES_DBNAME}
-              userSecretRef: {name: gate-postgres, key: INIT_POSTGRES_USER}
-              passwordSecretRef: {name: gate-postgres, key: INIT_POSTGRES_PASS}
-              superuserPasswordSecretRef: {name: gate-postgres, key: INIT_POSTGRES_SUPER_PASS}
           - name: zoo
             replicas: 2
             route:
@@ -179,12 +158,6 @@ spec:
               databaseURL: {name: zoo-postgres, key: url}
               gateClientSecret: {name: zoo-auth, key: client-secret}
               sessionSecret: {name: zoo-auth, key: session-secret}
-            databaseInitialization:
-              hostSecretRef: {name: zoo-postgres, key: INIT_POSTGRES_HOST}
-              databaseNameSecretRef: {name: zoo-postgres, key: INIT_POSTGRES_DBNAME}
-              userSecretRef: {name: zoo-postgres, key: INIT_POSTGRES_USER}
-              passwordSecretRef: {name: zoo-postgres, key: INIT_POSTGRES_PASS}
-              superuserPasswordSecretRef: {name: zoo-postgres, key: INIT_POSTGRES_SUPER_PASS}
           - name: cowbell
             replicas: 2
             route:
@@ -219,11 +192,5 @@ spec:
               s3AccessKeyID: {name: shared-s3, key: access-key-id}
               s3SecretAccessKey: {name: shared-s3, key: secret-access-key}
               grafanaToken: {name: shared-grafana, key: token}
-            databaseInitialization:
-              hostSecretRef: {name: cowbell-postgres, key: INIT_POSTGRES_HOST}
-              databaseNameSecretRef: {name: cowbell-postgres, key: INIT_POSTGRES_DBNAME}
-              userSecretRef: {name: cowbell-postgres, key: INIT_POSTGRES_USER}
-              passwordSecretRef: {name: cowbell-postgres, key: INIT_POSTGRES_PASS}
-              superuserPasswordSecretRef: {name: cowbell-postgres, key: INIT_POSTGRES_SUPER_PASS}
     accessPolicy: {enabled: false}
     controlAPI: {enabled: false}

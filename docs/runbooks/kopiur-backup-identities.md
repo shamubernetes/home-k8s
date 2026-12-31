@@ -2,7 +2,7 @@
 
 K8S-92 separates backup-role provisioning from application capture rollout. This prerequisite creates five read-only roles across six databases. It does not deploy capture policies, change application credentials, retire incumbent backups, or certify full application recovery.
 
-The Flux Kustomization `kopiur-backup-identities` in `arrs` waits for the five application Kustomizations and the External Secrets store. Each bounded Job uses its existing application Secret for database administration and ownership, and a separate ExternalSecret for only the approved backup username/password from the service's `kopiur-*` 1Password item. No admin credential is mounted into a backup mover.
+The Flux Kustomization `kopiur-backup-identities` in `database` waits for `cloudnative-pg-cluster`, the five application Kustomizations, and the External Secrets store. Each bounded Job runs in `database` using `cloudnative-pg-secret` for database administration, the CNPG role Secret for ownership verification, and a separate ExternalSecret for only the approved backup username/password from the service's `kopiur-*` 1Password item. No admin credential exists outside `database` or is mounted into a backup mover.
 
 | Service | Role | Allowed databases |
 | --- | --- | --- |

@@ -17,18 +17,6 @@ spec:
         runAsUser: 1000
         runAsGroup: 1000
         seccompProfile: {type: RuntimeDefault}
-      initContainers:
-      - name: init-db
-        image: ghcr.io/home-operations/postgres-init:17.6.0@sha256:86a1992d46273c58fd4ad95b626081dfaabfe16bd56944675169e406d1a660dd
-        envFrom:
-        - secretRef:
-            name: apollo-db-init-secret
-        securityContext: &securityContext
-          allowPrivilegeEscalation: false
-          capabilities: {drop: ["ALL"]}
-        resources: &resources
-          requests: {cpu: 10m, memory: 32Mi}
-          limits: {memory: 128Mi}
       containers:
       - name: init-schema
         image: docker.io/library/postgres:17.12-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
@@ -53,8 +41,12 @@ spec:
         - name: PGPASSWORD
           valueFrom:
             secretKeyRef: {name: apollo-db-init-secret, key: INIT_POSTGRES_PASS}
-        securityContext: *securityContext
-        resources: *resources
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities: {drop: ["ALL"]}
+        resources:
+          requests: {cpu: 10m, memory: 32Mi}
+          limits: {memory: 128Mi}
         volumeMounts:
         - name: schema
           mountPath: /schema

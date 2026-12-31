@@ -63,29 +63,6 @@ spec:
           annotations:
             reloader.stakater.com/auto: "true"
         spec:
-          initContainers:
-          - name: init-db
-            image: ghcr.io/home-operations/postgres-init:17.6.0@sha256:86a1992d46273c58fd4ad95b626081dfaabfe16bd56944675169e406d1a660dd
-            envFrom:
-            - secretRef:
-                name: grafana-db-init-secret
-            resources:
-              requests:
-                cpu: 10m
-                memory: 32Mi
-              limits:
-                memory: 128Mi
-            securityContext:
-              allowPrivilegeEscalation: false
-              capabilities:
-                drop:
-                - ALL
-              readOnlyRootFilesystem: true
-              runAsNonRoot: true
-              runAsUser: 65534
-              runAsGroup: 65534
-              seccompProfile:
-                type: RuntimeDefault
           containers:
           - name: grafana
             envFrom:

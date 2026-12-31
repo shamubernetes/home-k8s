@@ -110,7 +110,6 @@ class HomeAssistantRenovateGuardTest(unittest.TestCase):
         self.assertEqual(len(matching), 1, "expected exactly one HA core guard")
         blocked = set(matching[0].get("matchPackageNames", []))
         for package in {
-            "ghcr.io/home-operations/postgres-init",
             "ghcr.io/coder/code-server",
         }:
             self.assertNotIn(package, blocked)

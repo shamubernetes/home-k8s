@@ -107,19 +107,6 @@ spec:
                 memory: 128Mi
               limits:
                 memory: 512Mi
-          init-db:
-            image:
-              repository: ghcr.io/home-operations/postgres-init
-              tag: 17.6.0@sha256:86a1992d46273c58fd4ad95b626081dfaabfe16bd56944675169e406d1a660dd
-            envFrom:
-            - secretRef:
-                name: home-assistant-db-init-secret
-            resources:
-              requests:
-                cpu: 100m
-                memory: 128Mi
-              limits:
-                memory: 128Mi
           # Recovery bootstrap only; existing HACS is preserved and upgraded in Home Assistant.
           bootstrap-hacs:
             enabled: true

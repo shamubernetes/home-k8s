@@ -23,6 +23,9 @@ spec:
     - podSelector:
         matchLabels:
           app: barman-cloud
+    - podSelector:
+        matchLabels:
+          k8s92.phase: backup-identities
     - namespaceSelector:
         matchLabels:
           kubernetes.io/metadata.name: arrs

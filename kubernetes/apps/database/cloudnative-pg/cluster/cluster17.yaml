@@ -24,6 +24,10 @@ spec:
     name: cloudnative-pg-secret
   enableSuperuserAccess: true
   postgresql:
+    synchronous:
+      method: any
+      number: 1
+      dataDurability: preferred
     parameters:
       checkpoint_timeout: 15min
       huge_pages: "off"

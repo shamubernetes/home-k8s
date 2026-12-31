@@ -28,6 +28,10 @@ spec:
     name: cloudnative-pg-secret
   enableSuperuserAccess: true
   postgresql:
+    synchronous:
+      method: any
+      number: 1
+      dataDurability: preferred
     extensions:
     - name: timescaledb
       image:

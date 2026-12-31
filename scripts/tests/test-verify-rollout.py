@@ -1254,7 +1254,7 @@ raise SystemExit(2)
                 )
                 self.assertNotEqual(result.returncode, 0, result.stdout)
                 self.assertIn("timed out", result.stderr)
-                self.assertIn("job:tools/init-db", result.stderr)
+                self.assertIn("waiting at job:tools/init-db", result.stderr)
                 self.assertIn(expected_detail, result.stderr)
                 self.assertTrue(any("events" in call for call in calls))
 

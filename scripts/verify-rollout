@@ -1471,6 +1471,9 @@ def main(argv: list[str] | None = None) -> int:
             print(f"verify-rollout: {exc}", file=sys.stderr)
             return 1
         except RolloutCheckPending as pending:
+            # kubectl prefixes errors with a time and PID, so compare without digits.
+            if re.sub(r"\d+", "", f"{pending.stage} {pending.detail}") != re.sub(r"\d+", "", f"{last_stage} {last_detail}"):
+                print(f"verify-rollout: waiting at {pending.stage}: {pending.detail}", file=sys.stderr, flush=True)
             last_stage = pending.stage
             last_detail = pending.detail
             if time.monotonic() >= deadline:

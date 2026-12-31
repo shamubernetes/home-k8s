@@ -9,11 +9,13 @@ in `home-k8s`. Every agent handling a ticket here must read this alongside
 
 - Verify the repository root (`git rev-parse --show-toplevel`), branch status,
   and active Kubernetes context before running any live cluster command.
-- Do not assume `./kubernetes/kubeconfig` or `./.env.local` exists in a fresh
-  worktree. Select one explicit readable kubeconfig file via
-  `MAINTENANCE_KUBECONFIG` (or single-file `KUBECONFIG` / `$HOME/.kube/config`),
-  never a colon-separated path list, and confirm the API server matches the
-  cluster VIP (`10.100.47.10`).
+- In a linked worktree, Mise points `KUBECONFIG`, `TALOSCONFIG` and
+  `SOPS_AGE_KEY_FILE` at the main checkout's files and keeps any value you set
+  yourself. Use a single kubeconfig file, never a colon-separated path list,
+  and confirm the API server matches the cluster VIP (`10.100.47.10`). Do not
+  assume `./.env.local` exists in a fresh worktree.
+- Bound any command that could wait forever: `timeout 300 <command>`. A test
+  container, a server or a tool that reads stdin blocks the whole run without it.
 - Work in an isolated branch or worktree. Never reset, discard, or merge into
   another operator's checkout or claim/end another session's maintenance window.
 - Never print kubeconfig contents, tokens, decrypted SOPS manifests, raw Secret

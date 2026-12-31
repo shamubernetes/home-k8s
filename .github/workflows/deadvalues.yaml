@@ -1,0 +1,68 @@
+# yaml-language-server: $schema=https://json.schemastore.org/github-workflow.json
+name: "Meta - Deadvalues"
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: ["main"]
+    paths:
+    - "kubernetes/**"
+    - ".deadvalues.yaml"
+    - ".github/workflows/deadvalues.yaml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: "deadvalues-${{ github.event.pull_request.number || github.ref }}"
+  cancel-in-progress: true
+
+jobs:
+  deadvalues:
+    name: Deadvalues
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+    - name: Checkout
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        fetch-depth: 0
+        persist-credentials: false
+
+    - name: Setup Helm for private OCI registry auth
+      if: ${{ github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository }}
+      uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
+      with:
+        install_args: helm
+        cache: true
+        fetch_from_github: false
+
+    - name: Log in to GHCR for private chart validation
+      if: ${{ github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository }}
+      uses: ./.github/actions/helm-ghcr-login
+      with:
+        username: ${{ vars.GHCR_READ_USERNAME }}
+        token: ${{ secrets.GHCR_READ_TOKEN }}
+
+    - name: Cache deadvalues charts
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/deadvalues
+        key: deadvalues-charts-${{ hashFiles('kubernetes/apps/**/helmrelease.yaml', 'kubernetes/apps/**/ocirepository.yaml') }}
+        restore-keys: deadvalues-charts-
+
+    - name: Run deadvalues
+      uses: guarnz/deadvalues@6ed0a88f1513ea7c3c93b3bb9a4b4fc71b951b25 # v0.1.9
+      with:
+        path: kubernetes/apps
+        # renovate: datasource=github-releases depName=guarnz/deadvalues
+        version: v0.1.9
+        fail-on-diff: breaking
+        fail-on-scan: none
+        # iot/zoo-fleet pins its OCIRepository by digest only without a tag;
+        # deadvalues requires a tag or semver range to pull OCI charts.
+        skip: iot/zoo-fleet
+        comment: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}

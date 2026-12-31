@@ -11,7 +11,14 @@ spec:
   values:
     controllers:
       kanvil:
-        replicas: 1
+        # Both copies share PostgreSQL, S3 and RabbitMQ. An update starts the new copy before it stops an old one.
+        replicas: 2
+        strategy: RollingUpdate
+        rollingUpdate:
+          maxSurge: 1
+          maxUnavailable: 0
+        podDisruptionBudget:
+          minAvailable: 1
         annotations:
           reloader.stakater.com/auto: "true"
         containers:
@@ -19,6 +26,11 @@ spec:
             image:
               repository: ghcr.io/maudecode/kanvil
               tag: experimental@sha256:52cd7f717605d65eda35f06f9c5d0dd388f120fcbc15478ca888fb9a8210cad5
+            # Kanvil closes its database pools on SIGTERM, so wait until Envoy has stopped sending requests here.
+            lifecycle:
+              preStop:
+                sleep:
+                  seconds: 10
             envFrom:
             - secretRef:
                 name: kanvil-secret

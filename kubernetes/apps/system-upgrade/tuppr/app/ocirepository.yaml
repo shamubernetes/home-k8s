@@ -13,3 +13,8 @@ spec:
     tag: 0.5.18
     digest: sha256:c91e9e2db3631bb853aad2ec13b48c918b4c71203e7aa9e547510627d0f97b25
   url: oci://ghcr.io/home-operations/charts/tuppr
+  verify:
+    provider: cosign
+    matchOIDCIdentity:
+    - issuer: ^https://token\.actions\.githubusercontent\.com$
+      subject: ^https://github\.com/home-operations/tuppr/\.github/workflows/release\.yaml@refs/tags/v?[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$

@@ -1,0 +1,19 @@
+# yaml-language-server: $schema=https://json.schemastore.org/kustomization
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ./talos-serviceaccount.yaml
+  - ./pvc.yaml
+  - ./cronjob.yaml
+  - ./networkpolicy.yaml
+  - ./prometheusrule.yaml
+components:
+  - ../../../../components/kopiur-secrets
+  - ../../../../components/kopiur-secrets-legacy-shared
+  - ../../../../components/kopiur-repositories
+  - ../../../../components/kopiur-repositories-legacy-shared
+  - ../../../../components/kopiur-repositories-prepared
+  - ../../../../components/kopiur-policy-base
+patches:
+  - path: ./kopiur-repositories-patch.yaml
+  - path: ./kopiur-policy.yaml

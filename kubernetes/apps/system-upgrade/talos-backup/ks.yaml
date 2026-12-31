@@ -1,0 +1,60 @@
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/kustomize.toolkit.fluxcd.io/kustomization_v1.json
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: &app talos-backup
+  namespace: "${KS_NAMESPACE}"
+spec:
+  targetNamespace: &namespace system-upgrade
+  commonMetadata:
+    labels:
+      app.kubernetes.io/name: *app
+  dependsOn:
+    - name: external-secrets-secret-store
+    - name: kopiur
+    - name: rook-ceph-cluster
+    - name: snapshot-controller
+  path: ./kubernetes/apps/system-upgrade/talos-backup/app
+  prune: true
+  sourceRef:
+    kind: ExternalArtifact
+    name: system-upgrade-talos-backup
+  wait: false
+  # SnapshotReplication readiness is monitored separately because schedule-only
+  # updates can leave observedGeneration stale on otherwise healthy resources.
+  healthChecks:
+    - apiVersion: v1
+      kind: PersistentVolumeClaim
+      name: talos-backup
+      namespace: system-upgrade
+    - apiVersion: external-secrets.io/v1
+      kind: ExternalSecret
+      name: talos-backup-kopiur-nas
+      namespace: system-upgrade
+    - apiVersion: external-secrets.io/v1
+      kind: ExternalSecret
+      name: talos-backup-kopiur-r2
+      namespace: system-upgrade
+    - apiVersion: kopiur.home-operations.com/v1alpha1
+      kind: Repository
+      name: talos-backup-nas-smb
+      namespace: system-upgrade
+    - apiVersion: kopiur.home-operations.com/v1alpha1
+      kind: Repository
+      name: talos-backup-r2
+      namespace: system-upgrade
+    - apiVersion: kopiur.home-operations.com/v1alpha1
+      kind: SnapshotPolicy
+      name: talos-backup
+      namespace: system-upgrade
+    - apiVersion: kopiur.home-operations.com/v1alpha1
+      kind: SnapshotSchedule
+      name: talos-backup-daily
+      namespace: system-upgrade
+  interval: "${KS_INTERVAL}"
+  retryInterval: "${KS_RETRY_INTERVAL}"
+  timeout: "${KS_TIMEOUT}"
+  postBuild:
+    substitute:
+      APP: *app
+      NAMESPACE: *namespace

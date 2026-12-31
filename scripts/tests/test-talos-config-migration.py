@@ -735,6 +735,19 @@ class RepositoryRenderTests(unittest.TestCase):
                 # KmsgLogConfig.extraTags was added in Talos v1.15; v1.14.9 nodes reject unknown keys.
                 self.assertNotIn("extraTags", kmsg)
 
+    def test_control_planes_allow_etcd_backup_role_for_system_upgrade_only(self):
+        for cp_node in ("k8s-oceanus", "k8s-tethys", "k8s-coeus"):
+            with self.subTest(controlplane=cp_node):
+                api_access = self.machine(cp_node)["features"]["kubernetesTalosAPIAccess"]
+                self.assertEqual(
+                    api_access,
+                    {
+                        "enabled": True,
+                        "allowedRoles": ["os:admin", "os:operator", "os:etcd:backup"],
+                        "allowedKubernetesNamespaces": ["system-upgrade"],
+                    },
+                )
+
     def test_unknown_cluster_key_fails_before_rendering(self):
         cluster_file = self.talos_dir / "cluster.yaml"
         original = cluster_file.read_text(encoding="utf-8")

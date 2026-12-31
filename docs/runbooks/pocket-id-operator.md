@@ -4,9 +4,8 @@
 
 ## Architecture
 
-- **Operator release (`pocket-id-operator`)**: Deploys `ghcr.io/aclerici38/pocket-id-operator` with `workloads.enabled: false` (it does not deploy or own the Pocket ID pod/PVC), `createSecrets: true`, and `autoGenerateLogos: false` so adopting existing clients preserves uploaded logos.
-- **External instance (`pocket-id-operator-config`)**: Declares `PocketIDInstance/pocket-id` pointing `spec.external.url` at `https://sso.${HOME_DOMAIN}` (issuer/endpoints) and `spec.external.apiUrl` at `http://pocket-id.security.svc.cluster.local:1411` using `STATIC_API_KEY` from `pocket-id-secret`.
-- **Network policy**: `kubernetes/apps/security/pocket-id/app/networkpolicy.yaml` permits in-namespace ingress on TCP `1411` from `pocket-id-operator` (`app.kubernetes.io/name: pocket-id-operator`, `control-plane: controller-manager`).
+- **Operator release (`pocket-id-operator`)**: Deploys `ghcr.io/aclerici38/pocket-id-operator` `v0.16.2` (digest-pinned in chart `0.16.2`, the latest v2-compatible release for Pocket ID `v2.19.3`) with `instance.enabled: false` and `autoGenerateLogos: false` so adopting existing clients preserves uploaded logos. Renovate pins `pocket-id-operator` to `<1.0.0` until `security/pocket-id` upgrades to Pocket ID v3 (at which point `pocket-id-operator` v1.x can be adopted with `workloads.enabled: false` and in-cluster `external.apiUrl`).
+- **External instance (`pocket-id-operator-config`)**: Declares `PocketIDInstance/pocket-id` pointing `spec.external.url` at `https://sso.${HOME_DOMAIN}` (which resolves to `${IPAM_IP_ENVOY_INTERNAL}` in-cluster) using `STATIC_API_KEY` from `pocket-id-secret`.
 
 ## Declaring a New Internal OIDC Client
 

@@ -12,41 +12,16 @@ spec:
   upgrade:
     crds: CreateReplace
   values:
-    workloads:
+    # Managed externally by the pocket-id-operator-config Kustomization.
+    instance:
       enabled: false
-    createSecrets: true
     operator:
-      replicas: 1
-      leaderElection: true
       autoGenerateLogos: false
       timezone: "${TIMEZONE}"
-      image:
-        repository: ghcr.io/aclerici38/pocket-id-operator
-        tag: v1.4.0@sha256:aa93b5245c88bd3a86f1ed120697108ca10129af3caa316095cbb162e057e59b
-        pullPolicy: IfNotPresent
       podSecurityContext:
-        runAsNonRoot: true
         runAsUser: 65532
         runAsGroup: 65532
-        seccompProfile:
-          type: RuntimeDefault
-      securityContext:
-        allowPrivilegeEscalation: false
-        capabilities:
-          drop:
-          - ALL
-        readOnlyRootFilesystem: true
-      resources:
-        requests:
-          cpu: 10m
-          memory: 64Mi
-        limits:
-          memory: 128Mi
     metrics:
       enabled: true
       serviceMonitor:
         enabled: true
-      prometheusRule:
-        enabled: true
-      dashboard:
-        enabled: false

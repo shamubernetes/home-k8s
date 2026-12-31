@@ -5,7 +5,6 @@ metadata:
 spec:
   external:
     url: "https://sso.${HOME_DOMAIN}"
-    apiUrl: "http://pocket-id.security.svc.cluster.local:1411"
     apiKeySecretRef:
       name: pocket-id-secret
       key: STATIC_API_KEY

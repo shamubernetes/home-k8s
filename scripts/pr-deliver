@@ -792,19 +792,26 @@ def main(argv: list[str] | None = None) -> int:
             waited = False
             last_wait_note: str | None = None
 
-            def wait_or_timeout(note: str, timeout_detail: str) -> int | None:
-                nonlocal last_wait_note
-                if note != last_wait_note:
-                    print(f"pr-deliver: {note}", flush=True)
-                    last_wait_note = note
-                remaining = queue_deadline - time.monotonic()
-                if remaining <= 0:
+            def check_queue_deadline(timeout_detail: str) -> int | None:
+                if time.monotonic() >= queue_deadline:
                     print(
                         f"pr-deliver: timed out after {args.queue_timeout}s {timeout_detail}; nothing merged",
                         file=sys.stderr,
                     )
                     return QUEUE_TIMED_OUT
-                time.sleep(min(args.interval, max(0.05, remaining)))
+                return None
+
+            def wait_or_timeout(note: str, timeout_detail: str) -> int | None:
+                nonlocal last_wait_note
+                if note != last_wait_note:
+                    print(f"pr-deliver: {note}", flush=True)
+                    last_wait_note = note
+                timed_out = check_queue_deadline(timeout_detail)
+                if timed_out is not None:
+                    return timed_out
+                remaining = queue_deadline - time.monotonic()
+                if remaining > 0:
+                    time.sleep(min(args.interval, remaining))
                 return None
 
             with DeliveryQueueEntry(
@@ -830,6 +837,11 @@ def main(argv: list[str] | None = None) -> int:
                         continue
 
                     if waited:
+                        timed_out = check_queue_deadline(
+                            f"waiting in delivery queue for PR #{pr_number}"
+                        )
+                        if timed_out is not None:
+                            return timed_out
                         recheck = recheck_pr_after_wait(gh, pr_ref, repo, after)
                         if recheck == "unknown":
                             timed_out = wait_or_timeout(
@@ -839,6 +851,11 @@ def main(argv: list[str] | None = None) -> int:
                             if timed_out is not None:
                                 return timed_out
                             continue
+                        timed_out = check_queue_deadline(
+                            f"rechecking PR #{pr_number} after queue wait"
+                        )
+                        if timed_out is not None:
+                            return timed_out
 
                     try:
                         window = begin_maintenance(

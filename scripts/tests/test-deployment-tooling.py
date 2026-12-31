@@ -1408,6 +1408,10 @@ if args[:2] == ['pr', 'view']:
         }}))
         raise SystemExit(0)
     if 'state,headRefOid,mergeable,mergeStateStatus,isDraft' in args:
+        delay = float(entry.get('recheckDelay', 0))
+        if delay > 0:
+            import time
+            time.sleep(delay)
         seq = entry.get('recheckSequence')
         if seq:
             counter_path = Path({str(temp)!r}) / f'recheck-{{pr_num}}.count'
@@ -2059,7 +2063,13 @@ if release:
                         "head": "1" * 40,
                         "mergeSha": "a" * 40,
                         "files": ["kubernetes/apps/observability/kuberhealthy/app/helmrelease.yaml"],
-                    }
+                    },
+                    "852": {
+                        "head": "2" * 40,
+                        "mergeSha": "b" * 40,
+                        "files": ["kubernetes/apps/observability/kuberhealthy/app/helmrelease.yaml"],
+                        "recheckDelay": 1.2,
+                    },
                 }
                 gh, verify = self._make_queue_gh_and_verify(temp, pr_configs, merge_log)
                 base_env = clean_subprocess_env(
@@ -2100,6 +2110,45 @@ if release:
                 )
                 self.assertEqual(timed_out.returncode, 4, timed_out.stderr)
                 self.assertIn("timed out", timed_out.stderr)
+                self.assertFalse(merge_log.exists())
+                self.assertEqual(am.posts, [])
+
+                # If the blocker clears just before a slow recheck runs past --queue-timeout,
+                # pr-deliver still exits 4 without opening a maintenance window or merging.
+                slow_proc = subprocess.Popen(
+                    [
+                        str(self.repo / "scripts/pr-deliver"),
+                        "852",
+                        "--merge",
+                        "--interval",
+                        "1",
+                        "--queue-timeout",
+                        "2",
+                        "--maintenance-state-file",
+                        str(temp / "pr-852-slow-recheck.json"),
+                    ],
+                    cwd=self.repo,
+                    env=base_env,
+                    text=True,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                )
+                try:
+                    assert slow_proc.stdout is not None
+                    seen_wait = False
+                    for line in slow_proc.stdout:
+                        if "waiting for conflicting window" in line:
+                            seen_wait = True
+                            break
+                    self.assertTrue(seen_wait, "PR 852 never entered conflict wait")
+                    am.silences[other]["status"]["state"] = "expired"
+                    slow_out, slow_err = slow_proc.communicate(timeout=15)
+                finally:
+                    if slow_proc.poll() is None:
+                        slow_proc.kill()
+                        slow_proc.communicate(timeout=5)
+                self.assertEqual(slow_proc.returncode, 4, f"stdout:\n{slow_out}\nstderr:\n{slow_err}")
+                self.assertIn("timed out", slow_err)
                 self.assertFalse(merge_log.exists())
                 self.assertEqual(am.posts, [])
 

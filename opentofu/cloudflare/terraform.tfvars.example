@@ -1,0 +1,13 @@
+# Copy to terraform.tfvars (gitignored) and replace with real domains/zone IDs.
+# Never commit private domains or secrets.
+zones = {
+  home = {
+    domain                         = "example.com"
+    enable_dnssec                  = true
+    enable_rate_limit              = true
+    blocked_countries              = []
+    rate_limit_requests_per_period = 100
+    rate_limit_period              = 10
+    rate_limit_mitigation_timeout  = 10
+  }
+}

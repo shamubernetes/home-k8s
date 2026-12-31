@@ -1,0 +1,17 @@
+# Copy relevant blocks to imports.tf (or run `tofu import`) BEFORE the first apply
+# so existing live Cloudflare DNSSEC, settings, and rulesets are adopted instead of overwritten.
+#
+# import {
+#   to = cloudflare_zone_dnssec.this["home"]
+#   id = "<zone_id>"
+# }
+#
+# import {
+#   to = cloudflare_ruleset.waf_custom["home"]
+#   id = "zones/<zone_id>/<waf_ruleset_id>"
+# }
+#
+# import {
+#   to = cloudflare_ruleset.rate_limiting["home"]
+#   id = "zones/<zone_id>/<rate_limit_ruleset_id>"
+# }

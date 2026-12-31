@@ -1,0 +1,17 @@
+# Copy relevant blocks to imports.tf (or run `tofu import`) BEFORE the first apply
+# so existing live UniFi BGP config, firewall groups, and rules are adopted instead of duplicated.
+#
+# import {
+#   to = unifi_bgp.cilium[0]
+#   id = "<bgp_config_id>"
+# }
+#
+# import {
+#   to = unifi_firewall_group.mqtt_broker
+#   id = "<firewall_group_id>"
+# }
+#
+# import {
+#   to = unifi_firewall_rule.allow_iot_to_mqtt
+#   id = "<firewall_rule_id>"
+# }

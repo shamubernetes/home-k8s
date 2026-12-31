@@ -13,20 +13,24 @@ from .policy import (
     COMMENT_PREFIX,
     EXCLUDED_ALERTS,
     MANAGED_BY,
-    SCOPE_MARKER,
     VISIBLE_ALERTS,
     VISIBLE_APPLICATIONS,
+    format_silence_comment,
+    is_exclusive_kustomizations,
     matcher_signature,
     nonblocking_alert,
     require_canonical_matchers,
     scope_matchers,
     silence_definition_signature,
+    silence_kustomizations,
     silence_scope,
     validate_begin_inputs,
     validate_recovery,
     validate_scope,
+    windows_compatible,
 )
 from .state import (
+    MaintenanceConflictError,
     MaintenanceError,
     alert_matches_selector,
     clear_state,
@@ -215,7 +219,7 @@ def expire_silence(cluster, silence_id):
 
 def _begin_locked(cluster, lock, reason, duration, allowed_alerts=None, status_api=None,
                   independent_silences=None, recovery_alerts=None, recovery_plan=None,
-                  scope=None, force=False, persist_state=False):
+                  scope=None, force=False, persist_state=False, kustomizations=None):
     lock.assert_healthy()
     if persist_state and (
         load_state(required=False) is not None or os.path.lexists(state_path())
@@ -229,16 +233,21 @@ def _begin_locked(cluster, lock, reason, duration, allowed_alerts=None, status_a
         # A forced window opens alongside any other window and records the overlap.
         concurrent = [{"silenceId": other.get("id", "unknown"), "forced": True} for other in existing]
     else:
-        approved = set(independent_silences or [])
-        if scope:
-            for other in existing:
-                other_scope = silence_scope(other)
-                if other_scope and set(other_scope["namespaces"]).issubset(scope["unrelatedNamespaces"]):
-                    approved.add(other["id"])
-            if any(s["id"] in approved and (not silence_scope(s)
-                   or not set(silence_scope(s)["namespaces"]).issubset(scope["unrelatedNamespaces"]))
-                   for s in existing):
-                raise MaintenanceError("concurrent maintenance has overlapping or unknown scope")
+        explicit_approved = set(independent_silences or [])
+        auto_approved = set()
+        for other in existing:
+            other_id = other.get("id", "unknown")
+            other_kustomizations = silence_kustomizations(other)
+            if windows_compatible(scope, kustomizations, other):
+                auto_approved.add(other_id)
+            elif other_id in explicit_approved:
+                if (
+                    scope
+                    or (kustomizations is not None and other_kustomizations is not None)
+                    or (kustomizations is not None and is_exclusive_kustomizations(kustomizations))
+                ):
+                    raise MaintenanceError("concurrent maintenance has overlapping or unknown scope")
+        approved = auto_approved | explicit_approved
         existing_ids = {silence.get("id", "unknown") for silence in existing}
         if approved - existing_ids:
             raise MaintenanceError("independent silence IDs must identify active maintenance windows")
@@ -251,14 +260,22 @@ def _begin_locked(cluster, lock, reason, duration, allowed_alerts=None, status_a
             if len(definitions) != 1:
                 raise MaintenanceError(f"independent silence {silence_id} differs between members")
             verified = silences[0][1]
-            if scope and (not silence_scope(verified) or not set(silence_scope(verified)["namespaces"]).issubset(scope["unrelatedNamespaces"])):
+            if silence_id in auto_approved and not windows_compatible(scope, kustomizations, verified):
                 raise MaintenanceError("concurrent maintenance scope changed during admission")
+            if silence_id in explicit_approved and silence_id not in auto_approved:
+                verified_kustomizations = silence_kustomizations(verified)
+                if (
+                    scope
+                    or (kustomizations is not None and verified_kustomizations is not None)
+                    or (kustomizations is not None and is_exclusive_kustomizations(kustomizations))
+                ):
+                    raise MaintenanceError("concurrent maintenance scope changed during admission")
             concurrent.append({"silenceId": silence_id,
                                "reason": verified["comment"][len(COMMENT_PREFIX):],
                                "endsAt": verified["endsAt"]})
         if existing_ids - approved:
             ids = ", ".join(sorted(existing_ids - approved))
-            raise MaintenanceError(
+            raise MaintenanceConflictError(
                 f"an owned maintenance silence is already active ({ids}); renew or end it explicitly"
             )
     alerts_snapshot = cluster.all_alerts()
@@ -303,7 +320,7 @@ def _begin_locked(cluster, lock, reason, duration, allowed_alerts=None, status_a
             "startsAt": timestamp(now),
             "endsAt": timestamp(now + duration),
             "createdBy": MANAGED_BY,
-            "comment": COMMENT_PREFIX + reason + (SCOPE_MARKER + json.dumps(scope, sort_keys=True) if scope else ""),
+            "comment": format_silence_comment(reason, scope, kustomizations),
         }
         lock.assert_healthy()
         silence_id = cluster.put_silence(payload)
@@ -324,6 +341,7 @@ def _begin_locked(cluster, lock, reason, duration, allowed_alerts=None, status_a
             "recoveryPlan": recovery_plan,
             "independentMaintenance": concurrent,
             "maintenanceScope": scope,
+            "kustomizations": kustomizations,
             "forced": force,
             "forcedOverAlerts": blockers if force else [],
         }
@@ -340,6 +358,7 @@ def _begin_locked(cluster, lock, reason, duration, allowed_alerts=None, status_a
                     "recoveryPlan": recovery_plan,
                     "independentMaintenance": result["independentMaintenance"],
                     "maintenanceScope": result["maintenanceScope"],
+                    "kustomizations": result["kustomizations"],
                     "forced": result["forced"],
                 },
                 exclusive=True,
@@ -374,10 +393,10 @@ def _begin_locked(cluster, lock, reason, duration, allowed_alerts=None, status_a
 
 
 def begin(cluster, reason, duration, allowed_alerts=None, independent_silences=None,
-          recovery_alerts=None, recovery_plan=None, scope=None, force=False):
-    scope, recovery_alerts = validate_begin_inputs(
+          recovery_alerts=None, recovery_plan=None, scope=None, force=False, kustomizations=None):
+    scope, recovery_alerts, kustomizations = validate_begin_inputs(
         reason, duration, allowed_alerts, independent_silences,
-        recovery_alerts, recovery_plan, scope, force,
+        recovery_alerts, recovery_plan, scope, force, kustomizations=kustomizations,
     )
     with begin_lock() as lock:
         return _begin_locked(
@@ -392,15 +411,16 @@ def begin(cluster, reason, duration, allowed_alerts=None, independent_silences=N
             scope=scope,
             force=force,
             persist_state=False,
+            kustomizations=kustomizations,
         )
 
 
 def coordinated_begin(cluster, reason, duration, allowed_alerts=None, status_api=None,
                       independent_silences=None, recovery_alerts=None, recovery_plan=None, scope=None,
-                      force=False):
-    scope, recovery_alerts = validate_begin_inputs(
+                      force=False, kustomizations=None):
+    scope, recovery_alerts, kustomizations = validate_begin_inputs(
         reason, duration, allowed_alerts, independent_silences,
-        recovery_alerts, recovery_plan, scope, force,
+        recovery_alerts, recovery_plan, scope, force, kustomizations=kustomizations,
     )
     with begin_lock() as lock:
         return _begin_locked(
@@ -416,6 +436,7 @@ def coordinated_begin(cluster, reason, duration, allowed_alerts=None, status_api
             scope=scope,
             force=force,
             persist_state=True,
+            kustomizations=kustomizations,
         )
 
 
@@ -671,6 +692,7 @@ def status(cluster, silence_id):
         "startsAt": silence.get("startsAt"),
         "endsAt": silence.get("endsAt"),
         "reason": silence["comment"][len(COMMENT_PREFIX) :],
+        "kustomizations": silence_kustomizations(silence),
         "matchers": silence.get("matchers", []),
     }
 

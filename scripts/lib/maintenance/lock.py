@@ -11,7 +11,13 @@ import time
 import uuid
 
 from .alertmanager import run_kubectl
-from .state import MaintenanceError, lease_timestamp, parse_timestamp, utc_now
+from .state import (
+    MaintenanceConflictError,
+    MaintenanceError,
+    lease_timestamp,
+    parse_timestamp,
+    utc_now,
+)
 
 LEASE_NAME = "cluster-maintenance-begin-lock"
 LEASE_DURATION_SECONDS = 120
@@ -100,6 +106,7 @@ class KubernetesBeginLock:
 
     def __enter__(self):
         deadline = time.monotonic() + 15
+        last_holder = None
         while time.monotonic() < deadline:
             current = self.get()
             if current.returncode != 0:
@@ -129,9 +136,12 @@ class KubernetesBeginLock:
             duration = int(spec.get("leaseDurationSeconds") or LEASE_DURATION_SECONDS)
             active = renew_time and parse_timestamp(renew_time) + dt.timedelta(seconds=duration) > utc_now()
             if active:
-                raise MaintenanceError(
-                    f"another cluster-maintenance begin operation holds the Lease ({spec.get('holderIdentity')})"
-                )
+                last_holder = spec.get("holderIdentity")
+                remaining = deadline - time.monotonic()
+                if remaining > 0:
+                    time.sleep(min(0.5, remaining))
+                continue
+            last_holder = None
             replaced = run_kubectl(
                 ["replace", "-f", "-"],
                 json.dumps(self.manifest(lease.get("metadata", {}).get("resourceVersion"))),
@@ -144,6 +154,10 @@ class KubernetesBeginLock:
                 raise MaintenanceError(
                     f"could not acquire maintenance Lease: {replaced.stderr.strip()}"
                 )
+        if last_holder:
+            raise MaintenanceConflictError(
+                f"another cluster-maintenance begin operation holds the Lease ({last_holder})"
+            )
         raise MaintenanceError("timed out acquiring the cluster-maintenance begin Lease")
 
     def __exit__(self, exc_type, exc, traceback):

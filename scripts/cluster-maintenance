@@ -15,10 +15,13 @@ from scripts.lib.maintenance import (
     AlertmanagerCluster,
     AlertmanagerNotFoundError,
     COMMENT_PREFIX,
+    CONFLICT_EXIT_CODE,
     DEFAULT_DURATION,
     EXCLUDED_ALERTS,
+    EXCLUSIVE_KUSTOMIZATIONS,
     FileBeginLock,
     JOB_ALERTS,
+    KUSTOMIZATIONS_MARKER,
     KubernetesBeginLock,
     LEASE_DURATION_SECONDS,
     LEASE_NAME,
@@ -26,6 +29,7 @@ from scripts.lib.maintenance import (
     MAINTENANCE_MATCHERS,
     MANAGED_BY,
     MAX_DURATION,
+    MaintenanceConflictError,
     MaintenanceError,
     PortForward,
     RECOVERY_MAX_DURATION,
@@ -51,9 +55,12 @@ from scripts.lib.maintenance import (
     discover_alertmanager_pods,
     end,
     expire_silence,
+    format_silence_comment,
     has_identifying_alert_scope,
+    is_exclusive_kustomizations,
     kopiur_job,
     kubectl_base,
+    kustomizations_conflict,
     lease_timestamp,
     load_scope_file,
     load_state,
@@ -72,6 +79,7 @@ from scripts.lib.maintenance import (
     run_kubectl,
     scope_matchers,
     silence_definition_signature,
+    silence_kustomizations,
     silence_scope,
     state_path,
     status,
@@ -80,10 +88,12 @@ from scripts.lib.maintenance import (
     unsilenced_blockers,
     utc_now,
     validate_begin_inputs,
+    validate_kustomizations,
     validate_persisted_alert_selectors,
     validate_recovery,
     validate_scope,
     verify_coverage,
+    windows_compatible,
     write_state,
 )
 
@@ -92,10 +102,13 @@ __all__ = [
     "AlertmanagerCluster",
     "AlertmanagerNotFoundError",
     "COMMENT_PREFIX",
+    "CONFLICT_EXIT_CODE",
     "DEFAULT_DURATION",
     "EXCLUDED_ALERTS",
+    "EXCLUSIVE_KUSTOMIZATIONS",
     "FileBeginLock",
     "JOB_ALERTS",
+    "KUSTOMIZATIONS_MARKER",
     "KubernetesBeginLock",
     "LEASE_DURATION_SECONDS",
     "LEASE_NAME",
@@ -103,6 +116,7 @@ __all__ = [
     "MAINTENANCE_MATCHERS",
     "MANAGED_BY",
     "MAX_DURATION",
+    "MaintenanceConflictError",
     "MaintenanceError",
     "PortForward",
     "RECOVERY_MAX_DURATION",
@@ -130,9 +144,12 @@ __all__ = [
     "discover_alertmanager_pods",
     "end",
     "expire_silence",
+    "format_silence_comment",
     "has_identifying_alert_scope",
+    "is_exclusive_kustomizations",
     "kopiur_job",
     "kubectl_base",
+    "kustomizations_conflict",
     "lease_timestamp",
     "load_scope_file",
     "load_state",
@@ -152,6 +169,7 @@ __all__ = [
     "run_kubectl",
     "scope_matchers",
     "silence_definition_signature",
+    "silence_kustomizations",
     "silence_scope",
     "state_path",
     "status",
@@ -160,10 +178,12 @@ __all__ = [
     "unsilenced_blockers",
     "utc_now",
     "validate_begin_inputs",
+    "validate_kustomizations",
     "validate_persisted_alert_selectors",
     "validate_recovery",
     "validate_scope",
     "verify_coverage",
+    "windows_compatible",
     "write_state",
 ]
 
@@ -183,6 +203,17 @@ def build_parser():
         "--scope-file",
         type=Path,
         help="JSON namespace dependency scope; omit for cluster-wide work",
+    )
+    begin_parser.add_argument(
+        "--kustomization",
+        action="append",
+        default=[],
+        dest="kustomizations",
+        metavar="NAME",
+        help=(
+            "Flux Kustomization targeted by this maintenance window; repeatable. "
+            "Non-exclusive windows with disjoint Kustomizations may run concurrently."
+        ),
     )
     begin_parser.add_argument(
         "--public-status",
@@ -279,6 +310,7 @@ def main():
                     args.recovery_plan,
                     scope,
                     args.force,
+                    kustomizations=args.kustomizations or None,
                 )
             elif args.command == "renew":
                 result = coordinated_renew(cluster, args.id, args.duration)
@@ -290,6 +322,9 @@ def main():
                 result = probe(cluster)
             else:
                 result = status(cluster, args.id)
+    except MaintenanceConflictError as exc:
+        print(f"cluster-maintenance: {exc}", file=sys.stderr)
+        return CONFLICT_EXIT_CODE
     except MaintenanceError as exc:
         print(f"cluster-maintenance: {exc}", file=sys.stderr)
         return 1

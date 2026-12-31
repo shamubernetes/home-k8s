@@ -5,6 +5,11 @@ import json
 import re
 import urllib.parse
 
+from ..rollout_scope import (
+    EXCLUSIVE_KUSTOMIZATIONS,
+    is_exclusive_kustomizations,
+    kustomizations_conflict,
+)
 from .alertmanager import run_kubectl
 from .state import (
     MaintenanceError,
@@ -32,6 +37,9 @@ MAINTENANCE_MATCHERS = [
     {"name": "application_name", "value": VISIBLE_APPLICATIONS, "isRegex": True, "isEqual": False},
 ]
 SCOPE_MARKER = "\nmaintenance-scope: "
+KUSTOMIZATIONS_MARKER = "\nmaintenance-kustomizations: "
+_STRUCTURED_MARKERS = (SCOPE_MARKER, KUSTOMIZATIONS_MARKER)
+_KUSTOMIZATION_NAME_RE = re.compile(r"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?")
 JOB_ALERTS = {"KubeJobFailed", "KubeJobNotCompleted"}
 
 
@@ -82,14 +90,86 @@ def validate_scope(scope):
     return scope
 
 
+def validate_kustomizations(kustomizations, *, allow_duplicates=False):
+    if kustomizations is None:
+        return None
+    if not isinstance(kustomizations, (list, tuple)) or not kustomizations:
+        raise MaintenanceError("invalid maintenance kustomizations")
+    if any(
+        not isinstance(name, str) or not _KUSTOMIZATION_NAME_RE.fullmatch(name)
+        for name in kustomizations
+    ):
+        raise MaintenanceError("invalid maintenance kustomizations")
+    if allow_duplicates:
+        return sorted(set(kustomizations))
+    if len(set(kustomizations)) != len(kustomizations):
+        raise MaintenanceError("invalid maintenance kustomizations")
+    return list(kustomizations)
+
+
+def _marker_payload(comment, marker):
+    if marker not in comment:
+        return None
+    parts = comment.split(marker)
+    if len(parts) != 2:
+        raise MaintenanceError(f"duplicate structured marker {marker.strip()}")
+    first_line, sep, tail = parts[1].partition("\n")
+    if sep and not any(
+        tail.startswith(other.lstrip("\n"))
+        for other in _STRUCTURED_MARKERS
+        if other != marker
+    ):
+        raise MaintenanceError("invalid trailing data after structured maintenance metadata")
+    return first_line
+
+
 def silence_scope(silence):
     comment = silence.get("comment", "")
-    if SCOPE_MARKER not in comment:
+    raw = _marker_payload(comment, SCOPE_MARKER)
+    if raw is None:
         return None
     try:
-        return validate_scope(json.loads(comment.split(SCOPE_MARKER, 1)[1]))
+        return validate_scope(json.loads(raw))
     except (ValueError, TypeError) as exc:
         raise MaintenanceError("invalid structured maintenance scope") from exc
+
+
+def silence_kustomizations(silence):
+    comment = silence.get("comment", "")
+    raw = _marker_payload(comment, KUSTOMIZATIONS_MARKER)
+    if raw is None:
+        return None
+    try:
+        return validate_kustomizations(json.loads(raw))
+    except (ValueError, TypeError) as exc:
+        raise MaintenanceError("invalid structured maintenance kustomizations") from exc
+
+
+def format_silence_comment(reason, scope=None, kustomizations=None):
+    comment = COMMENT_PREFIX + reason
+    if scope:
+        comment += SCOPE_MARKER + json.dumps(scope, sort_keys=True)
+    if kustomizations:
+        comment += KUSTOMIZATIONS_MARKER + json.dumps(sorted(kustomizations))
+    return comment
+
+
+def windows_compatible(scope, kustomizations, other_silence):
+    """Return True when an incoming window may run alongside other_silence automatically."""
+    other_kustomizations = silence_kustomizations(other_silence)
+    if kustomizations is not None and other_kustomizations is not None:
+        return not kustomizations_conflict(kustomizations, other_kustomizations)
+    if kustomizations is not None and is_exclusive_kustomizations(kustomizations):
+        return False
+    if other_kustomizations is not None and is_exclusive_kustomizations(other_kustomizations):
+        return False
+    if scope:
+        other_scope = silence_scope(other_silence)
+        return bool(
+            other_scope
+            and set(other_scope["namespaces"]).issubset(scope["unrelatedNamespaces"])
+        )
+    return False
 
 
 def scope_matchers(scope):
@@ -145,6 +225,7 @@ def nonblocking_alert(alert, scope):
 
 
 def require_canonical_matchers(silence):
+    silence_kustomizations(silence)
     if matcher_signature(silence.get("matchers", [])) != matcher_signature(scope_matchers(silence_scope(silence))):
         raise MaintenanceError(
             f"silence {silence.get('id', 'unknown')} does not have the canonical maintenance matchers"
@@ -177,12 +258,13 @@ def validate_recovery(recovery_alerts, recovery_plan, duration, allowed_alerts=N
 
 
 def validate_begin_inputs(reason, duration, allowed_alerts, independent_silences,
-                          recovery_alerts, recovery_plan, scope, force):
+                          recovery_alerts, recovery_plan, scope, force, kustomizations=None):
     scope = validate_scope(scope)
+    kustomizations = validate_kustomizations(kustomizations, allow_duplicates=True)
     if force and (recovery_alerts or independent_silences or allowed_alerts):
         raise MaintenanceError("--force cannot be combined with recovery, baseline or independent options")
-    if SCOPE_MARKER in reason:
+    if any(marker in reason for marker in _STRUCTURED_MARKERS):
         raise MaintenanceError("reason must not contain structured maintenance scope")
     recovery_alerts = recovery_alerts or []
     validate_recovery(recovery_alerts, recovery_plan, duration, allowed_alerts)
-    return scope, recovery_alerts
+    return scope, recovery_alerts, kustomizations

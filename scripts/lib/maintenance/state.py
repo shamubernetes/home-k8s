@@ -13,9 +13,15 @@ UTC = dt.timezone.utc
 DEFAULT_DURATION = dt.timedelta(hours=4)
 MAX_DURATION = dt.timedelta(hours=24)
 RECOVERY_MAX_DURATION = dt.timedelta(minutes=30)
+CONFLICT_EXIT_CODE = 4
 
 
 class MaintenanceError(RuntimeError):
+    pass
+
+
+class MaintenanceConflictError(MaintenanceError):
+    """Raised when begin cannot proceed because another active maintenance window conflicts."""
     pass
 
 

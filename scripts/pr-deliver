@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import fcntl
 import json
 import os
@@ -13,25 +14,37 @@ import sys
 import tempfile
 import time
 from typing import Any
+import uuid
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 REPO_ROOT = SCRIPT_DIR.parent
 sys.path.insert(0, str(SCRIPT_DIR))
 
+from lib.maintenance.state import CONFLICT_EXIT_CODE  # noqa: E402
 from lib.rollout_scope import (  # noqa: E402
     ScopeError,
     build_maintenance_scope,
     classify_changed_files,
     discover_kustomization_targets,
     kubectl_kubeconfig_args,
+    kustomizations_conflict,
     resolve_kubeconfig,
 )
 
 GH_TIMEOUT_SECONDS = float(os.environ.get("GH_TIMEOUT", "120"))
+QUEUE_TIMED_OUT = 4
 TIMED_OUT = 124
 _SHA40_RE = re.compile(r"^[0-9a-f]{40}$")
 _PR_NUMBER_RE = re.compile(r"^#?(\d+)$")
 _PR_URL_RE = re.compile(r"^https?://[^/\s]+/([^/\s]+/[^/\s]+)/pull/(\d+)(?:[/?#].*)?$")
+
+
+class MaintenanceConflict(RuntimeError):
+    """Raised when cluster-maintenance begin reports a conflicting active window."""
+
+
+class PrNotReadyError(RuntimeError):
+    """Raised when a PR is no longer mergeable, unchanged, and green after waiting."""
 
 
 def resolve_pr_target(raw_pr: str, repo_arg: str | None, gh: str) -> tuple[str, str]:
@@ -92,6 +105,19 @@ def parser() -> argparse.ArgumentParser:
         type=int,
         default=3600,
         help="seconds to wait for required checks, across every head (default: 3600)",
+    )
+    value.add_argument(
+        "--queue-timeout",
+        type=int,
+        default=1800,
+        help=(
+            "seconds to wait for a conflicting maintenance window or queue entry "
+            f"(default: 1800; exits {QUEUE_TIMED_OUT} on timeout)"
+        ),
+    )
+    value.add_argument(
+        "--queue-dir",
+        help="override local delivery queue directory (default: ~/.local/state/home-k8s/delivery-queue)",
     )
     value.add_argument("--merge-timeout", type=int, default=900)
     value.add_argument("--verify-timeout", type=int, default=900)
@@ -236,22 +262,279 @@ def wait_for_merge_commit(gh: str, pr: str, repo: str, expected_head: str, inter
         time.sleep(interval)
 
 
+def resolve_queue_dir(queue_dir_arg: str | None) -> Path:
+    if queue_dir_arg:
+        return Path(queue_dir_arg).expanduser()
+    configured = (os.environ.get("HOME_K8S_DELIVERY_QUEUE_DIR") or "").strip()
+    if configured:
+        return Path(configured).expanduser()
+    return Path.home() / ".local" / "state" / "home-k8s" / "delivery-queue"
+
+
+class DeliveryQueueEntry:
+    """Lock-backed local FIFO queue entry for one waiting PR delivery."""
+
+    def __init__(
+        self,
+        queue_dir: Path,
+        *,
+        pr_number: int,
+        repo: str,
+        kustomizations: list[str],
+    ) -> None:
+        self.queue_dir = queue_dir
+        self.pr_number = pr_number
+        self.repo = repo
+        self.kustomizations = list(kustomizations)
+        self.created_ns = 0
+        self.entry_path: Path | None = None
+        self._fd: int | None = None
+
+    def __enter__(self) -> DeliveryQueueEntry:
+        self.queue_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        self.created_ns = time.time_ns()
+        token = uuid.uuid4().hex[:8]
+        tmp_path = self.queue_dir / f".tmp-{os.getpid()}-{token}.json"
+        final_path = (
+            self.queue_dir
+            / f"{self.created_ns:020d}-{os.getpid():08d}-pr-{self.pr_number}-{token}.json"
+        )
+        payload = json.dumps(
+            {
+                "createdNs": self.created_ns,
+                "pr": self.pr_number,
+                "repo": self.repo,
+                "pid": os.getpid(),
+                "kustomizations": self.kustomizations,
+            },
+            sort_keys=True,
+        ).encode("utf-8")
+        fd = os.open(tmp_path, os.O_CREAT | os.O_EXCL | os.O_RDWR, 0o600)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            view = memoryview(payload)
+            written = 0
+            while written < len(view):
+                written += os.write(fd, view[written:])
+            os.fsync(fd)
+            os.replace(tmp_path, final_path)
+        except BaseException:
+            with contextlib.suppress(OSError):
+                tmp_path.unlink(missing_ok=True)
+            with contextlib.suppress(OSError):
+                fcntl.flock(fd, fcntl.LOCK_UN)
+            with contextlib.suppress(OSError):
+                os.close(fd)
+            raise
+        self._fd = fd
+        self.entry_path = final_path
+        return self
+
+    def close(self) -> None:
+        if self.entry_path is not None:
+            with contextlib.suppress(OSError):
+                self.entry_path.unlink(missing_ok=True)
+            self.entry_path = None
+        if self._fd is not None:
+            with contextlib.suppress(OSError):
+                fcntl.flock(self._fd, fcntl.LOCK_UN)
+            with contextlib.suppress(OSError):
+                os.close(self._fd)
+            self._fd = None
+
+    def __exit__(self, exc_type: Any, exc: Any, traceback: Any) -> None:
+        del exc_type, exc, traceback
+        self.close()
+
+    def _read_locked_entry(self, path: Path) -> tuple[int, str, dict[str, Any]] | None:
+        try:
+            fd = os.open(path, os.O_RDONLY)
+        except FileNotFoundError:
+            return None
+        try:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                chunks: list[bytes] = []
+                while True:
+                    chunk = os.read(fd, 4096)
+                    if not chunk:
+                        break
+                    chunks.append(chunk)
+                raw = b"".join(chunks).decode("utf-8", errors="replace")
+                try:
+                    data = json.loads(raw)
+                except json.JSONDecodeError:
+                    data = {}
+                if not isinstance(data, dict):
+                    data = {}
+                created_raw = data.get("createdNs")
+                if isinstance(created_raw, int) and created_raw >= 0:
+                    created_ns = created_raw
+                else:
+                    prefix = path.name.split("-", 1)[0]
+                    created_ns = int(prefix) if prefix.isdigit() else 0
+                return created_ns, path.name, data
+            # Lock succeeded: owner is dead, so prune this stale entry safely.
+            try:
+                fd_stat = os.fstat(fd)
+                path_stat = os.stat(path)
+                if fd_stat.st_ino == path_stat.st_ino and fd_stat.st_dev == path_stat.st_dev:
+                    path.unlink(missing_ok=True)
+            except FileNotFoundError:
+                pass
+            finally:
+                with contextlib.suppress(OSError):
+                    fcntl.flock(fd, fcntl.LOCK_UN)
+            return None
+        finally:
+            with contextlib.suppress(OSError):
+                os.close(fd)
+
+    def blocking_entry(self) -> dict[str, Any] | None:
+        """Return the oldest live conflicting queue entry ahead of this entry, or None."""
+        assert self.entry_path is not None
+        my_order = (self.created_ns, self.entry_path.name)
+        live_entries: list[tuple[int, str, dict[str, Any]]] = []
+        try:
+            candidates = sorted(self.queue_dir.iterdir(), key=lambda p: p.name)
+        except FileNotFoundError:
+            return None
+        for candidate in candidates:
+            if candidate.name.startswith(".") or candidate.suffix != ".json":
+                continue
+            if candidate == self.entry_path:
+                continue
+            parsed = self._read_locked_entry(candidate)
+            if parsed is not None:
+                live_entries.append(parsed)
+        live_entries.sort(key=lambda item: (item[0], item[1]))
+        for created_ns, name, data in live_entries:
+            if (created_ns, name) >= my_order:
+                continue
+            other_ks = data.get("kustomizations")
+            if not isinstance(other_ks, list) or not all(isinstance(x, str) for x in other_ks):
+                other_ks = None
+            if kustomizations_conflict(self.kustomizations, other_ks):
+                return data
+        return None
+
+
+def recheck_pr_after_wait(gh: str, pr_ref: str, repo: str, expected_head: str) -> str:
+    """Re-verify PR head, mergeability, and required checks after waiting in queue.
+
+    Returns 'ready' when safe to open a maintenance window and merge, or 'unknown'
+    when GitHub has not finished recomputing mergeability yet.
+    """
+    raw = value(
+        gh,
+        [
+            "pr",
+            "view",
+            pr_ref,
+            "--repo",
+            repo,
+            "--json",
+            "state,headRefOid,mergeable,mergeStateStatus,isDraft",
+        ],
+    )
+    data = json.loads(raw)
+    if not isinstance(data, dict):
+        raise PrNotReadyError("unexpected gh pr view JSON payload after waiting")
+    state = data.get("state")
+    if state != "OPEN":
+        raise PrNotReadyError(f"PR entered state {state!r} while waiting in queue")
+    if data.get("isDraft") is True:
+        raise PrNotReadyError("PR became a draft while waiting in queue")
+    current_head = data.get("headRefOid")
+    if current_head != expected_head:
+        raise PrNotReadyError(
+            f"PR head changed while waiting in queue: {expected_head[:12]} -> {str(current_head)[:12]}"
+        )
+    mergeable = data.get("mergeable")
+    merge_state = data.get("mergeStateStatus")
+    if mergeable == "CONFLICTING" or merge_state == "DIRTY":
+        raise PrNotReadyError(
+            f"PR has a merge conflict after waiting (mergeable={mergeable}, mergeStateStatus={merge_state})"
+        )
+    if merge_state == "DRAFT":
+        raise PrNotReadyError("PR is in DRAFT state after waiting")
+    if mergeable == "UNKNOWN" or merge_state == "UNKNOWN":
+        return "unknown"
+    if mergeable is not None and mergeable != "MERGEABLE":
+        raise PrNotReadyError(
+            f"PR is not mergeable after waiting (mergeable={mergeable}, mergeStateStatus={merge_state})"
+        )
+
+    checks = run_gh(
+        gh,
+        ["pr", "checks", pr_ref, "--repo", repo, "--required"],
+        capture=True,
+    )
+    if checks.returncode != 0:
+        detail = (checks.stderr or checks.stdout or "").strip()
+        suffix = f": {detail}" if detail else ""
+        raise PrNotReadyError(
+            f"required checks are no longer passing after waiting (exit {checks.returncode}){suffix}"
+        )
+
+    post_head = value(
+        gh,
+        ["pr", "view", pr_ref, "--repo", repo, "--json", "headRefOid", "--jq", ".headRefOid"],
+    )
+    if post_head != expected_head:
+        raise PrNotReadyError(
+            f"PR head changed while rechecking required checks: {expected_head[:12]} -> {post_head[:12]}"
+        )
+    return "ready"
+
+
+def prepare_scope_file(
+    *,
+    kubectl_bin: str,
+    pr_number: int,
+    targets: list[Any],
+    env: dict[str, str],
+) -> Path:
+    ks_proc = run(
+        kubectl_bin,
+        [
+            *kubectl_kubeconfig_args(env),
+            "-n",
+            "flux-system",
+            "get",
+            "kustomizations.kustomize.toolkit.fluxcd.io",
+            "-o",
+            "json",
+        ],
+        capture=True,
+        env=env,
+    )
+    if ks_proc.returncode != 0:
+        raise ScopeError(
+            f"failed to list live Flux Kustomizations for scope derivation: {ks_proc.stderr.strip()}"
+        )
+    live_items = json.loads(ks_proc.stdout).get("items") or []
+    scope = build_maintenance_scope(targets, live_items)
+    fd, raw_path = tempfile.mkstemp(prefix=f"home-k8s-pr-{pr_number}-scope-", suffix=".json")
+    os.fchmod(fd, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as stream:
+        json.dump(scope, stream)
+    return Path(raw_path)
+
+
 def begin_maintenance(
     *,
     maintenance_bin: str,
-    kubectl_bin: str,
-    repo_root: Path,
-    yq_bin: str,
     pr_number: int,
     pr_title: str,
-    changed_files: list[str],
-    is_namespace_scoped: bool,
+    kustomizations: list[str],
+    scope_file: Path | None,
     duration: str,
     allow_active_alerts: list[str],
     independent_silences: list[str],
     env: dict[str, str],
-) -> tuple[dict[str, Any], Path | None]:
-    scope_file: Path | None = None
+) -> dict[str, Any]:
     begin_args = [
         "begin",
         "--reason",
@@ -259,60 +542,29 @@ def begin_maintenance(
         "--duration",
         duration,
     ]
-
-    if is_namespace_scoped:
-        targets = discover_kustomization_targets(changed_files, repo_root, yq_bin=yq_bin)
-        if not targets:
-            raise ScopeError(f"could not derive Flux Kustomization targets for PR #{pr_number}")
-        ks_proc = run(
-            kubectl_bin,
-            [
-                *kubectl_kubeconfig_args(env),
-                "-n",
-                "flux-system",
-                "get",
-                "kustomizations.kustomize.toolkit.fluxcd.io",
-                "-o",
-                "json",
-            ],
-            capture=True,
-            env=env,
-        )
-        if ks_proc.returncode != 0:
-            raise ScopeError(
-                f"failed to list live Flux Kustomizations for scope derivation: {ks_proc.stderr.strip()}"
-            )
-        live_items = json.loads(ks_proc.stdout).get("items") or []
-        scope = build_maintenance_scope(targets, live_items)
-        fd, raw_path = tempfile.mkstemp(prefix=f"home-k8s-pr-{pr_number}-scope-", suffix=".json")
-        os.fchmod(fd, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as stream:
-            json.dump(scope, stream)
-        scope_file = Path(raw_path)
+    if scope_file is not None:
         begin_args.extend(["--scope-file", str(scope_file)])
-
+    for name in kustomizations:
+        begin_args.extend(["--kustomization", name])
     for alert in allow_active_alerts:
         begin_args.extend(["--allow-active-alert", alert])
     for silence in independent_silences:
         begin_args.extend(["--independent-silence", silence])
 
     proc = run(maintenance_bin, begin_args, capture=True, env=env)
+    if proc.returncode == CONFLICT_EXIT_CODE:
+        detail = proc.stderr.strip() or f"conflicting active maintenance window for PR #{pr_number}"
+        raise MaintenanceConflict(detail)
     if proc.returncode != 0:
-        if scope_file is not None:
-            scope_file.unlink(missing_ok=True)
         sys.stderr.write(proc.stderr)
         raise RuntimeError(f"cluster-maintenance begin refused PR #{pr_number}; aborting before merge")
     try:
         payload = json.loads(proc.stdout)
     except json.JSONDecodeError as exc:
-        if scope_file is not None:
-            scope_file.unlink(missing_ok=True)
         raise RuntimeError(f"invalid JSON from cluster-maintenance begin: {exc}") from exc
     if payload.get("state") != "active" or not payload.get("silenceId") or not payload.get("endsAt"):
-        if scope_file is not None:
-            scope_file.unlink(missing_ok=True)
         raise RuntimeError(f"cluster-maintenance begin did not return an active silence: {payload}")
-    return payload, scope_file
+    return payload
 
 
 def end_maintenance(maintenance_bin: str, silence_id: str, env: dict[str, str]) -> subprocess.CompletedProcess[str]:
@@ -324,9 +576,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.interval < 1:
         print("--interval must be at least one second", file=sys.stderr)
         return 2
-    if args.watch_timeout < 1 or args.merge_timeout < 1 or args.verify_timeout < 1:
+    if args.watch_timeout < 1 or args.queue_timeout < 1 or args.merge_timeout < 1 or args.verify_timeout < 1:
         print(
-            "--watch-timeout, --merge-timeout and --verify-timeout must be at least one second",
+            "--watch-timeout, --queue-timeout, --merge-timeout and --verify-timeout must be at least one second",
             file=sys.stderr,
         )
         return 2
@@ -511,7 +763,7 @@ def main(argv: list[str] | None = None) -> int:
             )
             return 0
 
-        # Live-affecting --merge path: maintenance begin -> exact-head merge -> verify-rollout -> maintenance end
+        # Live-affecting --merge path: queue on conflict -> maintenance begin -> exact-head merge -> verify-rollout -> maintenance end
         state_file = (
             Path(args.maintenance_state_file).expanduser()
             if args.maintenance_state_file
@@ -519,29 +771,121 @@ def main(argv: list[str] | None = None) -> int:
         )
         state_file.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         maint_env = resolve_maintenance_env(state_file)
+        queue_dir = resolve_queue_dir(args.queue_dir)
 
         scope_file: Path | None = None
+        window: dict[str, Any] | None = None
         try:
-            window, scope_file = begin_maintenance(
-                maintenance_bin=maintenance_bin,
-                kubectl_bin=kubectl_bin,
-                repo_root=repo_root,
-                yq_bin=yq_bin,
+            targets = discover_kustomization_targets(changed_files, repo_root, yq_bin=yq_bin)
+            if not targets:
+                raise ScopeError(f"could not derive Flux Kustomization targets for PR #{pr_number}")
+            kustomizations = sorted({target.name for target in targets})
+            if classification.is_namespace_scoped:
+                scope_file = prepare_scope_file(
+                    kubectl_bin=kubectl_bin,
+                    pr_number=pr_number,
+                    targets=targets,
+                    env=maint_env,
+                )
+
+            queue_deadline = time.monotonic() + args.queue_timeout
+            waited = False
+            last_wait_note: str | None = None
+
+            def check_queue_deadline(timeout_detail: str) -> int | None:
+                if time.monotonic() >= queue_deadline:
+                    print(
+                        f"pr-deliver: timed out after {args.queue_timeout}s {timeout_detail}; nothing merged",
+                        file=sys.stderr,
+                    )
+                    return QUEUE_TIMED_OUT
+                return None
+
+            def wait_or_timeout(note: str, timeout_detail: str) -> int | None:
+                nonlocal last_wait_note
+                if note != last_wait_note:
+                    print(f"pr-deliver: {note}", flush=True)
+                    last_wait_note = note
+                timed_out = check_queue_deadline(timeout_detail)
+                if timed_out is not None:
+                    return timed_out
+                remaining = queue_deadline - time.monotonic()
+                if remaining > 0:
+                    time.sleep(min(args.interval, remaining))
+                return None
+
+            with DeliveryQueueEntry(
+                queue_dir,
                 pr_number=pr_number,
-                pr_title=pr_title,
-                changed_files=changed_files,
-                is_namespace_scoped=classification.is_namespace_scoped,
-                duration=args.maintenance_duration,
-                allow_active_alerts=args.allow_active_alert,
-                independent_silences=args.independent_silence,
-                env=maint_env,
-            )
-        except (RuntimeError, ScopeError, json.JSONDecodeError) as exc:
+                repo=repo,
+                kustomizations=kustomizations,
+            ) as queue_entry:
+                while True:
+                    blocker = queue_entry.blocking_entry()
+                    if blocker is not None:
+                        waited = True
+                        wait_note = (
+                            f"waiting in delivery queue behind PR #{blocker.get('pr', '?')} "
+                            f"(kustomizations={blocker.get('kustomizations')})"
+                        )
+                        timed_out = wait_or_timeout(
+                            wait_note,
+                            f"waiting in delivery queue for PR #{pr_number} ({wait_note})",
+                        )
+                        if timed_out is not None:
+                            return timed_out
+                        continue
+
+                    if waited:
+                        timed_out = check_queue_deadline(
+                            f"waiting in delivery queue for PR #{pr_number}"
+                        )
+                        if timed_out is not None:
+                            return timed_out
+                        recheck = recheck_pr_after_wait(gh, pr_ref, repo, after)
+                        if recheck == "unknown":
+                            timed_out = wait_or_timeout(
+                                f"waiting for GitHub mergeability check on PR #{pr_number}",
+                                f"waiting for GitHub mergeability on PR #{pr_number}",
+                            )
+                            if timed_out is not None:
+                                return timed_out
+                            continue
+                        timed_out = check_queue_deadline(
+                            f"rechecking PR #{pr_number} after queue wait"
+                        )
+                        if timed_out is not None:
+                            return timed_out
+
+                    try:
+                        window = begin_maintenance(
+                            maintenance_bin=maintenance_bin,
+                            pr_number=pr_number,
+                            pr_title=pr_title,
+                            kustomizations=kustomizations,
+                            scope_file=scope_file,
+                            duration=args.maintenance_duration,
+                            allow_active_alerts=args.allow_active_alert,
+                            independent_silences=args.independent_silence,
+                            env=maint_env,
+                        )
+                        break
+                    except MaintenanceConflict as exc:
+                        waited = True
+                        conflict_note = str(exc)
+                        timed_out = wait_or_timeout(
+                            f"waiting for conflicting window ({conflict_note})",
+                            f"waiting for conflicting maintenance window on PR #{pr_number} ({conflict_note})",
+                        )
+                        if timed_out is not None:
+                            return timed_out
+        except (PrNotReadyError, RuntimeError, ScopeError, json.JSONDecodeError) as exc:
             print(f"pr-deliver: {exc}", file=sys.stderr)
             return 1
         finally:
             if scope_file is not None:
                 scope_file.unlink(missing_ok=True)
+        assert window is not None
 
         silence_id = str(window["silenceId"])
         ends_at = str(window["endsAt"])

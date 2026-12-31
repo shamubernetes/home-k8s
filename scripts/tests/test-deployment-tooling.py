@@ -969,6 +969,7 @@ with Path(os.environ['ORDER_LOG']).open('a') as stream:
                         "CLUSTER_MAINTENANCE_BIN": str(maint),
                         "VERIFY_ROLLOUT_BIN": str(verify),
                         "MAINTENANCE_KUBECONFIG": str(kubeconfig),
+                        "HOME_K8S_DELIVERY_QUEUE_DIR": str(temp / "queue"),
                         "ORDER_LOG": str(order_log),
                         "TMPDIR": str(temp),
                     }
@@ -980,6 +981,8 @@ with Path(os.environ['ORDER_LOG']).open('a') as stream:
             events = [json.loads(line) for line in order_log.read_text().splitlines()]
             self.assertEqual([e["step"] for e in events], ["maint-begin", "merge", "verify", "maint-end"])
             self.assertNotIn("--scope-file", events[0]["args"])
+            self.assertIn("--kustomization", events[0]["args"])
+            self.assertIn("kuberhealthy", events[0]["args"])
 
     def test_pr_deliver_live_merge_wraps_scoped_maintenance_verify_and_end(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
@@ -1099,6 +1102,7 @@ raise SystemExit(int(os.environ.get('VERIFY_EXIT', '0')))
                     "VERIFY_ROLLOUT_BIN": str(verify),
                     "HOME_K8S_REPO_ROOT": str(temp),
                     "MAINTENANCE_KUBECONFIG": str(kubeconfig),
+                    "HOME_K8S_DELIVERY_QUEUE_DIR": str(temp / "queue"),
                     "ORDER_LOG": str(order_log),
                     "SCOPE_CAPTURE": str(scope_capture),
                     "TMPDIR": str(temp),
@@ -1128,6 +1132,8 @@ raise SystemExit(int(os.environ.get('VERIFY_EXIT', '0')))
             self.assertEqual(events[1]["stateFile"], str(state_file))
             self.assertIn("--duration", events[1]["args"])
             self.assertIn("30m", events[1]["args"])
+            self.assertIn("--kustomization", events[1]["args"])
+            self.assertIn("demo", events[1]["args"])
             self.assertIn("d" * 40, events[3]["args"])
             self.assertIn("sil-789", events[3]["args"])
             scope = json.loads(scope_capture.read_text())
@@ -1176,6 +1182,1002 @@ raise SystemExit(int(os.environ.get('VERIFY_EXIT', '0')))
             events = [json.loads(line) for line in order_log.read_text().splitlines()]
             self.assertEqual([e["step"] for e in events], ["kubectl", "maint-begin", "merge", "verify"])
             self.assertIn("left bounded", verify_fail.stderr)
+
+    def test_pr_deliver_disjoint_platform_prs_hold_concurrent_windows(self) -> None:
+        from lib.test_helpers import load_script_module
+
+        maint_test = load_script_module(
+            "cluster_maintenance_test_helper",
+            self.repo / "scripts/tests/test-cluster-maintenance.py",
+        )
+        am = maint_test.FakeAlertmanager()
+        try:
+            with tempfile.TemporaryDirectory() as raw:
+                temp = Path(raw)
+                kubeconfig = temp / "kubeconfig"
+                kubeconfig.write_text("apiVersion: v1\nkind: Config\n", encoding="utf-8")
+                pr1_entered = temp / "pr1-entered"
+                pr1_release = temp / "pr1-release"
+                pr2_entered = temp / "pr2-entered"
+                pr2_release = temp / "pr2-release"
+
+                gh = self.executable(
+                    temp / "gh",
+                    """#!/usr/bin/env python3
+import json, os, sys
+from pathlib import Path
+args = sys.argv[1:]
+if args[:2] == ['repo', 'view']:
+    print('shamubernetes/home-k8s')
+    raise SystemExit(0)
+pr_num = args[2] if len(args) > 2 else '0'
+files = {
+    '801': 'kubernetes/apps/observability/kuberhealthy/app/helmrelease.yaml',
+    '802': 'kubernetes/apps/observability/gatus/app/helmrelease.yaml',
+}
+heads = {'801': '1' * 40, '802': '2' * 40}
+merges = {'801': 'a' * 40, '802': 'b' * 40}
+if args[:2] == ['pr', 'view']:
+    if 'number,title,headRefOid,files' in args:
+        print(json.dumps({
+            'number': int(pr_num),
+            'title': f'chore: update pr {pr_num}',
+            'headRefOid': heads[pr_num],
+            'files': [{'path': files[pr_num]}],
+        }))
+        raise SystemExit(0)
+    if 'state,headRefOid,mergeCommit' in args:
+        print(json.dumps({
+            'state': 'MERGED',
+            'headRefOid': heads[pr_num],
+            'mergeCommit': {'oid': merges[pr_num]},
+        }))
+        raise SystemExit(0)
+    print(heads[pr_num])
+    raise SystemExit(0)
+if args[:2] == ['pr', 'diff']:
+    print(f'diff --git a/{files[pr_num]} b/{files[pr_num]}\\n+tag: 2.0.0\\n')
+    raise SystemExit(0)
+if args[:2] in (['pr', 'checks'], ['pr', 'merge']):
+    raise SystemExit(0)
+raise SystemExit(2)
+""",
+                )
+                verify = self.executable(
+                    temp / "verify-rollout",
+                    """#!/usr/bin/env python3
+import os, sys, time
+from pathlib import Path
+entered = Path(os.environ['VERIFY_ENTERED'])
+release = Path(os.environ['VERIFY_RELEASE'])
+entered.write_text('ready', encoding='utf-8')
+deadline = time.monotonic() + 15
+while not release.exists() and time.monotonic() < deadline:
+    time.sleep(0.05)
+if not release.exists():
+    print('timed out waiting for release gate', file=sys.stderr)
+    raise SystemExit(1)
+""",
+                )
+                shared_env = {
+                    "GH_BIN": str(gh),
+                    "VERIFY_ROLLOUT_BIN": str(verify),
+                    "HOME_K8S_REPO_ROOT": str(self.repo),
+                    "MAINTENANCE_KUBECONFIG": str(kubeconfig),
+                    "ALERTMANAGER_URLS": f"{am.url},{am.url}",
+                    "MAINTENANCE_ALLOW_DUPLICATE_MEMBERS": "1",
+                    "MAINTENANCE_LOCK_FILE": str(temp / "begin.lock"),
+                    "MAINTENANCE_VERIFY_TIMEOUT_SECONDS": "2",
+                    "HOME_K8S_DELIVERY_QUEUE_DIR": str(temp / "queue"),
+                    "TMPDIR": str(temp),
+                }
+                p1 = subprocess.Popen(
+                    [
+                        str(self.repo / "scripts/pr-deliver"),
+                        "801",
+                        "--merge",
+                        "--interval",
+                        "1",
+                        "--maintenance-state-file",
+                        str(temp / "pr-801.json"),
+                    ],
+                    cwd=self.repo,
+                    env=clean_subprocess_env(
+                        extra={
+                            **shared_env,
+                            "VERIFY_ENTERED": str(pr1_entered),
+                            "VERIFY_RELEASE": str(pr1_release),
+                        }
+                    ),
+                    text=True,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                )
+                p2 = None
+                try:
+                    import time
+
+                    deadline = time.monotonic() + 10
+                    while not pr1_entered.exists() and p1.poll() is None and time.monotonic() < deadline:
+                        time.sleep(0.05)
+                    self.assertTrue(pr1_entered.exists(), f"PR 1 never entered verify: {p1.poll()}")
+
+                    p2 = subprocess.Popen(
+                        [
+                            str(self.repo / "scripts/pr-deliver"),
+                            "802",
+                            "--merge",
+                            "--interval",
+                            "1",
+                            "--maintenance-state-file",
+                            str(temp / "pr-802.json"),
+                        ],
+                        cwd=self.repo,
+                        env=clean_subprocess_env(
+                            extra={
+                                **shared_env,
+                                "VERIFY_ENTERED": str(pr2_entered),
+                                "VERIFY_RELEASE": str(pr2_release),
+                            }
+                        ),
+                        text=True,
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.PIPE,
+                    )
+                    deadline = time.monotonic() + 10
+                    while not pr2_entered.exists() and p2.poll() is None and time.monotonic() < deadline:
+                        time.sleep(0.05)
+                    if not pr2_entered.exists():
+                        pr1_release.write_text("go", encoding="utf-8")
+                        pr2_release.write_text("go", encoding="utf-8")
+                        out2, err2 = p2.communicate(timeout=10)
+                        self.fail(
+                            f"PR 2 did not hold a concurrent window while PR 1 was active "
+                            f"(exit={p2.returncode}):\nstdout:\n{out2}\nstderr:\n{err2}"
+                        )
+                    active_silences = [
+                        s for s in am.silences.values() if s.get("status", {}).get("state") == "active"
+                    ]
+                    self.assertEqual(len(active_silences), 2, active_silences)
+                    pr1_release.write_text("go", encoding="utf-8")
+                    pr2_release.write_text("go", encoding="utf-8")
+                    out1, err1 = p1.communicate(timeout=15)
+                    out2, err2 = p2.communicate(timeout=15)
+                    self.assertEqual(p1.returncode, 0, f"PR 1 failed:\n{out1}\n{err1}")
+                    self.assertEqual(p2.returncode, 0, f"PR 2 failed:\n{out2}\n{err2}")
+                finally:
+                    pr1_release.write_text("go", encoding="utf-8")
+                    pr2_release.write_text("go", encoding="utf-8")
+                    for proc in (p1, p2):
+                        if proc is not None:
+                            if proc.poll() is None:
+                                proc.kill()
+                            proc.communicate(timeout=5)
+        finally:
+            am.close()
+
+    def _start_fake_alertmanager(self):
+        from lib.test_helpers import load_script_module
+
+        maint_test = load_script_module(
+            "cluster_maintenance_test_helper",
+            self.repo / "scripts/tests/test-cluster-maintenance.py",
+        )
+        return maint_test.FakeAlertmanager()
+
+    def _wait_until(self, predicate, *, timeout: float = 10.0, message: str = "condition timed out") -> None:
+        import time
+
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if predicate():
+                return
+            time.sleep(0.05)
+        self.fail(message)
+
+    def _make_queue_gh_and_verify(
+        self,
+        temp: Path,
+        pr_configs: dict[str, dict[str, object]],
+        merge_log: Path,
+    ) -> tuple[Path, Path]:
+        config_path = temp / "gh-config.json"
+        config_path.write_text(json.dumps(pr_configs), encoding="utf-8")
+        gh = self.executable(
+            temp / "gh",
+            f"""#!/usr/bin/env python3
+import json, os, sys
+from pathlib import Path
+
+args = sys.argv[1:]
+if args[:2] == ['repo', 'view']:
+    print('shamubernetes/home-k8s')
+    raise SystemExit(0)
+
+config = json.loads(Path({str(config_path)!r}).read_text(encoding='utf-8'))
+pr_num = args[2]
+entry = config[pr_num]
+
+if args[:2] == ['pr', 'view']:
+    if 'number,title,headRefOid,files' in args:
+        print(json.dumps({{
+            'number': int(pr_num),
+            'title': entry.get('title', f'chore: pr {{pr_num}}'),
+            'headRefOid': entry['head'],
+            'files': [{{'path': path}} for path in entry['files']],
+        }}))
+        raise SystemExit(0)
+    if 'state,headRefOid,mergeable,mergeStateStatus,isDraft' in args:
+        delay = float(entry.get('recheckDelay', 0))
+        if delay > 0:
+            import time
+            time.sleep(delay)
+        seq = entry.get('recheckSequence')
+        if seq:
+            counter_path = Path({str(temp)!r}) / f'recheck-{{pr_num}}.count'
+            idx = int(counter_path.read_text()) if counter_path.exists() else 0
+            counter_path.write_text(str(idx + 1))
+            item = seq[min(idx, len(seq) - 1)]
+        else:
+            item = entry
+        print(json.dumps({{
+            'state': item.get('state', 'OPEN'),
+            'headRefOid': item.get('recheckHead', item.get('head', entry['head'])),
+            'mergeable': item.get('mergeable', 'MERGEABLE'),
+            'mergeStateStatus': item.get('mergeStateStatus', 'CLEAN'),
+            'isDraft': item.get('isDraft', False),
+        }}))
+        raise SystemExit(0)
+    if 'state,headRefOid,mergeCommit' in args:
+        print(json.dumps({{
+            'state': 'MERGED',
+            'headRefOid': entry['head'],
+            'mergeCommit': {{'oid': entry['mergeSha']}},
+        }}))
+        raise SystemExit(0)
+    print(entry.get('recheckHead', entry['head']) if (Path({str(temp)!r}) / f'recheck-{{pr_num}}.count').exists() else entry['head'])
+    raise SystemExit(0)
+
+if args[:2] == ['pr', 'diff']:
+    first = entry['files'][0]
+    print(f'diff --git a/{{first}} b/{{first}}\\n+tag: 2.0.0\\n')
+    raise SystemExit(0)
+
+if args[:2] == ['pr', 'checks']:
+    if '--watch' not in args:
+        raise SystemExit(int(entry.get('recheckChecksExit', 0)))
+    raise SystemExit(0)
+
+if args[:2] == ['pr', 'merge']:
+    with Path({str(merge_log)!r}).open('a', encoding='utf-8') as stream:
+        stream.write(f'{{pr_num}}\\n')
+    raise SystemExit(0)
+
+raise SystemExit(2)
+""",
+        )
+        verify = self.executable(
+            temp / "verify-rollout",
+            """#!/usr/bin/env python3
+import os, sys, time
+from pathlib import Path
+entered = os.environ.get('VERIFY_ENTERED')
+release = os.environ.get('VERIFY_RELEASE')
+if entered:
+    Path(entered).write_text('ready', encoding='utf-8')
+if release:
+    release_path = Path(release)
+    deadline = time.monotonic() + 20
+    while not release_path.exists() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    if not release_path.exists():
+        print('timed out waiting for verify release gate', file=sys.stderr)
+        raise SystemExit(1)
+""",
+        )
+        return gh, verify
+
+    def test_pr_deliver_shared_kustomization_queues_in_fifo_order(self) -> None:
+        am = self._start_fake_alertmanager()
+        try:
+            with tempfile.TemporaryDirectory() as raw:
+                temp = Path(raw)
+                queue_dir = temp / "queue"
+                merge_log = temp / "merges.log"
+                kubeconfig = temp / "kubeconfig"
+                kubeconfig.write_text("apiVersion: v1\nkind: Config\n", encoding="utf-8")
+                pr_configs = {
+                    "811": {
+                        "head": "1" * 40,
+                        "mergeSha": "a" * 40,
+                        "files": ["kubernetes/apps/observability/kuberhealthy/app/helmrelease.yaml"],
+                    },
+                    "812": {
+                        "head": "2" * 40,
+                        "mergeSha": "b" * 40,
+                        "files": ["kubernetes/apps/observability/kuberhealthy/app/helmrelease.yaml"],
+                    },
+                    "813": {
+                        "head": "3" * 40,
+                        "mergeSha": "c" * 40,
+                        "files": ["kubernetes/apps/observability/kuberhealthy/app/helmrelease.yaml"],
+                    },
+                }
+                gh, verify = self._make_queue_gh_and_verify(temp, pr_configs, merge_log)
+                shared_env = {
+                    "GH_BIN": str(gh),
+                    "VERIFY_ROLLOUT_BIN": str(verify),
+                    "HOME_K8S_REPO_ROOT": str(self.repo),
+                    "MAINTENANCE_KUBECONFIG": str(kubeconfig),
+                    "ALERTMANAGER_URLS": f"{am.url},{am.url}",
+                    "MAINTENANCE_ALLOW_DUPLICATE_MEMBERS": "1",
+                    "MAINTENANCE_LOCK_FILE": str(temp / "begin.lock"),
+                    "MAINTENANCE_VERIFY_TIMEOUT_SECONDS": "2",
+                    "HOME_K8S_DELIVERY_QUEUE_DIR": str(queue_dir),
+                    "TMPDIR": str(temp),
+                }
+                p1_entered = temp / "p1-entered"
+                p1_release = temp / "p1-release"
+                procs: list[subprocess.Popen[str]] = []
+                try:
+                    p1 = subprocess.Popen(
+                        [
+                            str(self.repo / "scripts/pr-deliver"),
+                            "811",
+                            "--merge",
+                            "--interval",
+                            "1",
+                            "--queue-timeout",
+                            "30",
+                            "--maintenance-state-file",
+                            str(temp / "pr-811.json"),
+                        ],
+                        cwd=self.repo,
+                        env=clean_subprocess_env(
+                            extra={
+                                **shared_env,
+                                "VERIFY_ENTERED": str(p1_entered),
+                                "VERIFY_RELEASE": str(p1_release),
+                            }
+                        ),
+                        text=True,
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.PIPE,
+                    )
+                    procs.append(p1)
+                    self._wait_until(lambda: p1_entered.exists(), message="PR 811 never entered verify")
+
+                    p2 = subprocess.Popen(
+                        [
+                            str(self.repo / "scripts/pr-deliver"),
+                            "812",
+                            "--merge",
+                            "--interval",
+                            "1",
+                            "--queue-timeout",
+                            "30",
+                            "--maintenance-state-file",
+                            str(temp / "pr-812.json"),
+                        ],
+                        cwd=self.repo,
+                        env=clean_subprocess_env(extra=shared_env),
+                        text=True,
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.PIPE,
+                    )
+                    procs.append(p2)
+                    self._wait_until(
+                        lambda: any("pr-812-" in p.name for p in queue_dir.glob("*.json")),
+                        message="PR 812 never registered in queue",
+                    )
+
+                    p3 = subprocess.Popen(
+                        [
+                            str(self.repo / "scripts/pr-deliver"),
+                            "813",
+                            "--merge",
+                            "--interval",
+                            "1",
+                            "--queue-timeout",
+                            "30",
+                            "--maintenance-state-file",
+                            str(temp / "pr-813.json"),
+                        ],
+                        cwd=self.repo,
+                        env=clean_subprocess_env(extra=shared_env),
+                        text=True,
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.PIPE,
+                    )
+                    procs.append(p3)
+                    self._wait_until(
+                        lambda: any("pr-813-" in p.name for p in queue_dir.glob("*.json")),
+                        message="PR 813 never registered in queue",
+                    )
+
+                    p1_release.write_text("go", encoding="utf-8")
+                    for proc, label in ((p1, "811"), (p2, "812"), (p3, "813")):
+                        out, err = proc.communicate(timeout=20)
+                        self.assertEqual(proc.returncode, 0, f"PR {label} failed:\n{out}\n{err}")
+
+                    self.assertEqual(merge_log.read_text().splitlines(), ["811", "812", "813"])
+                finally:
+                    p1_release.write_text("go", encoding="utf-8")
+                    for proc in procs:
+                        if proc.poll() is None:
+                            proc.kill()
+                        proc.communicate(timeout=5)
+        finally:
+            am.close()
+
+    def test_pr_deliver_exclusive_target_waits_for_open_window_and_blocks_later_prs(self) -> None:
+        am = self._start_fake_alertmanager()
+        try:
+            with tempfile.TemporaryDirectory() as raw:
+                temp = Path(raw)
+                queue_dir = temp / "queue"
+                merge_log = temp / "merges.log"
+                kubeconfig = temp / "kubeconfig"
+                kubeconfig.write_text("apiVersion: v1\nkind: Config\n", encoding="utf-8")
+                pr_configs = {
+                    "821": {
+                        "head": "1" * 40,
+                        "mergeSha": "a" * 40,
+                        "files": ["kubernetes/apps/observability/kuberhealthy/app/helmrelease.yaml"],
+                    },
+                    "822": {
+                        "head": "2" * 40,
+                        "mergeSha": "b" * 40,
+                        "files": ["kubernetes/apps/rook-ceph/rook-ceph/cluster/helmrelease.yaml"],
+                    },
+                    "823": {
+                        "head": "3" * 40,
+                        "mergeSha": "c" * 40,
+                        "files": ["kubernetes/apps/observability/gatus/app/helmrelease.yaml"],
+                    },
+                }
+                gh, verify = self._make_queue_gh_and_verify(temp, pr_configs, merge_log)
+                shared_env = {
+                    "GH_BIN": str(gh),
+                    "VERIFY_ROLLOUT_BIN": str(verify),
+                    "HOME_K8S_REPO_ROOT": str(self.repo),
+                    "MAINTENANCE_KUBECONFIG": str(kubeconfig),
+                    "ALERTMANAGER_URLS": f"{am.url},{am.url}",
+                    "MAINTENANCE_ALLOW_DUPLICATE_MEMBERS": "1",
+                    "MAINTENANCE_LOCK_FILE": str(temp / "begin.lock"),
+                    "MAINTENANCE_VERIFY_TIMEOUT_SECONDS": "2",
+                    "HOME_K8S_DELIVERY_QUEUE_DIR": str(queue_dir),
+                    "TMPDIR": str(temp),
+                }
+                p1_entered, p1_release = temp / "p1-entered", temp / "p1-release"
+                p2_entered, p2_release = temp / "p2-entered", temp / "p2-release"
+                procs: list[subprocess.Popen[str]] = []
+                try:
+                    p1 = subprocess.Popen(
+                        [
+                            str(self.repo / "scripts/pr-deliver"),
+                            "821",
+                            "--merge",
+                            "--interval",
+                            "1",
+                            "--queue-timeout",
+                            "30",
+                            "--maintenance-state-file",
+                            str(temp / "pr-821.json"),
+                        ],
+                        cwd=self.repo,
+                        env=clean_subprocess_env(
+                            extra={
+                                **shared_env,
+                                "VERIFY_ENTERED": str(p1_entered),
+                                "VERIFY_RELEASE": str(p1_release),
+                            }
+                        ),
+                        text=True,
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.PIPE,
+                    )
+                    procs.append(p1)
+                    self._wait_until(lambda: p1_entered.exists(), message="PR 821 never entered verify")
+
+                    p2 = subprocess.Popen(
+                        [
+                            str(self.repo / "scripts/pr-deliver"),
+                            "822",
+                            "--merge",
+                            "--interval",
+                            "1",
+                            "--queue-timeout",
+                            "30",
+                            "--maintenance-state-file",
+                            str(temp / "pr-822.json"),
+                        ],
+                        cwd=self.repo,
+                        env=clean_subprocess_env(
+                            extra={
+                                **shared_env,
+                                "VERIFY_ENTERED": str(p2_entered),
+                                "VERIFY_RELEASE": str(p2_release),
+                            }
+                        ),
+                        text=True,
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.PIPE,
+                    )
+                    procs.append(p2)
+                    self._wait_until(
+                        lambda: any("pr-822-" in p.name for p in queue_dir.glob("*.json")),
+                        message="Exclusive PR 822 never entered queue",
+                    )
+
+                    p3 = subprocess.Popen(
+                        [
+                            str(self.repo / "scripts/pr-deliver"),
+                            "823",
+                            "--merge",
+                            "--interval",
+                            "1",
+                            "--queue-timeout",
+                            "30",
+                            "--maintenance-state-file",
+                            str(temp / "pr-823.json"),
+                        ],
+                        cwd=self.repo,
+                        env=clean_subprocess_env(extra=shared_env),
+                        text=True,
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.PIPE,
+                    )
+                    procs.append(p3)
+                    self._wait_until(
+                        lambda: any("pr-823-" in p.name for p in queue_dir.glob("*.json")),
+                        message="Later PR 823 never entered queue behind exclusive PR 822",
+                    )
+                    self.assertFalse(p2_entered.exists(), "Exclusive PR 822 merged while PR 821 was active")
+
+                    p1_release.write_text("go", encoding="utf-8")
+                    self._wait_until(lambda: p2_entered.exists(), message="Exclusive PR 822 never started after PR 821 ended")
+                    # While exclusive PR 822 holds the window, PR 823 must still wait.
+                    self.assertEqual(merge_log.read_text().splitlines(), ["821", "822"])
+
+                    p2_release.write_text("go", encoding="utf-8")
+                    for proc, label in ((p1, "821"), (p2, "822"), (p3, "823")):
+                        out, err = proc.communicate(timeout=20)
+                        self.assertEqual(proc.returncode, 0, f"PR {label} failed:\n{out}\n{err}")
+                    self.assertEqual(merge_log.read_text().splitlines(), ["821", "822", "823"])
+                finally:
+                    p1_release.write_text("go", encoding="utf-8")
+                    p2_release.write_text("go", encoding="utf-8")
+                    for proc in procs:
+                        if proc.poll() is None:
+                            proc.kill()
+                        proc.communicate(timeout=5)
+        finally:
+            am.close()
+
+    def test_pr_deliver_dead_queued_process_does_not_block_queue(self) -> None:
+        am = self._start_fake_alertmanager()
+        try:
+            with tempfile.TemporaryDirectory() as raw:
+                temp = Path(raw)
+                queue_dir = temp / "queue"
+                merge_log = temp / "merges.log"
+                kubeconfig = temp / "kubeconfig"
+                kubeconfig.write_text("apiVersion: v1\nkind: Config\n", encoding="utf-8")
+                pr_configs = {
+                    "831": {
+                        "head": "1" * 40,
+                        "mergeSha": "a" * 40,
+                        "files": ["kubernetes/apps/observability/kuberhealthy/app/helmrelease.yaml"],
+                    },
+                    "832": {
+                        "head": "2" * 40,
+                        "mergeSha": "b" * 40,
+                        "files": ["kubernetes/apps/observability/kuberhealthy/app/helmrelease.yaml"],
+                    },
+                    "833": {
+                        "head": "3" * 40,
+                        "mergeSha": "c" * 40,
+                        "files": ["kubernetes/apps/observability/kuberhealthy/app/helmrelease.yaml"],
+                    },
+                }
+                gh, verify = self._make_queue_gh_and_verify(temp, pr_configs, merge_log)
+                shared_env = {
+                    "GH_BIN": str(gh),
+                    "VERIFY_ROLLOUT_BIN": str(verify),
+                    "HOME_K8S_REPO_ROOT": str(self.repo),
+                    "MAINTENANCE_KUBECONFIG": str(kubeconfig),
+                    "ALERTMANAGER_URLS": f"{am.url},{am.url}",
+                    "MAINTENANCE_ALLOW_DUPLICATE_MEMBERS": "1",
+                    "MAINTENANCE_LOCK_FILE": str(temp / "begin.lock"),
+                    "MAINTENANCE_VERIFY_TIMEOUT_SECONDS": "2",
+                    "HOME_K8S_DELIVERY_QUEUE_DIR": str(queue_dir),
+                    "TMPDIR": str(temp),
+                }
+                p1_entered, p1_release = temp / "p1-entered", temp / "p1-release"
+                procs: list[subprocess.Popen[str]] = []
+                try:
+                    p1 = subprocess.Popen(
+                        [
+                            str(self.repo / "scripts/pr-deliver"),
+                            "831",
+                            "--merge",
+                            "--interval",
+                            "1",
+                            "--queue-timeout",
+                            "30",
+                            "--maintenance-state-file",
+                            str(temp / "pr-831.json"),
+                        ],
+                        cwd=self.repo,
+                        env=clean_subprocess_env(
+                            extra={
+                                **shared_env,
+                                "VERIFY_ENTERED": str(p1_entered),
+                                "VERIFY_RELEASE": str(p1_release),
+                            }
+                        ),
+                        text=True,
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.PIPE,
+                    )
+                    procs.append(p1)
+                    self._wait_until(lambda: p1_entered.exists(), message="PR 831 never entered verify")
+
+                    p2 = subprocess.Popen(
+                        [
+                            str(self.repo / "scripts/pr-deliver"),
+                            "832",
+                            "--merge",
+                            "--interval",
+                            "1",
+                            "--queue-timeout",
+                            "30",
+                            "--maintenance-state-file",
+                            str(temp / "pr-832.json"),
+                        ],
+                        cwd=self.repo,
+                        env=clean_subprocess_env(extra=shared_env),
+                        text=True,
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.PIPE,
+                    )
+                    procs.append(p2)
+                    self._wait_until(
+                        lambda: any("pr-832-" in p.name for p in queue_dir.glob("*.json")),
+                        message="PR 832 never entered queue",
+                    )
+                    # Hard-kill PR 832 while its queue file remains on disk.
+                    p2.kill()
+                    p2.communicate(timeout=5)
+                    self.assertTrue(
+                        any("pr-832-" in p.name for p in queue_dir.glob("*.json")),
+                        "expected stale queue file to remain after SIGKILL",
+                    )
+
+                    p3 = subprocess.Popen(
+                        [
+                            str(self.repo / "scripts/pr-deliver"),
+                            "833",
+                            "--merge",
+                            "--interval",
+                            "1",
+                            "--queue-timeout",
+                            "30",
+                            "--maintenance-state-file",
+                            str(temp / "pr-833.json"),
+                        ],
+                        cwd=self.repo,
+                        env=clean_subprocess_env(extra=shared_env),
+                        text=True,
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.PIPE,
+                    )
+                    procs.append(p3)
+                    p1_release.write_text("go", encoding="utf-8")
+                    out1, err1 = p1.communicate(timeout=20)
+                    out3, err3 = p3.communicate(timeout=20)
+                    self.assertEqual(p1.returncode, 0, f"PR 831 failed:\n{out1}\n{err1}")
+                    self.assertEqual(p3.returncode, 0, f"PR 833 failed:\n{out3}\n{err3}")
+                    self.assertEqual(merge_log.read_text().splitlines(), ["831", "833"])
+                    self.assertFalse(any("pr-832-" in p.name for p in queue_dir.glob("*.json")))
+                finally:
+                    p1_release.write_text("go", encoding="utf-8")
+                    for proc in procs:
+                        if proc.poll() is None:
+                            proc.kill()
+                        proc.communicate(timeout=5)
+        finally:
+            am.close()
+
+    def test_pr_deliver_post_wait_recheck_stops_on_changed_head_failed_check_or_conflict(self) -> None:
+        cases = (
+            ("changed_head", {"recheckHead": "f" * 40}, "PR head changed while waiting"),
+            ("failed_check", {"recheckChecksExit": 1}, "required checks are no longer passing"),
+            (
+                "merge_conflict",
+                {"mergeable": "CONFLICTING", "mergeStateStatus": "DIRTY"},
+                "merge conflict after waiting",
+            ),
+        )
+        for case_name, override, expected_err in cases:
+            with self.subTest(case=case_name):
+                am = self._start_fake_alertmanager()
+                try:
+                    with tempfile.TemporaryDirectory() as raw:
+                        temp = Path(raw)
+                        queue_dir = temp / "queue"
+                        merge_log = temp / "merges.log"
+                        kubeconfig = temp / "kubeconfig"
+                        kubeconfig.write_text("apiVersion: v1\nkind: Config\n", encoding="utf-8")
+                        # Seed an active conflicting silence so PR 841 waits, then expire it once queued.
+                        other = am.add_managed_silence("active-other", "PR #800")
+                        am.silences[other]["comment"] += '\nmaintenance-kustomizations: ["kuberhealthy"]'
+                        pr_configs = {
+                            "841": {
+                                "head": "1" * 40,
+                                "mergeSha": "a" * 40,
+                                "files": ["kubernetes/apps/observability/kuberhealthy/app/helmrelease.yaml"],
+                                **override,
+                            }
+                        }
+                        gh, verify = self._make_queue_gh_and_verify(temp, pr_configs, merge_log)
+                        env = clean_subprocess_env(
+                            extra={
+                                "GH_BIN": str(gh),
+                                "VERIFY_ROLLOUT_BIN": str(verify),
+                                "HOME_K8S_REPO_ROOT": str(self.repo),
+                                "MAINTENANCE_KUBECONFIG": str(kubeconfig),
+                                "ALERTMANAGER_URLS": f"{am.url},{am.url}",
+                                "MAINTENANCE_ALLOW_DUPLICATE_MEMBERS": "1",
+                                "MAINTENANCE_LOCK_FILE": str(temp / "begin.lock"),
+                                "MAINTENANCE_VERIFY_TIMEOUT_SECONDS": "2",
+                                "HOME_K8S_DELIVERY_QUEUE_DIR": str(queue_dir),
+                                "TMPDIR": str(temp),
+                            }
+                        )
+                        proc = subprocess.Popen(
+                            [
+                                str(self.repo / "scripts/pr-deliver"),
+                                "841",
+                                "--merge",
+                                "--interval",
+                                "1",
+                                "--queue-timeout",
+                                "15",
+                                "--maintenance-state-file",
+                                str(temp / "pr-841.json"),
+                            ],
+                            cwd=self.repo,
+                            env=env,
+                            text=True,
+                            stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE,
+                        )
+                        try:
+                            assert proc.stdout is not None
+                            seen_wait = False
+                            for line in proc.stdout:
+                                if "waiting for conflicting window" in line:
+                                    seen_wait = True
+                                    break
+                            self.assertTrue(seen_wait, "PR 841 never entered conflict wait")
+                            am.silences[other]["status"]["state"] = "expired"
+                            out, err = proc.communicate(timeout=15)
+                        finally:
+                            if proc.poll() is None:
+                                proc.kill()
+                                proc.communicate(timeout=5)
+                        self.assertEqual(proc.returncode, 1, f"stdout:\n{out}\nstderr:\n{err}")
+                        self.assertIn(expected_err, err)
+                        self.assertFalse(merge_log.exists(), "merge must not run after failed recheck")
+                        self.assertEqual(am.posts, [], "no maintenance window may open on failed recheck")
+                finally:
+                    am.close()
+
+        # Transient mergeable=UNKNOWN after waiting retries cleanly once GitHub computes MERGEABLE.
+        am = self._start_fake_alertmanager()
+        try:
+            with tempfile.TemporaryDirectory() as raw:
+                temp = Path(raw)
+                queue_dir = temp / "queue"
+                merge_log = temp / "merges.log"
+                kubeconfig = temp / "kubeconfig"
+                kubeconfig.write_text("apiVersion: v1\nkind: Config\n", encoding="utf-8")
+                other = am.add_managed_silence("active-other", "PR #800")
+                am.silences[other]["comment"] += '\nmaintenance-kustomizations: ["kuberhealthy"]'
+                pr_configs = {
+                    "842": {
+                        "head": "1" * 40,
+                        "mergeSha": "a" * 40,
+                        "files": ["kubernetes/apps/observability/kuberhealthy/app/helmrelease.yaml"],
+                        "recheckSequence": [
+                            {"mergeable": "UNKNOWN", "mergeStateStatus": "UNKNOWN"},
+                            {"mergeable": "MERGEABLE", "mergeStateStatus": "CLEAN"},
+                        ],
+                    }
+                }
+                gh, verify = self._make_queue_gh_and_verify(temp, pr_configs, merge_log)
+                env = clean_subprocess_env(
+                    extra={
+                        "GH_BIN": str(gh),
+                        "VERIFY_ROLLOUT_BIN": str(verify),
+                        "HOME_K8S_REPO_ROOT": str(self.repo),
+                        "MAINTENANCE_KUBECONFIG": str(kubeconfig),
+                        "ALERTMANAGER_URLS": f"{am.url},{am.url}",
+                        "MAINTENANCE_ALLOW_DUPLICATE_MEMBERS": "1",
+                        "MAINTENANCE_LOCK_FILE": str(temp / "begin.lock"),
+                        "MAINTENANCE_VERIFY_TIMEOUT_SECONDS": "2",
+                        "HOME_K8S_DELIVERY_QUEUE_DIR": str(queue_dir),
+                        "TMPDIR": str(temp),
+                    }
+                )
+                proc = subprocess.Popen(
+                    [
+                        str(self.repo / "scripts/pr-deliver"),
+                        "842",
+                        "--merge",
+                        "--interval",
+                        "1",
+                        "--queue-timeout",
+                        "15",
+                        "--maintenance-state-file",
+                        str(temp / "pr-842.json"),
+                    ],
+                    cwd=self.repo,
+                    env=env,
+                    text=True,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                )
+                try:
+                    assert proc.stdout is not None
+                    seen_wait = False
+                    for line in proc.stdout:
+                        if "waiting for conflicting window" in line:
+                            seen_wait = True
+                            break
+                    self.assertTrue(seen_wait, "PR 842 never entered conflict wait")
+                    am.silences[other]["status"]["state"] = "expired"
+                    out, err = proc.communicate(timeout=15)
+                finally:
+                    if proc.poll() is None:
+                        proc.kill()
+                        proc.communicate(timeout=5)
+                self.assertEqual(proc.returncode, 0, f"stdout:\n{out}\nstderr:\n{err}")
+                self.assertEqual(merge_log.read_text().splitlines(), ["842"])
+        finally:
+            am.close()
+
+    def test_pr_deliver_queue_timeout_and_unhealthy_alertmanager_exit_codes(self) -> None:
+        am = self._start_fake_alertmanager()
+        try:
+            with tempfile.TemporaryDirectory() as raw:
+                temp = Path(raw)
+                queue_dir = temp / "queue"
+                merge_log = temp / "merges.log"
+                kubeconfig = temp / "kubeconfig"
+                kubeconfig.write_text("apiVersion: v1\nkind: Config\n", encoding="utf-8")
+                pr_configs = {
+                    "851": {
+                        "head": "1" * 40,
+                        "mergeSha": "a" * 40,
+                        "files": ["kubernetes/apps/observability/kuberhealthy/app/helmrelease.yaml"],
+                    },
+                    "852": {
+                        "head": "2" * 40,
+                        "mergeSha": "b" * 40,
+                        "files": ["kubernetes/apps/observability/kuberhealthy/app/helmrelease.yaml"],
+                        "recheckDelay": 1.2,
+                    },
+                }
+                gh, verify = self._make_queue_gh_and_verify(temp, pr_configs, merge_log)
+                base_env = clean_subprocess_env(
+                    extra={
+                        "GH_BIN": str(gh),
+                        "VERIFY_ROLLOUT_BIN": str(verify),
+                        "HOME_K8S_REPO_ROOT": str(self.repo),
+                        "MAINTENANCE_KUBECONFIG": str(kubeconfig),
+                        "ALERTMANAGER_URLS": f"{am.url},{am.url}",
+                        "MAINTENANCE_ALLOW_DUPLICATE_MEMBERS": "1",
+                        "MAINTENANCE_LOCK_FILE": str(temp / "begin.lock"),
+                        "MAINTENANCE_VERIFY_TIMEOUT_SECONDS": "2",
+                        "HOME_K8S_DELIVERY_QUEUE_DIR": str(queue_dir),
+                        "TMPDIR": str(temp),
+                    }
+                )
+
+                # Reaching --queue-timeout exits 4 (distinct from 1) and merges nothing.
+                other = am.add_managed_silence("active-other", "PR #800")
+                am.silences[other]["comment"] += '\nmaintenance-kustomizations: ["kuberhealthy"]'
+                timed_out = subprocess.run(
+                    [
+                        str(self.repo / "scripts/pr-deliver"),
+                        "851",
+                        "--merge",
+                        "--interval",
+                        "1",
+                        "--queue-timeout",
+                        "1",
+                        "--maintenance-state-file",
+                        str(temp / "pr-851-timeout.json"),
+                    ],
+                    cwd=self.repo,
+                    env=base_env,
+                    text=True,
+                    capture_output=True,
+                    timeout=15,
+                )
+                self.assertEqual(timed_out.returncode, 4, timed_out.stderr)
+                self.assertIn("timed out", timed_out.stderr)
+                self.assertFalse(merge_log.exists())
+                self.assertEqual(am.posts, [])
+
+                # If the blocker clears just before a slow recheck runs past --queue-timeout,
+                # pr-deliver still exits 4 without opening a maintenance window or merging.
+                slow_proc = subprocess.Popen(
+                    [
+                        str(self.repo / "scripts/pr-deliver"),
+                        "852",
+                        "--merge",
+                        "--interval",
+                        "1",
+                        "--queue-timeout",
+                        "2",
+                        "--maintenance-state-file",
+                        str(temp / "pr-852-slow-recheck.json"),
+                    ],
+                    cwd=self.repo,
+                    env=base_env,
+                    text=True,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                )
+                try:
+                    assert slow_proc.stdout is not None
+                    seen_wait = False
+                    for line in slow_proc.stdout:
+                        if "waiting for conflicting window" in line:
+                            seen_wait = True
+                            break
+                    self.assertTrue(seen_wait, "PR 852 never entered conflict wait")
+                    am.silences[other]["status"]["state"] = "expired"
+                    slow_out, slow_err = slow_proc.communicate(timeout=15)
+                finally:
+                    if slow_proc.poll() is None:
+                        slow_proc.kill()
+                        slow_proc.communicate(timeout=5)
+                self.assertEqual(slow_proc.returncode, 4, f"stdout:\n{slow_out}\nstderr:\n{slow_err}")
+                self.assertIn("timed out", slow_err)
+                self.assertFalse(merge_log.exists())
+                self.assertEqual(am.posts, [])
+
+                # Unhealthy Alertmanager fails immediately with exit 1 instead of waiting for --queue-timeout.
+                am.peers = [{"name": "am-0"}]
+                unhealthy = subprocess.run(
+                    [
+                        str(self.repo / "scripts/pr-deliver"),
+                        "851",
+                        "--merge",
+                        "--interval",
+                        "1",
+                        "--queue-timeout",
+                        "30",
+                        "--maintenance-state-file",
+                        str(temp / "pr-851-unhealthy.json"),
+                    ],
+                    cwd=self.repo,
+                    env=base_env,
+                    text=True,
+                    capture_output=True,
+                    timeout=10,
+                )
+                self.assertEqual(unhealthy.returncode, 1, unhealthy.stderr)
+                self.assertIn("two ready peers", unhealthy.stderr)
+                self.assertFalse(merge_log.exists())
+                self.assertEqual(am.posts, [])
+        finally:
+            am.close()
 
     def test_kubernetes_apply_ks_resolves_single_cluster_path_and_dry_run_spacing(self) -> None:
         with tempfile.TemporaryDirectory() as raw:

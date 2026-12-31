@@ -261,6 +261,10 @@ function ownsTargetPath(ksPath, targetFile) {
   return ksPath.startsWith(prefix) && /^[a-z0-9][a-z0-9-]*$/.test(ksPath.slice(prefix.length));
 }
 
+function targetKustomization(target) {
+  return path.posix.basename(path.posix.dirname(path.posix.dirname(target.file)));
+}
+
 function maintenanceScope(target, kustomizations) {
   // Only ordinary workload categories can be independent. Every platform
   // namespace remains protected, including dependencies not expressed in Flux
@@ -277,7 +281,7 @@ function maintenanceScope(target, kustomizations) {
     const category = ks.spec?.path?.match(/^\.\/kubernetes\/apps\/([a-z0-9-]+)\//)?.[1];
     for (const ns of namespaces(ks)) (workloads.has(category) ? workloadNamespaces : protectedNamespaces).add(ns);
   }
-  const root = path.posix.basename(path.posix.dirname(path.posix.dirname(target.file)));
+  const root = targetKustomization(target);
   assert(ownsTargetPath(byName.get(root)?.spec?.path, target.file), 'Target Flux owner missing or changed');
   const visited = new Set();
   const visit = name => {
@@ -335,7 +339,7 @@ async function verifyRollout(target, mergeSha, token, yaml, options = {}) {
   const hr = yaml.parse(text);
   assert(hr.spec?.values?.controllers && hr.metadata?.name, 'Fast targets require an app-template HelmRelease');
   const release = hr.spec.releaseName || hr.metadata.name;
-  const ownerName = path.posix.basename(path.posix.dirname(path.posix.dirname(target.file)));
+  const ownerName = targetKustomization(target);
   const matches = Object.values(hr.spec.values.controllers).flatMap(c => Object.values(c.containers || {})).filter(c => c.image?.repository === target.image);
   assert.equal(matches.length, 1, 'Expected exactly one allowlisted container');
   const container = matches[0];
@@ -469,6 +473,7 @@ async function stageMaintenanceHelper(baseSha, token, options = {}) {
   const helper = path.join(scriptsDir, 'cluster-maintenance');
   fs.writeFileSync(helper, await read('scripts/cluster-maintenance', baseSha, token), { mode: 0o700 });
   fs.writeFileSync(path.join(libDir, '__init__.py'), await read('scripts/lib/__init__.py', baseSha, token), { mode: 0o600 });
+  fs.writeFileSync(path.join(libDir, 'rollout_scope.py'), await read('scripts/lib/rollout_scope.py', baseSha, token), { mode: 0o600 });
   const entries = await api(`/repos/$${REPOSITORY}/contents/scripts/lib/maintenance?ref=$${encodeURIComponent(baseSha)}`, token);
   assert(Array.isArray(entries), 'Maintenance package directory listing must be an array');
   const pyEntries = entries.filter(entry => entry && typeof entry.name === 'string' && entry.name.endsWith('.py'));
@@ -483,6 +488,16 @@ async function stageMaintenanceHelper(baseSha, token, options = {}) {
   return helper;
 }
 
+function maintenanceBeginArgs(candidate, scopeFile) {
+  return [
+    '--reason', `fast-update PR $${candidate.pr.number}: $${candidate.target.image}`,
+    '--duration', '30m',
+    '--scope-file', scopeFile,
+    '--kustomization', targetKustomization(candidate.target),
+    '--force'
+  ];
+}
+
 async function openWindow(candidate, baseSha, token) {
   try {
     const helper = await stageMaintenanceHelper(baseSha, token);
@@ -490,7 +505,7 @@ async function openWindow(candidate, baseSha, token) {
     const scopeFile = path.join(WORK, 'maintenance-scope.json');
     fs.writeFileSync(scopeFile, JSON.stringify(scope), { mode: 0o600 });
     report({ phase: 'maintenance-scope', ...scope });
-    const args = ['--reason', `fast-update PR $${candidate.pr.number}: $${candidate.target.image}`, '--duration', '30m', '--scope-file', scopeFile, '--force'];
+    const args = maintenanceBeginArgs(candidate, scopeFile);
     const window = maintenance(helper, 'begin', args);
     assert(window.silenceId && window.state === 'active');
     window.helper = helper;
@@ -514,7 +529,7 @@ function refusal(error) {
   return line ? { refusal: line.slice(0, 500) } : {};
 }
 
-module.exports = { targetsFromPreset, buildConfig, pinOnlyPatch, imageOnlyChange, checksPass, REQUIRED_CHECKS, installationToken, ownsTargetPath, maintenanceScope, maintenance, stageMaintenanceHelper, verifyRollout, inClusterConfig, failureDetails, github, readyPull };
+module.exports = { targetsFromPreset, buildConfig, pinOnlyPatch, imageOnlyChange, checksPass, REQUIRED_CHECKS, installationToken, ownsTargetPath, targetKustomization, maintenanceScope, maintenanceBeginArgs, maintenance, stageMaintenanceHelper, verifyRollout, inClusterConfig, failureDetails, github, readyPull };
 if (require.main === module) main().catch(error => {
   // Error objects from HTTP clients or child processes can contain credentials.
   report({ phase: 'failed', ...failureDetails(error), message: 'Fast-update run failed; inspect operation and cause codes' });

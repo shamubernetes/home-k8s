@@ -245,18 +245,25 @@ live cluster resources must create a bounded maintenance silence immediately bef
 the first live mutation. Use `scripts/cluster-maintenance begin` (or let
 `scripts/pr-deliver <pr> --merge` manage the full begin/renew/end lifecycle for PR merges); do not construct
 ad hoc Alertmanager payloads. For unattended and concurrent runs, use a 30-minute lease
-(`--duration 30m`), an isolated per-PR `MAINTENANCE_STATE_FILE`, and `--scope-file`
-when work is confined to ordinary workload namespaces (leaving unrelated workload
-alerts visible and allowing disjoint concurrent windows). Use `--independent-silence`,
-`--recover-active-alert` + `--recovery-plan`, and `repair` only per
+(`--duration 30m`), an isolated per-PR `MAINTENANCE_STATE_FILE`, repeatable
+`--kustomization <name>` targets (taken from `discover_kustomization_targets`), and
+`--scope-file` when work is confined to ordinary workload namespaces (leaving unrelated
+workload alerts visible while keeping silence matchers unchanged). Windows with
+recorded Kustomizations run concurrently when they share no Kustomization and neither
+targets an exclusive system (`rook-ceph`, `cilium`, `cloudnative-pg`, `flux-operator`,
+`flux-instance`, or `kubernetes/flux/` — defined in `EXCLUSIVE_KUSTOMIZATIONS` in
+`scripts/lib/rollout_scope.py`). Windows with no recorded Kustomizations keep the
+legacy concurrency rules. Use `--recover-active-alert` + `--recovery-plan`, `repair`,
+and manual `--independent-silence` (for unrecorded windows only) per
 `scripts/cluster-maintenance --help`. The helper coordinates concurrent starts with a
 continuously renewed Kubernetes Lease, then releases it through resource-versioned
 expiration so an earlier operator cannot delete a successor's lock. Release failures
 warn without hiding an already verified silence ID, and the Lease ages out safely.
-The helper fails closed when Alertmanager HA is not ready, an unrelated unsilenced
-warning or critical alert already exists, another owned maintenance window is active,
-or both concrete Alertmanager pods do not report the same active silence and expected
-alert coverage. Persistent known hardware baselines (such as
+`begin` exits with code `4` on a conflicting active maintenance window so callers can
+queue and wait, while failing immediately with code `1` when Alertmanager HA is not
+ready, an unrelated unsilenced warning or critical alert already exists, or both
+concrete Alertmanager pods do not report the same active silence and expected alert
+coverage. Persistent known hardware baselines (such as
 `alertname=SmartDeviceInterfaceSlow,kubernetes_node=k8s-rhea,device=sda`) are managed
 declaratively in Git as `observability.giantswarm.io/v1alpha2` `Silence` CRs under
 `kubernetes/apps/observability/silence-operator/silences/` via `silence-operator`. For
@@ -414,7 +421,7 @@ task kubernetes:new-app category=tools app=example args="--image docker.io/libra
 For focused YAML validation, `scripts/validate-yaml` automatically recognizes a single `kubernetes/apps/<category>/<app>` root and runs the canonical `scripts/validate-app --offline` workflow. This avoids reading whichever Kubernetes context happens to be active. Set `VALIDATE_YAML_APP_MODE=online` only when cluster-backed substitution and server-side dry-run are intentional. Exit code `201` from yayamlls is explained as a schema failure or unsupported schema instead of being returned without context.
 
 
-For PR delivery, use `scripts/pr-deliver <pr> [--repo owner/name] [--merge]`. It keeps one watcher per repository/PR, follows a changed head SHA instead of reporting stale checks, gates destructive storage/backup/prune-protection removals (`--approve-destructive`), refuses `--auto` on live Flux PRs, and for live `--merge` automatically opens a bounded 30-minute `cluster-maintenance` window (namespace-scoped for ordinary workload apps, cluster-wide for platform/shared changes, always with an isolated per-PR `MAINTENANCE_STATE_FILE`), merges with `--match-head-commit`, verifies exact-revision Flux convergence and child workload health via `scripts/verify-rollout --commit <merge-sha>`, and closes the silence through `scripts/cluster-maintenance end` (confirming Alertmanager is clean).
+For PR delivery, use `scripts/pr-deliver <pr> [--repo owner/name] [--merge]`. It keeps one watcher per repository/PR, follows a changed head SHA instead of reporting stale checks, gates destructive storage/backup/prune-protection removals (`--approve-destructive`), refuses `--auto` on live Flux PRs, and for live `--merge` automatically opens a bounded 30-minute `cluster-maintenance` window recording target Flux Kustomizations via `--kustomization` (with `--scope-file` for ordinary workload apps and cluster-wide matchers for platform/shared changes, always with an isolated per-PR `MAINTENANCE_STATE_FILE`). Disjoint non-exclusive PRs hold concurrent windows automatically; overlapping or exclusive PRs (`rook-ceph`, `cilium`, `cloudnative-pg`, `flux-operator`, `flux-instance`, `kubernetes/flux/`) wait in FIFO order via lock-backed files under `~/.local/state/home-k8s/delivery-queue/` (ignoring dead processes, re-checking PR head, required checks, and mergeability after waiting, and exiting `4` on `--queue-timeout` before merging while failing immediately with `1` on non-conflict refusals like an unhealthy Alertmanager). After opening the window, it merges with `--match-head-commit`, verifies exact-revision Flux convergence and child workload health via `scripts/verify-rollout --commit <merge-sha>`, and closes the silence through `scripts/cluster-maintenance end` (confirming Alertmanager is clean).
 
 To verify a merged commit directly without forcing Flux reconciliation:
 

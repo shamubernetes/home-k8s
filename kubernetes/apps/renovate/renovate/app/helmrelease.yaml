@@ -57,6 +57,7 @@ spec:
               limits:
                 memory: 4Gi
     defaultPodOptions:
+      runtimeClassName: gvisor
       securityContext:
         runAsNonRoot: true
         runAsUser: 12021

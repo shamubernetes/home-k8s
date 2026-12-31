@@ -20,6 +20,7 @@ spec:
           labels:
             app.kubernetes.io/name: renovate-fast
         spec:
+          runtimeClassName: gvisor
           serviceAccountName: renovate-fast
           restartPolicy: Never
           # Prefer the already-cached image without requiring the server to run.

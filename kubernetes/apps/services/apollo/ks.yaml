@@ -15,8 +15,8 @@ spec:
   path: ./kubernetes/apps/services/apollo/prereqs
   prune: true
   sourceRef:
-    kind: GitRepository
-    name: home-kubernetes
+    kind: ExternalArtifact
+    name: services-apollo
   wait: true
 ---
 # yaml-language-server: $schema=https://k8s-schemas.pages.dev/kustomize.toolkit.fluxcd.io/kustomization_v1.json
@@ -36,8 +36,8 @@ spec:
   path: ./kubernetes/apps/services/apollo/app
   prune: true
   sourceRef:
-    kind: GitRepository
-    name: "${KS_GIT_REPO_NAME}"
+    kind: ExternalArtifact
+    name: services-apollo
   wait: true
   interval: "${KS_INTERVAL}"
   retryInterval: "${KS_RETRY_INTERVAL}"

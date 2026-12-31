@@ -12,8 +12,8 @@ spec:
   path: ./kubernetes/apps/kube-system/kubelet-csr-approver/app
   prune: false # never should be deleted
   sourceRef:
-    kind: GitRepository
-    name: "${KS_GIT_REPO_NAME}"
+    kind: ExternalArtifact
+    name: kube-system-kubelet-csr-approver
   wait: false
   interval: "${KS_INTERVAL}"
   retryInterval: "${KS_RETRY_INTERVAL}"

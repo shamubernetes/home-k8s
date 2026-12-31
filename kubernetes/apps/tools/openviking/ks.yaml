@@ -17,8 +17,8 @@ spec:
   path: ./kubernetes/apps/tools/openviking/app
   prune: true
   sourceRef:
-    kind: GitRepository
-    name: "${KS_GIT_REPO_NAME}"
+    kind: ExternalArtifact
+    name: tools-openviking
   wait: false
   interval: "${KS_INTERVAL}"
   retryInterval: "${KS_RETRY_INTERVAL}"
@@ -43,8 +43,8 @@ spec:
   path: ./kubernetes/apps/tools/openviking/backup-backends
   prune: true
   sourceRef:
-    kind: GitRepository
-    name: ${KS_GIT_REPO_NAME}
+    kind: ExternalArtifact
+    name: tools-openviking
   wait: true
   interval: ${KS_INTERVAL}
   retryInterval: ${KS_RETRY_INTERVAL}

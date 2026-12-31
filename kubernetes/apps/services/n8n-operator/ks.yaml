@@ -13,8 +13,8 @@ spec:
   path: ./kubernetes/apps/services/n8n-operator/operator
   prune: true
   sourceRef:
-    kind: GitRepository
-    name: home-kubernetes
+    kind: ExternalArtifact
+    name: services-n8n-operator
   wait: true
   interval: 10m
   retryInterval: 1m
@@ -38,8 +38,8 @@ spec:
   path: ./kubernetes/apps/services/n8n-operator/n8n
   prune: true
   sourceRef:
-    kind: GitRepository
-    name: home-kubernetes
+    kind: ExternalArtifact
+    name: services-n8n-operator
   wait: true
   interval: 10m
   retryInterval: 1m

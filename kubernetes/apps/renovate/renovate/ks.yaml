@@ -17,8 +17,8 @@ spec:
   path: ./kubernetes/apps/renovate/renovate/app
   prune: true
   sourceRef:
-    kind: GitRepository
-    name: "${KS_GIT_REPO_NAME}"
+    kind: ExternalArtifact
+    name: renovate-renovate
   wait: false
   interval: "${KS_INTERVAL}"
   retryInterval: "${KS_RETRY_INTERVAL}"
@@ -38,8 +38,8 @@ spec:
   path: ./kubernetes/apps/renovate/renovate/access
   prune: true
   sourceRef:
-    kind: GitRepository
-    name: "${KS_GIT_REPO_NAME}"
+    kind: ExternalArtifact
+    name: renovate-renovate
   wait: true
   interval: "${KS_INTERVAL}"
   retryInterval: "${KS_RETRY_INTERVAL}"

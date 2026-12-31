@@ -17,8 +17,8 @@ spec:
   path: ./kubernetes/apps/media/grimmory/app
   prune: true
   sourceRef:
-    kind: GitRepository
-    name: "${KS_GIT_REPO_NAME}"
+    kind: ExternalArtifact
+    name: media-grimmory
   wait: false
   healthChecks:
   - apiVersion: external-secrets.io/v1

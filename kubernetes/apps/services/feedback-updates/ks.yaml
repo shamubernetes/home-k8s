@@ -14,6 +14,6 @@ spec:
   path: ./kubernetes/apps/services/feedback-updates/relay
   prune: true
   sourceRef:
-    kind: GitRepository
-    name: home-kubernetes
+    kind: ExternalArtifact
+    name: services-feedback-updates
   wait: true

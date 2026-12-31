@@ -17,8 +17,8 @@ spec:
   path: ./kubernetes/apps/arrs/profilarr/app
   prune: true
   sourceRef:
-    kind: GitRepository
-    name: "${KS_GIT_REPO_NAME}"
+    kind: ExternalArtifact
+    name: arrs-profilarr
   wait: false
   # SnapshotReplication readiness is monitored separately because schedule-only
   # updates can leave observedGeneration stale on otherwise healthy resources.

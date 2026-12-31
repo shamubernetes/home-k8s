@@ -20,8 +20,8 @@ spec:
   path: ./kubernetes/apps/media/kometa/app
   prune: true
   sourceRef:
-    kind: GitRepository
-    name: "${KS_GIT_REPO_NAME}"
+    kind: ExternalArtifact
+    name: media-kometa
   wait: false
   # Replication is verified separately: its observedGeneration may stay stale.
   healthChecks:

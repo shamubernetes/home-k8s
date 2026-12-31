@@ -12,8 +12,8 @@ spec:
   path: ./kubernetes/apps/volsync-system/snapshot-controller/app
   prune: true
   sourceRef:
-    kind: GitRepository
-    name: "${KS_GIT_REPO_NAME}"
+    kind: ExternalArtifact
+    name: volsync-system-snapshot-controller
   wait: true
   interval: "${KS_INTERVAL}"
   retryInterval: "${KS_RETRY_INTERVAL}"

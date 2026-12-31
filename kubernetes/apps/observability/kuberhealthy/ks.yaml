@@ -14,8 +14,8 @@ spec:
   path: ./kubernetes/apps/observability/kuberhealthy/app
   prune: true
   sourceRef:
-    kind: GitRepository
-    name: "${KS_GIT_REPO_NAME}"
+    kind: ExternalArtifact
+    name: observability-kuberhealthy
   wait: true
   interval: "${KS_INTERVAL}"
   retryInterval: "${KS_RETRY_INTERVAL}"
@@ -42,8 +42,8 @@ spec:
   path: ./kubernetes/apps/observability/kuberhealthy/checks
   prune: true
   sourceRef:
-    kind: GitRepository
-    name: "${KS_GIT_REPO_NAME}"
+    kind: ExternalArtifact
+    name: observability-kuberhealthy
   wait: false
   interval: "${KS_INTERVAL}"
   retryInterval: "${KS_RETRY_INTERVAL}"

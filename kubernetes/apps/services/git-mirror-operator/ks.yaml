@@ -12,8 +12,8 @@ spec:
   path: ./kubernetes/apps/services/git-mirror-operator/operator
   prune: true
   sourceRef:
-    kind: GitRepository
-    name: "${KS_GIT_REPO_NAME}"
+    kind: ExternalArtifact
+    name: services-git-mirror-operator
   wait: true
   interval: "${KS_INTERVAL}"
   retryInterval: "${KS_RETRY_INTERVAL}"
@@ -38,8 +38,8 @@ spec:
   path: ./kubernetes/apps/services/git-mirror-operator/app
   prune: true
   sourceRef:
-    kind: GitRepository
-    name: "${KS_GIT_REPO_NAME}"
+    kind: ExternalArtifact
+    name: services-git-mirror-operator
   wait: false
   interval: "${KS_INTERVAL}"
   retryInterval: "${KS_RETRY_INTERVAL}"

@@ -17,8 +17,8 @@ spec:
   path: ./kubernetes/apps/media/audiobookshelf/app
   prune: true
   sourceRef:
-    kind: GitRepository
-    name: "${KS_GIT_REPO_NAME}"
+    kind: ExternalArtifact
+    name: media-audiobookshelf
   wait: false
   # Replication is verified separately: its observedGeneration may stay stale.
   healthChecks:

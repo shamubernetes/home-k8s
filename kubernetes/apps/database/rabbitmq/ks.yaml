@@ -8,8 +8,8 @@ spec:
   path: ./kubernetes/apps/database/rabbitmq/operator/cluster
   prune: true
   sourceRef:
-    kind: GitRepository
-    name: "${KS_GIT_REPO_NAME}"
+    kind: ExternalArtifact
+    name: database-rabbitmq
   healthChecks:
   - apiVersion: apps/v1
     kind: Deployment
@@ -34,8 +34,8 @@ spec:
   path: ./kubernetes/apps/database/rabbitmq/operator/topology
   prune: true
   sourceRef:
-    kind: GitRepository
-    name: "${KS_GIT_REPO_NAME}"
+    kind: ExternalArtifact
+    name: database-rabbitmq
   healthChecks:
   - apiVersion: apps/v1
     kind: Deployment
@@ -67,8 +67,8 @@ spec:
   path: ./kubernetes/apps/database/rabbitmq/cluster
   prune: true
   sourceRef:
-    kind: GitRepository
-    name: "${KS_GIT_REPO_NAME}"
+    kind: ExternalArtifact
+    name: database-rabbitmq
   wait: true
   interval: "${KS_INTERVAL}"
   retryInterval: "${KS_RETRY_INTERVAL}"

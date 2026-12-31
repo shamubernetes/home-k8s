@@ -15,8 +15,8 @@ spec:
   path: ./kubernetes/apps/arrs/radarr-3d/app
   prune: true
   sourceRef:
-    kind: GitRepository
-    name: "${KS_GIT_REPO_NAME}"
+    kind: ExternalArtifact
+    name: arrs-radarr-3d
   wait: false
   interval: "${KS_INTERVAL}"
   retryInterval: "${KS_RETRY_INTERVAL}"

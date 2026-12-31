@@ -12,8 +12,8 @@ spec:
   path: ./kubernetes/apps/op/onepassword-connect/app
   prune: true
   sourceRef:
-    kind: GitRepository
-    name: "${KS_GIT_REPO_NAME}"
+    kind: ExternalArtifact
+    name: op-onepassword-connect
   wait: true
   interval: "${KS_INTERVAL}"
   retryInterval: "${KS_RETRY_INTERVAL}"

@@ -25,7 +25,7 @@ spec:
           app:
             image:
               repository: ghcr.io/maudecode/kanvil
-              tag: experimental@sha256:b0b667a3ca15cc8f0bfba911e7ab6042091e5db072b4b9f694191bc23955cdab
+              tag: experimental@sha256:100cf47b1b62fca31c88c14a323e771f2e6a7de08b15b1bdc730fb8b3f5f8360
             # Kanvil closes its database pools on SIGTERM, so wait until Envoy has stopped sending requests here.
             lifecycle:
               preStop:

@@ -35,11 +35,11 @@ spec:
   hooks:
     beforeSnapshot:
       - runJob:
-          timeout: 12m
+          timeout: 22m
           continueOnFailure: false
           jobSpec:
             backoffLimit: 0
-            activeDeadlineSeconds: 660
+            activeDeadlineSeconds: 1260
             ttlSecondsAfterFinished: 86400
             template:
               metadata:
@@ -67,7 +67,7 @@ spec:
                     image: ghcr.io/home-operations/plex:1.43.6.11212@sha256:afd4533e19711e14c95f2f39d2fefe73076e4959a130f8bde8bbb048e2ad2821
                     command:
                       - timeout
-                      - "600"
+                      - "1200"
                       - bash
                       - /kopiur/capture.sh
                     env: []

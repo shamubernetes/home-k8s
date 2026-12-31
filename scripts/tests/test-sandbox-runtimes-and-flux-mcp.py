@@ -137,6 +137,38 @@ class SandboxRuntimeClassTests(unittest.TestCase):
         self.assertIs(sec_ctx.get("allowPrivilegeEscalation"), False)
         self.assertEqual((sec_ctx.get("capabilities") or {}).get("drop"), ["ALL"])
 
+    def test_renovate_workloads_use_gvisor_runtimeclass(self) -> None:
+        docs = render_kustomize_docs(REPO_ROOT / "kubernetes/apps/renovate/renovate/app")
+        helm_releases = [
+            doc
+            for doc in docs
+            if isinstance(doc, dict)
+            and doc.get("kind") == "HelmRelease"
+            and (doc.get("metadata") or {}).get("name") == "renovate"
+        ]
+        self.assertEqual(len(helm_releases), 1)
+        default_pod_options = (
+            ((helm_releases[0].get("spec") or {}).get("values") or {}).get("defaultPodOptions")
+            or {}
+        )
+        self.assertEqual(default_pod_options.get("runtimeClassName"), "gvisor")
+
+        cronjobs = [
+            doc
+            for doc in docs
+            if isinstance(doc, dict)
+            and doc.get("kind") == "CronJob"
+            and (doc.get("metadata") or {}).get("name") == "renovate-fast"
+        ]
+        self.assertEqual(len(cronjobs), 1)
+        cronjob_pod_spec = (
+            (((cronjobs[0].get("spec") or {}).get("jobTemplate") or {}).get("spec") or {})
+            .get("template", {})
+            .get("spec")
+            or {}
+        )
+        self.assertEqual(cronjob_pod_spec.get("runtimeClassName"), "gvisor")
+
 
 class FluxMcpRbacAndAdmissionPolicyTests(unittest.TestCase):
     def test_flux_operator_mcp_registration_and_least_privilege_rbac(self) -> None:

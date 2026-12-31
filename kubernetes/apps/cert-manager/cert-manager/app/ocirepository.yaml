@@ -13,3 +13,6 @@ spec:
   layerSelector:
     mediaType: application/vnd.cncf.helm.chart.content.v1.tar+gzip
     operation: copy
+  # Unsigned/non-OIDC exception: upstream signs OCI artifacts with a static GCP KMS key
+  # using SHA-512 and --insecure-ignore-tlog rather than Fulcio keyless OIDC, which
+  # Flux OCIRepository.spec.verify (provider: cosign) cannot verify.

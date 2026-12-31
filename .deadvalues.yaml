@@ -1,0 +1,82 @@
+# Deadvalues configuration for shamubernetes/home-k8s.
+# See https://github.com/guarnz/deadvalues/blob/main/docs/configuration.md
+kubeVersion: "1.37"
+
+# Installed cluster CRD API versions so charts gating resources with
+# .Capabilities.APIVersions.Has evaluate as on the live cluster.
+apiVersions:
+- monitoring.coreos.com/v1
+- monitoring.coreos.com/v1/Alertmanager
+- monitoring.coreos.com/v1/PodMonitor
+- monitoring.coreos.com/v1/Probe
+- monitoring.coreos.com/v1/Prometheus
+- monitoring.coreos.com/v1/PrometheusRule
+- monitoring.coreos.com/v1/ServiceMonitor
+- monitoring.coreos.com/v1alpha1/ScrapeConfig
+- gateway.networking.k8s.io/v1
+- gateway.networking.k8s.io/v1/Gateway
+- gateway.networking.k8s.io/v1/HTTPRoute
+- gateway.networking.k8s.io/v1beta1/ReferenceGrant
+- cert-manager.io/v1
+- cert-manager.io/v1/Certificate
+- cert-manager.io/v1/ClusterIssuer
+- external-secrets.io/v1
+- external-secrets.io/v1/ClusterSecretStore
+- external-secrets.io/v1/ExternalSecret
+- snapshot.storage.k8s.io/v1
+- snapshot.storage.k8s.io/v1/VolumeSnapshot
+- cilium.io/v2
+- cilium.io/v2/CiliumNetworkPolicy
+- cilium.io/v2alpha1/CiliumL2AnnouncementPolicy
+- kyverno.io/v1/ClusterPolicy
+- postgresql.cnpg.io/v1/Cluster
+- ceph.rook.io/v1/CephCluster
+- grafana.integreatly.org/v1beta1/GrafanaDashboard
+- dragonflydb.io/v1alpha1/Dragonfly
+- rabbitmq.com/v1beta1/RabbitmqCluster
+- kopiur.home-operations.com/v1alpha1/SnapshotPolicy
+
+# Synthetic placeholders for Flux postBuild variables supplied at reconcile time
+# from SOPS-encrypted cluster-secrets and cluster-wide ConfigMaps.
+flux:
+  substitute:
+    CLUSTER_INTERNAL_CIDR: "10.69.0.0/16"
+    DEV_DOMAIN: "dev.example.com"
+    GAME_DOMAIN: "game.example.com"
+    HOME_DOMAIN: "example.com"
+    IPAM_IP_ADGUARD_0: "192.0.2.200"
+    IPAM_IP_ADGUARD_1: "192.0.2.201"
+    IPAM_IP_ADGUARD_2: "192.0.2.202"
+    IPAM_IP_ENVOY_EXTERNAL: "192.0.2.247"
+    IPAM_IP_ENVOY_INTERNAL: "192.0.2.248"
+    IPAM_IP_GATEWAY: "192.0.2.1"
+    IPAM_IP_MOSQUITTO: "192.0.2.205"
+    IPAM_IP_NFS: "192.0.2.10"
+    IPAM_IP_PLEX: "192.0.2.230"
+    IPAM_IP_POSTGRES: "192.0.2.220"
+    IPAM_IP_RUSTDESK: "192.0.2.235"
+    IPAM_LB_RANGE_END: "192.0.2.250"
+    IPAM_LB_RANGE_START: "192.0.2.200"
+    KOPIUR_R2_ENDPOINT: "r2.example.invalid"
+    KS_GIT_REPO_NAME: "home-kubernetes"
+    KS_INTERVAL: "30m"
+    KS_NAMESPACE: "flux-system"
+    KS_RETRY_INTERVAL: "1m"
+    KS_TIMEOUT: "5m"
+    R2_ENDPOINT: "r2.example.invalid"
+    SECRET_ACME_EMAIL: "acme@example.com"
+    SECRET_CLOUDFLARE_TUNNEL_ID: "00000000-0000-0000-0000-000000000000"
+    TIMEZONE: "America/New_York"
+
+# Minimal intentional exceptions for values deliberately retained in GitOps.
+ignore:
+- app: kube-prometheus-stack
+  # CRDs are managed separately by prometheus-operator-crds alongside
+  # install.crds: Skip / upgrade.crds: Skip; helm template does not render crds/.
+  keys:
+  - crds.enabled
+- app: home-assistant
+  # The code-server sidecar is kept disabled (enabled: false) with Renovate-pinned
+  # image and config ready to toggle back on without re-scaffolding.
+  keys:
+  - controllers.home-assistant.containers.code-server.**

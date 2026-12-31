@@ -12,3 +12,5 @@ spec:
   layerSelector:
     mediaType: application/vnd.cncf.helm.chart.content.v1.tar+gzip
     operation: copy
+  # Unsigned exception: upstream docker.io/envoyproxy/gateway-helm publishes no
+  # Cosign .sig tag or OCI 1.1 referrer signature bundle.

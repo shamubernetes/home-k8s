@@ -4,8 +4,8 @@ kind: Namespace
 metadata:
   name: observability
   labels:
-    # node-exporter, smartctl-exporter, and victoria-logs-collector require hostPath/hostNetwork/privileged.
-    pod-security.kubernetes.io/enforce: privileged
+    # Privileged node DaemonSets run in observability-agents; remaining workloads comply with baseline.
+    pod-security.kubernetes.io/enforce: baseline
     pod-security.kubernetes.io/warn: restricted
     pod-security.kubernetes.io/audit: restricted
   annotations:

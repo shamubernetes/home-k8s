@@ -23,7 +23,7 @@ EXTERNAL_DNS_CF_RULES = ROOT / "kubernetes/apps/network/external-dns/cloudflare/
 EXTERNAL_DNS_UNIFI_RULES = ROOT / "kubernetes/apps/network/external-dns/unifi/prometheusrule.yaml"
 FLUX_RULES = ROOT / "kubernetes/apps/flux-system/monitoring/app/prometheusrule.yaml"
 TALOS_LOGS_RELAY_RULES = (
-    ROOT / "kubernetes/apps/observability/talos-logs-relay/app/prometheusrule.yaml"
+    ROOT / "kubernetes/apps/observability-agents/talos-logs-relay/app/prometheusrule.yaml"
 )
 TALOS_BACKUP_RULES = (
     ROOT / "kubernetes/apps/system-upgrade/talos-backup/app/prometheusrule.yaml"
@@ -31,7 +31,7 @@ TALOS_BACKUP_RULES = (
 CEPH_STORAGE_RULES = (
     ROOT / "kubernetes/apps/observability/kube-prometheus-stack/app/ceph-storage-prometheusrule.yaml"
 )
-SMARTCTL_RULES = ROOT / "kubernetes/apps/observability/smartctl-exporter/app/prometheusrule.yaml"
+SMARTCTL_RULES = ROOT / "kubernetes/apps/observability-agents/smartctl-exporter/app/prometheusrule.yaml"
 PROMTOOL = os.environ.get("PROMTOOL", "promtool")
 
 
@@ -1601,7 +1601,7 @@ class PrometheusAlertRuleTests(unittest.TestCase):
         import urllib.request
         from http.server import ThreadingHTTPServer
 
-        bridge_path = ROOT / "kubernetes/apps/observability/smart-maintenance/app/metrics-bridge.py"
+        bridge_path = ROOT / "kubernetes/apps/observability-agents/smart-maintenance/app/metrics-bridge.py"
         spec = importlib.util.spec_from_file_location("smart_metrics_bridge", bridge_path)
         assert spec and spec.loader
         mod = importlib.util.module_from_spec(spec)

@@ -2,21 +2,18 @@
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization
 metadata:
-  name: &app talos-logs-relay
+  name: &app smartctl-exporter
   namespace: "${KS_NAMESPACE}"
 spec:
-  targetNamespace: &namespace observability
+  targetNamespace: &namespace observability-agents
   commonMetadata:
     labels:
       app.kubernetes.io/name: *app
-  dependsOn:
-  - name: victoria-logs
-  - name: kube-prometheus-stack
-  path: ./kubernetes/apps/observability/talos-logs-relay/app
+  path: ./kubernetes/apps/observability-agents/smartctl-exporter/app
   prune: true
   sourceRef:
     kind: ExternalArtifact
-    name: observability-talos-logs-relay
+    name: observability-agents-smartctl-exporter
   wait: false
   interval: "${KS_INTERVAL}"
   retryInterval: "${KS_RETRY_INTERVAL}"

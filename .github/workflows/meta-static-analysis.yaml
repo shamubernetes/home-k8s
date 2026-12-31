@@ -162,6 +162,7 @@ jobs:
         python scripts/tests/test-ci-test-discovery.py
         python scripts/tests/test-yaml-schema-headers.py
         python scripts/tests/test-flux-target-namespaces.py
+        python scripts/tests/test-namespace-psa.py
         python scripts/tests/test-postgres-superuser-secret-isolation.py
         python scripts/tests/test-database-client-wiring.py
         python scripts/tests/test-workload-startup.py

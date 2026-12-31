@@ -14,7 +14,7 @@ spec:
         or label_replace(absent(up{job="kube-prometheus-stack-alertmanager"}), "expected_job", "$1", "job", "(.*)")
         or label_replace(absent(up{job="gatus"}), "expected_job", "$1", "job", "(.*)")
         or label_replace(absent(up{job="victoria-logs"}), "expected_job", "$1", "job", "(.*)")
-        or label_replace(absent(up{job="observability/victoria-logs-collector"}), "expected_job", "$1", "job", "(.*)")
+        or label_replace(absent(up{job="observability-agents/victoria-logs-collector"}), "expected_job", "$1", "job", "(.*)")
         or label_replace(absent(up{job="observability/victoria-logs-vmalert"}), "expected_job", "$1", "job", "(.*)")
         or label_replace(absent(up{job="envoy-gateway"}), "expected_job", "$1", "job", "(.*)")
         or label_replace(absent(up{job="envoy-proxy"}), "expected_job", "$1", "job", "(.*)")

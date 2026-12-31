@@ -1,0 +1,27 @@
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/kustomize.toolkit.fluxcd.io/kustomization_v1.json
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: &app victoria-logs-collector
+  namespace: "${KS_NAMESPACE}"
+spec:
+  targetNamespace: &namespace observability-agents
+  commonMetadata:
+    labels:
+      app.kubernetes.io/name: *app
+  dependsOn:
+  - name: victoria-logs
+  - name: kube-prometheus-stack
+  path: ./kubernetes/apps/observability-agents/victoria-logs-collector/app
+  prune: true
+  sourceRef:
+    kind: ExternalArtifact
+    name: observability-agents-victoria-logs-collector
+  wait: false
+  interval: "${KS_INTERVAL}"
+  retryInterval: "${KS_RETRY_INTERVAL}"
+  timeout: "${KS_TIMEOUT}"
+  postBuild:
+    substitute:
+      APP: *app
+      NAMESPACE: *namespace

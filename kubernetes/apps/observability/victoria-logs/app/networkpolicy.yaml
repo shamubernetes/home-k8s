@@ -21,6 +21,12 @@ spec:
           kubernetes.io/metadata.name: observability
     - namespaceSelector:
         matchLabels:
+          kubernetes.io/metadata.name: observability-agents
+      podSelector:
+        matchLabels:
+          app.kubernetes.io/name: victoria-logs-collector
+    - namespaceSelector:
+        matchLabels:
           kubernetes.io/metadata.name: network
       podSelector:
         matchLabels:

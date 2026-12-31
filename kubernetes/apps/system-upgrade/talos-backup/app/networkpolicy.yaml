@@ -1,0 +1,34 @@
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/cilium.io/ciliumnetworkpolicy_v2.json
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: talos-backup
+spec:
+  description: >-
+    Restrict talos-backup CronJob pods to DNS and control-plane Talos API
+    (TCP/50000); deny all ingress and other egress.
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: talos-backup
+      app.kubernetes.io/component: backup
+  enableDefaultDeny:
+    ingress: true
+    egress: true
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: UDP
+            - port: "53"
+              protocol: TCP
+    - toEntities:
+        - kube-apiserver
+        - host
+      toPorts:
+        - ports:
+            - port: "50000"
+              protocol: TCP

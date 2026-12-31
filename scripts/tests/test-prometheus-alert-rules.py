@@ -25,6 +25,9 @@ FLUX_RULES = ROOT / "kubernetes/apps/flux-system/monitoring/app/prometheusrule.y
 TALOS_LOGS_RELAY_RULES = (
     ROOT / "kubernetes/apps/observability/talos-logs-relay/app/prometheusrule.yaml"
 )
+TALOS_BACKUP_RULES = (
+    ROOT / "kubernetes/apps/system-upgrade/talos-backup/app/prometheusrule.yaml"
+)
 PROMTOOL = os.environ.get("PROMTOOL", "promtool")
 
 
@@ -916,6 +919,168 @@ class PrometheusAlertRuleTests(unittest.TestCase):
                                 },
                                 "exp_annotations": {
                                     "summary": "Relay talos-logs-relay-stalled cannot deliver the Talos logs of its node to VictoriaLogs.",
+                                },
+                            }
+                        ],
+                    },
+                ],
+            },
+        ]
+        result = run_promtool_suite(groups, tests)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_talos_etcd_backup_alerts(self) -> None:
+        self.assertTrue(TALOS_BACKUP_RULES.exists(), f"missing {TALOS_BACKUP_RULES}")
+        groups = load_yaml(TALOS_BACKUP_RULES, expression=".spec.groups")
+        tests = [
+            {
+                "name": "TalosEtcdBackupFailed fires on failed run newer than last success and clears after recovery",
+                "interval": "1m",
+                "input_series": [
+                    {
+                        "series": 'kube_cronjob_created{namespace="system-upgrade",cronjob="talos-backup"}',
+                        "values": "1000+0x50",
+                    },
+                    {
+                        "series": 'kube_cronjob_status_last_successful_time{namespace="system-upgrade",cronjob="talos-backup"}',
+                        "values": "2000+0x30 4000+0x20",
+                    },
+                    {
+                        "series": 'kube_job_owner{namespace="system-upgrade",job_name="talos-backup-failed",owner_kind="CronJob",owner_name="talos-backup"}',
+                        "values": "1+0x50",
+                    },
+                    {
+                        "series": 'kube_job_created{namespace="system-upgrade",job_name="talos-backup-failed"}',
+                        "values": "3000+0x50",
+                    },
+                    {
+                        "series": 'kube_job_status_failed{namespace="system-upgrade",job_name="talos-backup-failed"}',
+                        "values": "0+0x5 2+0x45",
+                    },
+                ],
+                "alert_rule_test": [
+                    {"eval_time": "19m", "alertname": "TalosEtcdBackupFailed", "exp_alerts": []},
+                    {
+                        "eval_time": "21m",
+                        "alertname": "TalosEtcdBackupFailed",
+                        "exp_alerts": [
+                            {
+                                "exp_labels": {
+                                    "severity": "warning",
+                                    "namespace": "system-upgrade",
+                                    "owner_name": "talos-backup",
+                                },
+                                "exp_annotations": {
+                                    "summary": "Talos etcd snapshot CronJob system-upgrade/talos-backup failed.",
+                                    "description": "The latest scheduled run of system-upgrade/talos-backup failed after the last successful etcd snapshot.",
+                                },
+                            }
+                        ],
+                    },
+                    {"eval_time": "32m", "alertname": "TalosEtcdBackupFailed", "exp_alerts": []},
+                ],
+            },
+            {
+                "name": "TalosEtcdBackupFailed fires when first run fails before any success timestamp exists",
+                "interval": "1m",
+                "input_series": [
+                    {
+                        "series": 'kube_cronjob_created{namespace="system-upgrade",cronjob="talos-backup"}',
+                        "values": "1000+0x25",
+                    },
+                    {
+                        "series": 'kube_job_owner{namespace="system-upgrade",job_name="talos-backup-first",owner_kind="CronJob",owner_name="talos-backup"}',
+                        "values": "1+0x25",
+                    },
+                    {
+                        "series": 'kube_job_created{namespace="system-upgrade",job_name="talos-backup-first"}',
+                        "values": "1200+0x25",
+                    },
+                    {
+                        "series": 'kube_job_status_failed{namespace="system-upgrade",job_name="talos-backup-first"}',
+                        "values": "1+0x25",
+                    },
+                ],
+                "alert_rule_test": [
+                    {"eval_time": "14m", "alertname": "TalosEtcdBackupFailed", "exp_alerts": []},
+                    {
+                        "eval_time": "16m",
+                        "alertname": "TalosEtcdBackupFailed",
+                        "exp_alerts": [
+                            {
+                                "exp_labels": {
+                                    "severity": "warning",
+                                    "namespace": "system-upgrade",
+                                    "owner_name": "talos-backup",
+                                },
+                                "exp_annotations": {
+                                    "summary": "Talos etcd snapshot CronJob system-upgrade/talos-backup failed.",
+                                    "description": "The latest scheduled run of system-upgrade/talos-backup failed after the last successful etcd snapshot.",
+                                },
+                            }
+                        ],
+                    },
+                ],
+            },
+            {
+                "name": "TalosEtcdBackupStale stays quiet within 36h and fires after 36h since last success",
+                "interval": "5m",
+                "input_series": [
+                    {
+                        "series": 'kube_cronjob_created{namespace="system-upgrade",cronjob="talos-backup"}',
+                        "values": "0+0x460",
+                    },
+                    {
+                        "series": 'kube_cronjob_status_last_successful_time{namespace="system-upgrade",cronjob="talos-backup"}',
+                        "values": "3600+0x460",
+                    },
+                ],
+                "alert_rule_test": [
+                    {"eval_time": "37h10m", "alertname": "TalosEtcdBackupStale", "exp_alerts": []},
+                    {
+                        "eval_time": "37h20m",
+                        "alertname": "TalosEtcdBackupStale",
+                        "exp_alerts": [
+                            {
+                                "exp_labels": {
+                                    "severity": "warning",
+                                    "namespace": "system-upgrade",
+                                    "cronjob": "talos-backup",
+                                },
+                                "exp_annotations": {
+                                    "summary": "Talos etcd snapshot CronJob system-upgrade/talos-backup has not succeeded in over 36 hours.",
+                                    "description": "system-upgrade/talos-backup has no successful etcd snapshot recorded within the last 36 hours.",
+                                },
+                            }
+                        ],
+                    },
+                ],
+            },
+            {
+                "name": "TalosEtcdBackupStale waits 36h on new CronJob before alerting when never succeeded",
+                "interval": "5m",
+                "input_series": [
+                    {
+                        "series": 'kube_cronjob_created{namespace="system-upgrade",cronjob="talos-backup"}',
+                        "values": "3600+0x460",
+                    },
+                ],
+                "alert_rule_test": [
+                    {"eval_time": "1h", "alertname": "TalosEtcdBackupStale", "exp_alerts": []},
+                    {"eval_time": "37h10m", "alertname": "TalosEtcdBackupStale", "exp_alerts": []},
+                    {
+                        "eval_time": "37h20m",
+                        "alertname": "TalosEtcdBackupStale",
+                        "exp_alerts": [
+                            {
+                                "exp_labels": {
+                                    "severity": "warning",
+                                    "namespace": "system-upgrade",
+                                    "cronjob": "talos-backup",
+                                },
+                                "exp_annotations": {
+                                    "summary": "Talos etcd snapshot CronJob system-upgrade/talos-backup has not succeeded in over 36 hours.",
+                                    "description": "system-upgrade/talos-backup has no successful etcd snapshot recorded within the last 36 hours.",
                                 },
                             }
                         ],

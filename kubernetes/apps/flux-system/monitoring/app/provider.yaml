@@ -1,0 +1,17 @@
+apiVersion: notification.toolkit.fluxcd.io/v1
+kind: Provider
+metadata:
+  name: alertmanager-0
+  namespace: flux-system
+spec:
+  type: alertmanager
+  address: http://alertmanager-kube-prometheus-stack-0.alertmanager-operated.observability.svc.cluster.local:9093/api/v2/alerts/
+---
+apiVersion: notification.toolkit.fluxcd.io/v1
+kind: Provider
+metadata:
+  name: alertmanager-1
+  namespace: flux-system
+spec:
+  type: alertmanager
+  address: http://alertmanager-kube-prometheus-stack-1.alertmanager-operated.observability.svc.cluster.local:9093/api/v2/alerts/

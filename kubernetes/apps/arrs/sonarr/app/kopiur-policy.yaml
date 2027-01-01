@@ -7,7 +7,6 @@ metadata:
     kopiur.home.arpa/original-native-recovery: https://github.com/shamubernetes/home-k8s/actions/runs/38018173473
 spec:
   suspend: false
-  defaultDeletionPolicy: Retain
   hooks:
     beforeSnapshot:
       - workloadExec:
@@ -53,5 +52,3 @@ spec:
     timezone: UTC
   selection:
     latestOnly: true
-  pruning:
-    none: {}

@@ -6,6 +6,11 @@ metadata:
   annotations:
     kopiur.home-operations.com/run-requested: "2026-10-20T14:03:36Z"
 spec:
+  pruning:
+    retention:
+      keepDaily: 7
+      keepWeekly: 4
+      keepMonthly: 4
   sourceRef:
     kind: Repository
     name: grimmory-nas-smb
@@ -26,6 +31,4 @@ spec:
     latestOnly: true
   migrate:
     policies: none
-  pruning:
-    none: {}
   suspend: false

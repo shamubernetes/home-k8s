@@ -5,6 +5,11 @@ metadata:
   annotations:
     kopiur.home-operations.com/run-requested: "2026-10-21T06:00:00Z"
 spec:
+  pruning:
+    retention:
+      keepDaily: 7
+      keepWeekly: 4
+      keepMonthly: 4
   destinationRef:
     kind: Repository
     name: pocket-id-r2

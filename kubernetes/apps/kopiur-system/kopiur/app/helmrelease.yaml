@@ -127,6 +127,8 @@ spec:
     # 0.10.10 continues reconciling without election after a Lease 403.
     # Keep one writer until upstream fails closed; webhook HA is unchanged.
     replicaCount: 1
+    # Each repository runs one delete Job at a time. This caps them across all repositories.
+    maxConcurrentDeleteJobs: 4
     priorityClassName: system-cluster-critical
     podDisruptionBudget:
       enabled: true

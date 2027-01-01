@@ -4,7 +4,6 @@ kind: SnapshotPolicy
 metadata:
   name: ${APP}
 spec:
-  defaultDeletionPolicy: Delete
   files:
     ignoreRules:
       - /lost+found
@@ -13,9 +12,6 @@ spec:
       - '@eaDir'
       - .snapshot
       - /sessions
-  retention:
-    keepDaily: 7
-    keepWeekly: 4
   hooks:
     beforeSnapshot:
       - workloadExec:
@@ -130,7 +126,3 @@ metadata:
 spec:
   schedule:
     cron: 15 7 * * *
-  pruning:
-    retention:
-      keepDaily: 7
-      keepWeekly: 4

@@ -3,6 +3,11 @@ kind: SnapshotPolicy
 metadata:
   name: adguard-home-native
 spec:
+  defaultDeletionPolicy: Delete
+  retention:
+    keepDaily: 7
+    keepWeekly: 4
+    keepMonthly: 4
   suspend: false
   repository:
     kind: Repository
@@ -21,10 +26,6 @@ spec:
     storageClassName: ceph-block
     accessModes:
       - ReadWriteOnce
-  defaultDeletionPolicy: Retain
-  retention:
-    keepDaily: 7
-    keepWeekly: 4
   mover:
     podSecurityContext:
       runAsUser: 0

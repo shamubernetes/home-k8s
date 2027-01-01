@@ -12,10 +12,6 @@ spec:
     ignoreDirErrors: false
     ignoreFileErrors: false
     ignoreUnknownTypes: false
-  defaultDeletionPolicy: Retain
-  retention:
-    keepDaily: 7
-    keepWeekly: 4
   mover:
     securityContext:
       allowPrivilegeEscalation: false
@@ -76,7 +72,3 @@ spec:
         - username: stash
           hostname: media
           sourcePath: /pvc/stash-data
-  pruning:
-    retention:
-      keepDaily: 7
-      keepWeekly: 4

@@ -5,6 +5,11 @@ metadata:
   labels:
     backup.home.arpa/daily-set: openviking-native
 spec:
+  defaultDeletionPolicy: Delete
+  retention:
+    keepDaily: 7
+    keepWeekly: 4
+    keepMonthly: 4
   repository:
     kind: Repository
     name: openviking-nas-smb
@@ -23,10 +28,6 @@ spec:
     storageClassName: ceph-block
     accessModes:
       - ReadWriteOnce
-  defaultDeletionPolicy: Retain
-  retention:
-    keepDaily: 7
-    keepWeekly: 4
   mover:
     podSecurityContext:
       runAsUser: 0

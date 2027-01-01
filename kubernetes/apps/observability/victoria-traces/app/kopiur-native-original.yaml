@@ -4,6 +4,11 @@ kind: SnapshotPolicy
 metadata:
   name: victoria-traces-native
 spec:
+  defaultDeletionPolicy: Delete
+  retention:
+    keepDaily: 7
+    keepWeekly: 4
+    keepMonthly: 4
   copyMethod: Snapshot
   volumeSnapshotClassName: csi-ceph-blockpool
   staging:
@@ -11,7 +16,6 @@ spec:
     storageClassName: ceph-block
     accessModes:
       - ReadWriteOnce
-  defaultDeletionPolicy: Retain
   errorHandling:
     failFast: true
     ignoreDirErrors: false
@@ -38,9 +42,6 @@ spec:
   repository:
     kind: Repository
     name: victoria-traces-nas-smb
-  retention:
-    keepDaily: 7
-    keepWeekly: 4
   sources:
     - pvc:
         name: server-volume-victoria-traces-0
@@ -88,6 +89,11 @@ metadata:
   annotations:
     kopiur.home-operations.com/run-requested: "2026-10-21T08:52:00Z"
 spec:
+  pruning:
+    retention:
+      keepDaily: 7
+      keepWeekly: 4
+      keepMonthly: 4
   destinationRef:
     kind: Repository
     name: victoria-traces-r2

@@ -80,7 +80,7 @@ class OriginalTests(unittest.TestCase):
                 M["compare_results"](results)
 
     def test_readonly_retained_ids_no_new_capture_or_pruning(self):
-        self.assertEqual(M["ORIGINALS"], {"nas": "9a623d4c77684a42b970984ce9df7076",
+        self.assertEqual(M["ORIGINALS"], {"nas": "36413cce560282b5bd85e268da553681",
                                         "r2": "c889e51bdf7ce94ee2f6b555e546842d"})
         text = SCRIPT.read_text()
         self.assertIn(" --readonly >/dev/null", text)

@@ -31,11 +31,11 @@ run = NATIVE["run"]
 MOVER = "ghcr.io/home-operations/kopiur-mover@sha256:49d3c4cb6fce429bad8ec9f694f1f8bb5d00b791654d79429928e95db54f4b22"
 TOOLS = "docker.io/library/busybox:1.37.0-musl@sha256:5cec3fc171c87218698e85a52af7087de727372aae264a787b8112901a5b0092"
 ACCOUNT = kopiur_docker.r2_account_id()
-ORIGINALS = {"nas": "9a623d4c77684a42b970984ce9df7076", "r2": "c889e51bdf7ce94ee2f6b555e546842d"}
+ORIGINALS = {"nas": "36413cce560282b5bd85e268da553681", "r2": "c889e51bdf7ce94ee2f6b555e546842d"}
 # One coherent production generation, matched through the copiedFrom source manifest.
-RADARR_ORIGINALS = {"nas": "485dc5199b9575fa03551f0e6ffc1030", "r2": "2662d4ed229fd7b7751cebe634a390b1"}
-RADARR_3D_ORIGINALS = {"nas": "4b974fb1e16ad236f02a98a32e7df660", "r2": "5ce5f1e5dfc49c707e15efd19f94ad6f"}
-SONARR_ORIGINALS = {"nas": "fae589bd0c33f21731c9ef5f0ee6c4fa", "r2": "0b4d52a245eb24cc6421d0e96d4b2f20"}
+RADARR_ORIGINALS = {"nas": "a82ca48ed165007c7318ab93f239b96f", "r2": "2662d4ed229fd7b7751cebe634a390b1"}
+RADARR_3D_ORIGINALS = {"nas": "082bdef8c7d1b6d53a16b60418d3bf09", "r2": "5ce5f1e5dfc49c707e15efd19f94ad6f"}
+SONARR_ORIGINALS = {"nas": "901eab8818209364115f0d81733c93ef", "r2": "0b4d52a245eb24cc6421d0e96d4b2f20"}
 
 
 def validate_fields(fields, app="bazarr"):

@@ -7,7 +7,6 @@ metadata:
     kopiur.home.arpa/original-native-recovery: https://github.com/shamubernetes/home-k8s/actions/runs/38035330767
 spec:
   suspend: false
-  defaultDeletionPolicy: Retain
   files:
     ignoreRules:
       - /lost+found
@@ -83,5 +82,3 @@ spec:
         size: 4914Mi
       metadataCacheSize:
         size: 1228Mi
-  pruning:
-    none: {}

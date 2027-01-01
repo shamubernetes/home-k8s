@@ -15,10 +15,6 @@ spec:
         name: romm
       sourcePathOverride: /pvc/romm
       readOnly: true
-  defaultDeletionPolicy: Retain
-  retention:
-    keepDaily: 7
-    keepWeekly: 4
   hooks:
     beforeSnapshot:
       - runJob:

@@ -4,6 +4,11 @@ kind: SnapshotPolicy
 metadata:
   name: tubearchivist-native
 spec:
+  defaultDeletionPolicy: Delete
+  retention:
+    keepDaily: 7
+    keepWeekly: 4
+    keepMonthly: 4
   copyMethod: Snapshot
   volumeSnapshotClassName: csi-ceph-blockpool
   staging:
@@ -11,7 +16,6 @@ spec:
     storageClassName: ceph-block
     accessModes:
       - ReadWriteOnce
-  defaultDeletionPolicy: Retain
   errorHandling:
     failFast: true
     ignoreDirErrors: false
@@ -37,9 +41,6 @@ spec:
   repository:
     kind: Repository
     name: tubearchivist-nas-smb
-  retention:
-    keepDaily: 7
-    keepWeekly: 4
   sources:
     - pvc:
         name: tubearchivist

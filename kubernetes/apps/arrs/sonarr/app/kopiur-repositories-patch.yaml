@@ -27,7 +27,3 @@ spec:
       full:
         cron: 35 4 * * *
         jitter: 1h
-  moverDefaults:
-    resources:
-      limits:
-        memory: 512Mi

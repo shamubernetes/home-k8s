@@ -78,7 +78,7 @@ spec:
         - username: ${APP}
           hostname: ${NAMESPACE}
           sourcePath: /pvc/${APP}
-    latestOnly: false
+    latestOnly: true
   migrate:
     parallel: 2
     policies: none

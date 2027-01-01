@@ -22,7 +22,6 @@ spec:
                 - key: kubernetes.io/hostname
                   operator: NotIn
                   values:
-                    - k8s-chronos
                     - k8s-rhea
     cache:
       mode: Ephemeral

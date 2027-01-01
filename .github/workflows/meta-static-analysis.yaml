@@ -210,6 +210,7 @@ jobs:
         PYTHONPATH=scripts/tests python -m unittest test_kopiur_cwa_capture
         PYTHONPATH=scripts/tests python -m unittest test_kopiur_cwa_startup_hold
         PYTHONPATH=scripts/tests python -m unittest test_kopiur_grimmory_fence
+        PYTHONPATH=scripts/tests python -m unittest test_kopiur_ha_capture
         PYTHONPATH=scripts/tests python -m unittest test_kopiur_grimmory_original
         PYTHONPATH=scripts/tests python -m unittest test_kopiur_grimmory_retention
         PYTHONPATH=scripts/tests python -m unittest test_kopiur_grimmory_runtime

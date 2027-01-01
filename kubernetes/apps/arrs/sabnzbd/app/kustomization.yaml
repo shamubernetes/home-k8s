@@ -18,7 +18,6 @@ components:
 - ../../../../components/kopiur-repositories-legacy-shared
 - ../../../../components/kopiur-policy-base
 patches:
-- path: ./kopiur-repositories-patch.yaml
 - path: ./kopiur-policy.yaml
 - target:
     kind: HTTPRoute

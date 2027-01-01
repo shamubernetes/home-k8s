@@ -21,7 +21,6 @@ components:
 - ../../../../components/kopiur-policy-base
 - ../../../../components/kopiur-restore-defaults
 patches:
-- path: ./kopiur-repositories-patch.yaml
 - path: ./kopiur-policy.yaml
 - target:
     kind: HTTPRoute

@@ -23,12 +23,7 @@ spec:
           timeout: 11m
           continueOnFailure: false
   verification:
-    quick:
-      schedule:
-        cron: 45 8 * * *
     deep:
-      schedule:
-        cron: 45 9 * * 0
       capacity: 15Gi
 ---
 # yaml-language-server: $schema=https://k8s-schemas.pages.dev/kopiur.home-operations.com/snapshotschedule_v1alpha1.json

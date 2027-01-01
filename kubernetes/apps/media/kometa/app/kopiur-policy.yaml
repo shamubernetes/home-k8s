@@ -139,12 +139,7 @@ spec:
       seccompProfile:
         type: RuntimeDefault
   verification:
-    quick:
-      schedule:
-        cron: 0 10 * * *
     deep:
-      schedule:
-        cron: 0 11 * * 0
       capacity: 1Gi
     successExpr: stats.errors == 0 && stats.files > 0
 ---

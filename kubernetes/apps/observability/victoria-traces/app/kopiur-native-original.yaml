@@ -53,15 +53,13 @@ spec:
       capacity: 30Gi
       parallel: 2
       schedule:
-        cron: 0 11 * * 0
-        jitter: 1h
+        cron: H H * * H
       storageClassName: ceph-block
     quick:
       maxErrors: 0
       parallel: 2
       schedule:
-        cron: 0 10 * * *
-        jitter: 30m
+        cron: H H * * *
     # Cached-only captures report fileCount=0 while totalSize still covers the
     # protected tree. Require nonempty content and zero verification errors.
     successExpr: stats.errors == 0 && (stats.files > 0 || stats.bytes > 0)

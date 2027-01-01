@@ -10,14 +10,6 @@ spec:
   bootstrap:
     failurePolicy:
       activeDeadlineSeconds: 900
-  maintenance:
-    schedule:
-      quick:
-        cron: 30 */6 * * *
-        jitter: 30m
-      full:
-        cron: 30 3 * * *
-        jitter: 1h
   moverDefaults:
     podSecurityContext:
       runAsUser: 1000
@@ -36,14 +28,6 @@ spec:
   backend:
     s3:
       prefix: production/
-  maintenance:
-    schedule:
-      quick:
-        cron: 45 */6 * * *
-        jitter: 30m
-      full:
-        cron: 45 4 * * *
-        jitter: 1h
   moverDefaults:
     podSecurityContext:
       runAsUser: 1000

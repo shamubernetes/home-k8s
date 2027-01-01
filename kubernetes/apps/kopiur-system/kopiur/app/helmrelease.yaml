@@ -129,6 +129,9 @@ spec:
     replicaCount: 1
     # Each repository runs one delete Job at a time. This caps them across all repositories.
     maxConcurrentDeleteJobs: 4
+    # Backups and offsite copies together. Without it, everything missed during an outage
+    # would start at once. A waiting backup has not touched its app yet.
+    maxConcurrentJobs: 4
     priorityClassName: system-cluster-critical
     podDisruptionBudget:
       enabled: true

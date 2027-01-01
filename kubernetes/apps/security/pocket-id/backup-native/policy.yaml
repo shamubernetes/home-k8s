@@ -28,10 +28,6 @@ spec:
     accessModes:
       - ReadWriteOnce
   mover:
-    cache:
-      mode: Ephemeral
-      capacity: 12Gi
-      storageClassName: ceph-block
     podSecurityContext:
       runAsUser: 568
       runAsGroup: 568
@@ -47,13 +43,11 @@ spec:
   verification:
     quick:
       schedule:
-        cron: 20 21 * * *
-        jitter: 10m
+        cron: H H * * *
       maxErrors: 0
     deep:
       schedule:
-        cron: 20 22 * * 0
-        jitter: 10m
+        cron: H H * * H
       capacity: 10Gi
       storageClassName: ceph-block
     successExpr: snapshot != null && stats.errors == 0

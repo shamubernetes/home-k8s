@@ -39,13 +39,11 @@ spec:
   verification:
     quick:
       schedule:
-        cron: 0 21 * * *
-        jitter: 10m
+        cron: H H * * *
       maxErrors: 0
     deep:
       schedule:
-        cron: 0 22 * * 0
-        jitter: 10m
+        cron: H H * * H
       # Restore the logical source tree, not only compressed repository bytes.
       capacity: 10Gi
       storageClassName: ceph-block

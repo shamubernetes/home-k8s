@@ -97,10 +97,6 @@ spec:
                   - name: tmp
                     emptyDir: {}
   mover:
-    cache:
-      mode: Ephemeral
-      capacity: 12Gi
-      storageClassName: ceph-block
     securityContext:
       allowPrivilegeEscalation: false
       capabilities:
@@ -112,14 +108,9 @@ spec:
         type: RuntimeDefault
   verification:
     quick:
-      schedule:
-        cron: 45 14 * * *
-        timezone: America/New_York
       parallel: 2
       fileParallelism: null
     deep:
-      schedule:
-        cron: 0 11 * * 0
       capacity: 150Gi
     successExpr: stats.errors == 0 && stats.files > 0
 ---
@@ -151,8 +142,3 @@ spec:
     jitter: 5m
   selection:
     latestOnly: true
-  mover:
-    cache:
-      mode: Ephemeral
-      capacity: 12Gi
-      storageClassName: ceph-block

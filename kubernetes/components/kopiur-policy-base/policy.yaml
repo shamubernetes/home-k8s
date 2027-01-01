@@ -39,15 +39,16 @@ spec:
     # files it also reads back in full, across all kept snapshots.
     verifyFilesPercent: 10
     successExpr: "stats.files > 0 && stats.errors == 0"
+    # H is a fixed time picked per policy, which spreads the checks over the day and week.
     quick:
       schedule:
-        jitter: 30m
+        cron: H H * * *
       parallel: 4
       fileParallelism: 2
       maxErrors: 0
     deep:
       schedule:
-        jitter: 1h
+        cron: H H * * H
       storageClassName: ceph-block
       parallel: 2
 ---

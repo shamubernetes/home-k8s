@@ -29,7 +29,6 @@ components:
 patches:
 - path: ./kopiur-postgres-patch.yaml
 - path: ./kopiur-recurring-runtime-patch.yaml
-- path: ./kopiur-repositories-patch.yaml
 - path: ./kopiur-policy.yaml
 - target:
     kind: HTTPRoute

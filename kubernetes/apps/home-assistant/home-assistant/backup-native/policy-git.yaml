@@ -51,13 +51,11 @@ spec:
   verification:
     quick:
       schedule:
-        cron: 10 21 * * *
-        jitter: 10m
+        cron: H H * * *
       maxErrors: 0
     deep:
       schedule:
-        cron: 10 22 * * 0
-        jitter: 10m
+        cron: H H * * H
       capacity: 20Gi
       storageClassName: ceph-block
     successExpr: snapshot != null && stats.errors == 0

@@ -35,22 +35,10 @@ spec:
             - ""
           timeout: 45m
           continueOnFailure: false
-  mover:
-    cache:
-      mode: Ephemeral
-      capacity: 64Gi
-      storageClassName: openebs-hostpath
-      contentCacheSizeMb: 49152
   verification:
     quick:
-      schedule:
-        cron: 5 13 * * *
-        timezone: America/New_York
-      fileParallelism: 1024
+      fileParallelism: 64
     deep:
-      schedule:
-        cron: 30 4 * * 4
-        timezone: America/New_York
       capacity: 45Gi
       storageClassName: openebs-hostpath
       parallel: 8
@@ -75,10 +63,3 @@ spec:
     timezone: UTC
   selection:
     latestOnly: true
-  mover:
-    cache:
-      capacity: 16Gi
-      contentCacheSize:
-        size: 4914Mi
-      metadataCacheSize:
-        size: 1228Mi

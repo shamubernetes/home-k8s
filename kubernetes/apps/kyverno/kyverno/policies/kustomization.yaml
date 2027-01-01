@@ -6,5 +6,6 @@ resources:
 - ./disallowEmptyIngress.yaml
 - ./ghcrPullSecret.yaml
 - ./grimmory-r2-retain.yaml
+- ./kopiur-mover-scheduling.yaml
 - ./kopiur-movers.yaml
 - ./safeToEvict.yaml

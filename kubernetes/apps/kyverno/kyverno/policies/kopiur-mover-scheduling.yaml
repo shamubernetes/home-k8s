@@ -1,0 +1,61 @@
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/kyverno.io/clusterpolicy_v1.json
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: kopiur-mover-scheduling
+  annotations:
+    policies.kyverno.io/title: Keep Kopiur mover I/O off control-plane NVMe
+    policies.kyverno.io/subject: Pod
+    policies.kyverno.io/description: >-
+      Back Kopiur repository discovery cache emptyDir volumes with memory
+      and prefer worker nodes for Kopiur mover pods so high-frequency probe
+      and mover I/O does not saturate control-plane etcd/mon NVMe storage.
+spec:
+  admission: true
+  background: false
+  rules:
+  - name: discovery-cache-memory
+    match:
+      any:
+      - resources:
+          kinds:
+          - Pod
+          selector:
+            matchLabels:
+              app.kubernetes.io/managed-by: kopiur
+            matchExpressions:
+            - key: kopiur.home-operations.com/repository
+              operator: Exists
+    preconditions:
+      all:
+      - key: "{{ request.object.spec.volumes[?name=='kopia-cache'].emptyDir | length(@) }}"
+        operator: GreaterThanOrEquals
+        value: 1
+    mutate:
+      patchStrategicMerge:
+        spec:
+          volumes:
+          - (name): kopia-cache
+            emptyDir:
+              medium: Memory
+              sizeLimit: 512Mi
+  - name: prefer-worker-nodes
+    match:
+      any:
+      - resources:
+          kinds:
+          - Pod
+          selector:
+            matchLabels:
+              app.kubernetes.io/managed-by: kopiur
+    mutate:
+      patchStrategicMerge:
+        spec:
+          affinity:
+            nodeAffinity:
+              preferredDuringSchedulingIgnoredDuringExecution:
+              - weight: 100
+                preference:
+                  matchExpressions:
+                  - key: node-role.kubernetes.io/control-plane
+                    operator: DoesNotExist

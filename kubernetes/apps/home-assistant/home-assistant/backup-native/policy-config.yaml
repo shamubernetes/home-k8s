@@ -28,6 +28,10 @@ spec:
     keepDaily: 7
     keepWeekly: 4
   mover:
+    cache:
+      mode: Ephemeral
+      capacity: 12Gi
+      storageClassName: ceph-block
     podSecurityContext:
       runAsUser: 0
       runAsGroup: 0

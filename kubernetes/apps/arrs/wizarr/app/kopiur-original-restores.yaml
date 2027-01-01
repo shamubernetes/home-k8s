@@ -6,6 +6,7 @@ metadata:
     kustomize.toolkit.fluxcd.io/prune: disabled
 spec:
   deletionPolicy: Retain
+  pin: true
   onScheduleDelete: Retain
   policyRef:
     name: wizarr

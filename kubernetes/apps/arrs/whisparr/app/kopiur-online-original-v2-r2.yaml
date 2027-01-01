@@ -8,6 +8,7 @@ metadata:
     kustomize.toolkit.fluxcd.io/prune: disabled
 spec:
   deletionPolicy: Retain
+  pin: true
   repository:
     kind: Repository
     name: whisparr-r2

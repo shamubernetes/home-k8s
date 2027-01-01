@@ -7,6 +7,7 @@ spec:
   policyRef:
     name: bazarr
   deletionPolicy: Retain
+  pin: true
   # Successful original capture. Failed request receipts remain in the task evidence.
   failurePolicy:
     activeDeadlineSeconds: 3600
@@ -22,6 +23,7 @@ spec:
     name: bazarr-r2
     namespace: arrs
   deletionPolicy: Retain
+  pin: true
 ---
 apiVersion: kopiur.home-operations.com/v1alpha1
 kind: Snapshot
@@ -34,3 +36,4 @@ spec:
     name: bazarr-r2
     namespace: arrs
   deletionPolicy: Retain
+  pin: true

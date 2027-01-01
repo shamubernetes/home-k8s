@@ -7,6 +7,7 @@ spec:
   policyRef:
     name: openviking-native-auth
   deletionPolicy: Retain
+  pin: true
   failurePolicy:
     activeDeadlineSeconds: 3600
     backoffLimit: 0
@@ -19,6 +20,7 @@ spec:
   policyRef:
     name: openviking-native-models
   deletionPolicy: Retain
+  pin: true
   failurePolicy:
     activeDeadlineSeconds: 3600
     backoffLimit: 0
@@ -58,6 +60,7 @@ spec:
   policyRef:
     name: openviking-native-data
   deletionPolicy: Retain
+  pin: true
   failurePolicy:
     activeDeadlineSeconds: 3600
     backoffLimit: 0
@@ -71,6 +74,7 @@ spec:
   policyRef:
     name: openviking-native-data
   deletionPolicy: Retain
+  pin: true
   failurePolicy:
     activeDeadlineSeconds: 3600
     backoffLimit: 0

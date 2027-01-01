@@ -10,3 +10,4 @@ spec:
     name: radarr-3d-r2
     namespace: arrs
   deletionPolicy: Retain
+  pin: true

@@ -74,6 +74,7 @@ spec:
         etcdHighNumberOfFailedGRPCRequests: true
         etcdHighCommitDurations: true
         NodeDiskIOSaturation: true
+        NodeSystemSaturation: true
       rules:
         kubeApiserverAvailability: false
         kubeApiserverBurnrate: false
@@ -366,6 +367,24 @@ spec:
               rate(node_disk_io_time_weighted_seconds_total{job="node-exporter", device=~"(/dev/)?(mmcblk.p.+|nvme.+|rbd.+|sd.+|vd.+|xvd.+|dm-.+|md.+|dasd.+)"}[5m]) > 5
               and
               rate(node_disk_io_time_seconds_total{job="node-exporter", device=~"(/dev/)?(mmcblk.p.+|nvme.+|rbd.+|sd.+|vd.+|xvd.+|dm-.+|md.+|dasd.+)"}[5m]) > 0.3
+            for: 15m
+            labels:
+              severity: warning
+          # Linux load spikes on a fixed cycle on an idle node, so also require
+          # tasks to have really waited for CPU or disk.
+          - alert: NodeSystemSaturation
+            annotations:
+              description: |
+                System load per core at {{ $labels.instance }} has been above 2 for the last 15 minutes, is currently at {{ printf "%.2f" $value }}, and tasks are waiting for CPU or disk.
+              runbook_url: https://runbooks.prometheus-operator.dev/runbooks/node/nodesystemsaturation
+              summary: System saturated, load per core is very high.
+            expr: |-
+              node_load1{job="node-exporter"}
+                / count without (cpu, mode) (node_cpu_seconds_total{job="node-exporter", mode="idle"}) > 2
+              and (
+                rate(node_pressure_cpu_waiting_seconds_total{job="node-exporter"}[5m]) > 0.2
+                or rate(node_pressure_io_waiting_seconds_total{job="node-exporter"}[5m]) > 0.5
+              )
             for: 15m
             labels:
               severity: warning

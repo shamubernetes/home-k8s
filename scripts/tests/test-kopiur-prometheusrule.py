@@ -22,7 +22,7 @@ TIMESTAMP = 'kopiur_policy_last_backup_success_timestamp_seconds'
 SUCCESS = 'kopiur_snapshotpolicy_last_backup_success'
 FAILURES = 'kopiur_snapshot_consecutive_failures'
 EVAL_SECONDS = 200 * 3600
-THRESHOLD = 604800
+THRESHOLD = 194400
 
 
 def series(metric, policy, value, namespace=NAMESPACE, **labels):
@@ -411,6 +411,59 @@ class KopiurMaintenanceAndCacheAlertTests(unittest.TestCase):
             ],
         }]
         result = self.run_rules_suite(groups, tests, interval='15m')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_late_offsite_copies_and_missing_checks_alert(self):
+        groups = load_yaml(CUSTOM_RULES, expression='.spec.groups')
+        hour = 3600
+
+        def copy(replication, hours, suffix='fcba52e4f99d4950-a8fd18bc'):
+            return {'series': 'kopiur_snapshot_last_success_timestamp_seconds'
+                              f'{{namespace="media",name="{replication}-copy-{suffix}"}}',
+                    'values': f'{hours * hour}+0x400'}
+
+        def verified(policy, hours):
+            return {'series': f'kopiur_snapshot_verified_timestamp_seconds{{namespace="media",name="{policy}"}}',
+                    'values': f'{hours * hour}+0x400'}
+
+        def backup(policy, hours):
+            return series(TIMESTAMP, policy, hours * hour, 'media')
+
+        def firing(group, alertname, label):
+            return [{'expr': f'ALERTS{{alertname="{alertname}",alertstate="firing"}}', 'eval_time': '100h',
+                     'exp_samples': [{'labels': f'ALERTS{{alertname="{alertname}",alertstate="firing",'
+                                                f'namespace="media",{label}="{name}",severity="warning"}}',
+                                      'value': 1} for name in group]}]
+
+        # Everything is read at hour 100, so a value of 40 means 60 hours old.
+        tests = [{
+            'name': 'only a live copy whose newest version is over 54 hours old alerts',
+            'interval': '1h',
+            'input_series': [
+                copy('late-nas-to-r2', 40), copy('late-nas-to-r2', 20, 'aaaaaaaaaaaaaaaa-00000001'),
+                # A long copy name has a shorter first part.
+                copy('victoria-metrics-native-nas-to-r2', 40, 'f99960b-818ba27bdb41492d'),
+                copy('one-missed-nas-to-r2', 50),
+                copy('fresh-nas-to-r2', 90), copy('fresh-nas-to-r2', 1, 'aaaaaaaaaaaaaaaa-00000001'),
+                copy('radarr-k8s92-original-to-r2', 1), copy('homarr-nas-to-r2', 1),
+                copy('tunarr-rollback-nas-to-r2', 1), copy('tautulli-nas-to-r2-validation', 1),
+                copy('wizarr-acceptance-to-r2-20260818205208', 1),
+            ],
+            'promql_expr_test': firing(
+                ['late-nas-to-r2', 'victoria-metrics-native-nas-to-r2'],
+                'KopiurOffsiteCopyStale', 'replication'),
+        }, {
+            'name': 'a policy with fresh backups alerts when its check stopped or never ran',
+            'interval': '1h',
+            'input_series': [
+                backup('stopped', 90), verified('stopped', 20),
+                backup('never', 90),
+                backup('checked', 90), verified('checked', 60),
+                backup('retired', 1), verified('retired', 1),
+            ],
+            'promql_expr_test': firing(['never', 'stopped'], 'KopiurVerificationStale', 'policy'),
+        }]
+        result = self.run_rules_suite(groups, tests, interval='1h')
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_cache_volume_saturation_catches_ephemeral_peak_and_ignores_non_kopiur_pvcs(self):

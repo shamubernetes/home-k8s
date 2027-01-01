@@ -87,7 +87,7 @@ spec:
             path: /spec/groups/0/rules/1/expr
             value: >-
               (
-                (time() - kopiur_policy_last_backup_success_timestamp_seconds > 604800)
+                (time() - kopiur_policy_last_backup_success_timestamp_seconds > 194400)
                 or
                 (
                   label_replace(kopiur_snapshot_consecutive_failures, "policy", "$1", "name", "(.*)") > 0
@@ -107,7 +107,7 @@ spec:
                   and on (namespace)
                   (
                     count by (namespace) (
-                      time() - kopiur_policy_last_backup_success_timestamp_seconds{namespace="home-assistant",policy=~"home-assistant-native-(bundle|config|git)"} <= 604800
+                      time() - kopiur_policy_last_backup_success_timestamp_seconds{namespace="home-assistant",policy=~"home-assistant-native-(bundle|config|git)"} <= 194400
                     ) == 3
                   )
                 )
@@ -117,7 +117,7 @@ spec:
                   and on (namespace)
                   (
                     count by (namespace) (
-                      time() - kopiur_policy_last_backup_success_timestamp_seconds{namespace="tools",policy=~"openviking-native-(data|auth|models)"} <= 604800
+                      time() - kopiur_policy_last_backup_success_timestamp_seconds{namespace="tools",policy=~"openviking-native-(data|auth|models)"} <= 194400
                     ) == 3
                   )
                 )
@@ -152,7 +152,7 @@ spec:
         enabled: true
       prometheusRule:
         enabled: true
-        backupStaleAfterSeconds: 604800
+        backupStaleAfterSeconds: 194400
     webhook:
       enabled: true
       replicaCount: 2

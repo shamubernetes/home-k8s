@@ -27,6 +27,8 @@ case "$capture_mode" in
     coherent=true
     reject_legacy_hold=true
     exclude_text_logs=true
+    retry_filetree_race=true
+    max_attempts=2
     ;;
   online-per-database-stable-filetree)
     coherent=true
@@ -45,7 +47,7 @@ if "$reject_legacy_hold"; then
   [ ! -e "$root/coordination/request" ] && [ ! -L "$root/coordination/request" ] || exit 1
   [ ! -e "$root/coordination/active" ] && [ ! -L "$root/coordination/active" ] || exit 1
 fi
-# Retry transient filetree/archive races in online multi-DB mode with fresh dumps.
+# Retry transient filetree/archive races in online modes with fresh dumps.
 # Invoke outside a conditional so errexit remains effective inside the subshell.
 attempt=0
 while [ "$attempt" -lt "$max_attempts" ]; do

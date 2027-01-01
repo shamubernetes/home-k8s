@@ -106,14 +106,19 @@ async def cleanup_kopiur_backups(client, base, token, current_backup_id=None):
             await command("backup/delete", backup_id=bid)
 
 
-async def capture():
+async def capture(root=Path("/capture")):
     import aiohttp
-    root = Path("/capture")
     root.mkdir(mode=0o700, exist_ok=True)
     retained = root / "homeassistant.tar.pending"
+    metadata = None
     if retained.exists():
+        try:
+            metadata = validate_archive(retained)
+        except Exception:
+            # A download cut short stays invalid and would fail every later run.
+            retained.unlink()
+    if metadata is not None:
         # Resume the actual already-generated original, not another backup.
-        metadata = validate_archive(retained)
         with retained.open('rb') as handle:
             digest = hashlib.file_digest(handle, 'sha256').hexdigest()
         retained.replace(root / 'homeassistant.tar')

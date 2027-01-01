@@ -23,6 +23,16 @@ spec:
         protocol: UDP
       - port: "53"
         protocol: TCP
+  # Required by Cowtail's release workflow, which deploys its Convex functions.
+  - toEndpoints:
+    - matchLabels:
+        k8s:io.kubernetes.pod.namespace: services
+        app.kubernetes.io/instance: convex
+        app.kubernetes.io/controller: backend
+    toPorts:
+    - ports:
+      - port: "3210"
+        protocol: TCP
   - toCIDRSet:
     - cidr: 0.0.0.0/0
       except:

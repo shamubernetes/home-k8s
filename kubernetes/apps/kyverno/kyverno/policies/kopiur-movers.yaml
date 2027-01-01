@@ -297,49 +297,19 @@ spec:
       patchStrategicMerge:
         spec:
           activeDeadlineSeconds: 7200
-  # Bazarr quick verification uses a node-local cache. Prefer a different node
-  # when available rather than competing with Rhea's saturated /var disk.
-  - name: prefer-bazarr-quick-verify-away-from-rhea
+  # Movers write gigabytes of Kopia cache to the node's own disk, and nothing else
+  # spreads them, so they can all land on one control-plane node and starve etcd.
+  # Prefer workers, and Chronos over Rhea's saturated SATA disk. Every eligible
+  # node stays a fallback, and placement a job already carries is kept.
+  - name: prefer-kopiur-movers-away-from-etcd-nodes
     match:
       any:
       - resources:
           kinds: ["batch/v1/Job"]
-          namespaces: ["arrs"]
-          names: ["bazarr-vfy-q-*"]
           operations: ["CREATE"]
           selector:
             matchLabels:
               app.kubernetes.io/managed-by: kopiur
-              kopiur.home-operations.com/verify: bazarr
-    mutate:
-      patchStrategicMerge:
-        spec:
-          template:
-            spec:
-              +(affinity):
-                nodeAffinity:
-                  preferredDuringSchedulingIgnoredDuringExecution:
-                  - weight: 100
-                    preference:
-                      matchExpressions:
-                      - key: kubernetes.io/hostname
-                        operator: NotIn
-                        values: ["k8s-rhea"]
-  # Whisparr's quick scan has a node-local cache and has repeatedly timed out
-  # on Oceanus under disk contention. Keep all eligible nodes as fallbacks.
-  - name: prefer-whisparr-quick-verify-away-from-oceanus
-    match:
-      any:
-      - resources:
-          kinds: ["batch/v1/Job"]
-          namespaces: ["arrs"]
-          names: ["whisparr-vfy-q-*"]
-          operations: ["CREATE"]
-          selector:
-            matchLabels:
-              app.kubernetes.io/managed-by: kopiur
-              app.kubernetes.io/component: verify
-              kopiur.home-operations.com/verify: whisparr
     mutate:
       patchStrategicMerge:
         spec:
@@ -351,9 +321,14 @@ spec:
                   - weight: 100
                     preference:
                       matchExpressions:
+                      - key: node-role.kubernetes.io/control-plane
+                        operator: DoesNotExist
+                  - weight: 50
+                    preference:
+                      matchExpressions:
                       - key: kubernetes.io/hostname
                         operator: NotIn
-                        values: ["k8s-oceanus"]
+                        values: ["k8s-rhea"]
   - name: cap-media-kopiur-movers
     match:
       any:

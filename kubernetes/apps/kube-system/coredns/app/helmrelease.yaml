@@ -28,8 +28,8 @@ spec:
           class error
       - name: prometheus
         parameters: 0.0.0.0:9153
-      - name: autopath
-        parameters: "@kubernetes"
+      # No autopath: with this cache it answers a name's A and AAAA lookups
+      # differently, so apps get only an IPv6 address they cannot reach.
       - name: kubernetes
         parameters: cluster.local in-addr.arpa ip6.arpa
         configBlock: |-

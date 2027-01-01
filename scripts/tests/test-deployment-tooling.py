@@ -1431,6 +1431,12 @@ if args[:2] == ['pr', 'view']:
             'isDraft': item.get('isDraft', False),
         }}))
         raise SystemExit(0)
+    if 'mergeStateStatus' in args:
+        blocked = Path({str(temp)!r}) / f'blocked-{{pr_num}}.count'
+        left = int(blocked.read_text()) if blocked.exists() else entry.get('blockedPolls', 0)
+        blocked.write_text(str(max(left - 1, 0)))
+        print('BLOCKED' if left else 'CLEAN')
+        raise SystemExit(0)
     if 'state,headRefOid,mergeCommit' in args:
         print(json.dumps({{
             'state': 'MERGED',
@@ -1452,6 +1458,10 @@ if args[:2] == ['pr', 'checks']:
     raise SystemExit(0)
 
 if args[:2] == ['pr', 'merge']:
+    blocked = Path({str(temp)!r}) / f'blocked-{{pr_num}}.count'
+    if int(blocked.read_text()) if blocked.exists() else entry.get('blockedPolls', 0):
+        print('the base branch policy prohibits the merge', file=sys.stderr)
+        raise SystemExit(1)
     with Path({str(merge_log)!r}).open('a', encoding='utf-8') as stream:
         stream.write(f'{{pr_num}}\\n')
     raise SystemExit(0)
@@ -1479,6 +1489,33 @@ if release:
 """,
         )
         return gh, verify
+
+    def test_pr_deliver_waits_for_a_required_check_that_does_not_exist_yet(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            temp = Path(raw)
+            merge_log = temp / "merges.log"
+            gh, _ = self._make_queue_gh_and_verify(
+                temp,
+                {
+                    "805": {
+                        "head": "1" * 40,
+                        "mergeSha": "a" * 40,
+                        "files": ["docs/agent-operations.md"],
+                        "blockedPolls": 2,
+                    }
+                },
+                merge_log,
+            )
+            result = subprocess.run(
+                [str(self.repo / "scripts/pr-deliver"), "805", "--merge", "--interval", "1"],
+                cwd=self.repo,
+                env=clean_subprocess_env(extra={"GH_BIN": str(gh), "TMPDIR": str(temp)}),
+                text=True,
+                capture_output=True,
+                timeout=30,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(merge_log.read_text().splitlines(), ["805"])
 
     def test_pr_deliver_shared_kustomization_queues_in_fifo_order(self) -> None:
         am = self._start_fake_alertmanager()

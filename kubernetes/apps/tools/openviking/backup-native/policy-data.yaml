@@ -30,8 +30,10 @@ spec:
   mover:
     cache:
       mode: Ephemeral
-      capacity: 12Gi
+      capacity: 20Gi
       storageClassName: ceph-block
+      contentCacheSize:
+        percent: 45
     podSecurityContext:
       runAsUser: 0
       runAsGroup: 0

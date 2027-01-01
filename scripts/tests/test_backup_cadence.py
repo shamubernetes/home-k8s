@@ -307,7 +307,7 @@ class CadenceTests(unittest.TestCase):
         self.assertIsNotNone(deep_match, deep_capacity)
         self.assertGreaterEqual(int(deep_match[1]), int(capture_match[1]))
 
-    def test_live_repositories_probe_their_backend(self):
+    def test_live_repositories_probe_their_backend_and_run_maintenance(self):
         # Tunarr is frozen; its repositories only hold the retained rollback original.
         frozen = {'tunarr-nas-smb', 'tunarr-r2'}
         probe = {'enabled': True, 'interval': '5m', 'failureThreshold': 3, 'onFailure': 'Degrade'}
@@ -322,6 +322,10 @@ class CadenceTests(unittest.TestCase):
                 continue
             with self.subTest(repo=name):
                 self.assertEqual((spec.get('health') or {}).get('probe'), probe)
+                # Without maintenance the index grows until connecting outlasts the probe deadline.
+                self.assertIs((spec.get('maintenance') or {}).get('enabled'), True)
+        for name in sorted(frozen):
+            self.assertIs(repositories[name]['maintenance']['enabled'], False)
 
     def test_homarr_retirement_holds_kopiur_work(self):
         app = ROOT / 'kubernetes/apps/services/homarr'

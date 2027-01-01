@@ -14,3 +14,7 @@ patches:
         path: /spec/health/probe
         value:
           enabled: false
+      - op: replace
+        path: /spec/maintenance
+        value:
+          enabled: false

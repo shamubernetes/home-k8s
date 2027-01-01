@@ -31,7 +31,6 @@ components:
 patches:
 - path: ./kopiur-postgres-patch.yaml
 - path: ./kopiur-recurring-runtime-patch.yaml
-- path: ./externalsecret-kopiur-patch.yaml
 - path: ./kopiur-repositories-patch.yaml
 - path: ./kopiur-policy.yaml
 configMapGenerator:

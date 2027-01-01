@@ -265,7 +265,7 @@ for(const name of ['fsyncSync','renameSync']) {
         policy_spec = policy['spec']
         self.assertEqual(policy_spec['copyMethod'], 'Snapshot')
         # Retain would remove only the Snapshot object and keep the data forever.
-        retention = {'keepDaily': 7, 'keepWeekly': 4, 'keepMonthly': 3}
+        retention = {'keepDaily': 7, 'keepWeekly': 4, 'keepMonthly': 4}
         self.assertEqual(policy_spec['defaultDeletionPolicy'], 'Delete')
         self.assertEqual(policy_spec['retention'], retention)
         self.assertFalse(policy_spec['suspend'])

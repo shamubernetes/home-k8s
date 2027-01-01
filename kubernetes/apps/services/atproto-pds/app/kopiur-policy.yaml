@@ -11,7 +11,7 @@ spec:
   retention:
     keepDaily: 7
     keepWeekly: 4
-    keepMonthly: 3
+    keepMonthly: 4
   files:
     ignoreRules:
       - /lost+found

@@ -662,6 +662,25 @@ def main(argv: list[str] | None = None) -> int:
                 continue
             if checks.returncode:
                 return checks.returncode
+            # gh lists only required checks that already exist, and an aggregate job is created
+            # once the jobs it needs finish. GitHub reports the PR as BLOCKED until then.
+            # --auto merges later by itself, so a blocked PR is fine there.
+            if not args.auto:
+                try:
+                    merge_state = value(
+                        gh,
+                        ["pr", "view", pr_ref, "--repo", repo, "--json", "mergeStateStatus", "--jq", ".mergeStateStatus"],
+                    )
+                except RuntimeError as exc:
+                    print(exc, file=sys.stderr)
+                    return 1
+                if merge_state in {"BLOCKED", "UNKNOWN"}:
+                    print(
+                        f"listed checks passed but GitHub reports {merge_state}; waiting for the remaining requirements",
+                        flush=True,
+                    )
+                    time.sleep(min(args.interval, max(watch_deadline - time.monotonic(), 0)))
+                    continue
             break
 
         if not (args.merge or args.auto):

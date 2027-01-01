@@ -11,6 +11,7 @@ spec:
     name: r2-offsite
   schedule:
     cron: "5 6 * * *"
+    timezone: UTC
     jitter: 30m
   selection:
     latestOnly: true

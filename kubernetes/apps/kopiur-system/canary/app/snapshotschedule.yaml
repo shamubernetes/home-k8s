@@ -7,6 +7,7 @@ spec:
     name: kopiur-canary
   schedule:
     cron: "52 3 * * *"
+    timezone: UTC
     jitter: 30m
     runOnCreate: false
     concurrencyPolicy: Forbid

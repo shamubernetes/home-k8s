@@ -1,0 +1,65 @@
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/kopiur.home-operations.com/snapshotpolicy_v1alpha1.json
+apiVersion: kopiur.home-operations.com/v1alpha1
+kind: SnapshotPolicy
+metadata:
+  name: ${APP}
+spec:
+  files:
+    ignoreRules:
+      - /lost+found
+      # Models that Open WebUI downloads again.
+      - /cache
+  hooks:
+    beforeSnapshot:
+      - workloadExec:
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: open-webui
+              app.kubernetes.io/component: open-webui
+          container: open-webui
+          command:
+            - python3
+            - -c
+            - |
+              import contextlib
+              import os
+              import sqlite3
+
+              folder = '/app/backend/data/.kopiur-consistent'
+              os.makedirs(folder, mode=0o700, exist_ok=True)
+              partial, final = folder + '/webui.db.partial', folder + '/webui.db'
+              with contextlib.suppress(FileNotFoundError):
+                  os.unlink(partial)
+              with contextlib.closing(sqlite3.connect('file:/app/backend/data/webui.db?mode=ro', uri=True, timeout=30)) as live:
+                  with contextlib.closing(sqlite3.connect(partial)) as copy:
+                      live.backup(copy, pages=256, sleep=0.1)
+                      copy.execute('PRAGMA journal_mode=DELETE')
+                      if copy.execute('PRAGMA integrity_check').fetchall() != [('ok',)]:
+                          raise RuntimeError('the database copy is damaged')
+              os.replace(partial, final)
+              os.sync()
+          timeout: 2m
+          continueOnFailure: false
+  verification:
+    deep:
+      capacity: 10Gi
+---
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/kopiur.home-operations.com/snapshotschedule_v1alpha1.json
+apiVersion: kopiur.home-operations.com/v1alpha1
+kind: SnapshotSchedule
+metadata:
+  name: ${APP}-daily
+spec:
+  schedule:
+    cron: 30 9 * * *
+    startingDeadlineSeconds: 3600
+  failedJobsHistoryLimit: 3
+---
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/kopiur.home-operations.com/snapshotreplication_v1alpha1.json
+apiVersion: kopiur.home-operations.com/v1alpha1
+kind: SnapshotReplication
+metadata:
+  name: ${APP}-nas-to-r2
+spec:
+  schedule:
+    cron: 15 11 * * *

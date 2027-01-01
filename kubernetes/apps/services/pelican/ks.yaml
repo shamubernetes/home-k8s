@@ -35,3 +35,66 @@ spec:
       name: cluster-secrets
     - kind: ConfigMap
       name: cluster-ipam
+---
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/kustomize.toolkit.fluxcd.io/kustomization_v1.json
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: pelican-backup
+  namespace: "${KS_NAMESPACE}"
+spec:
+  targetNamespace: services
+  commonMetadata:
+    labels:
+      app.kubernetes.io/name: pelican-backup
+  dependsOn:
+  - name: kopiur
+  - name: snapshot-controller
+  - name: rook-ceph-cluster
+  - name: external-secrets-secret-store
+  path: ./kubernetes/apps/services/pelican/backup
+  prune: true
+  sourceRef:
+    kind: ExternalArtifact
+    name: services-pelican
+  wait: false
+  healthChecks:
+  - apiVersion: external-secrets.io/v1
+    kind: ExternalSecret
+    name: pelican-kopiur-nas
+    namespace: services
+  - apiVersion: external-secrets.io/v1
+    kind: ExternalSecret
+    name: pelican-kopiur-r2
+    namespace: services
+  - apiVersion: kopiur.home-operations.com/v1alpha1
+    kind: Repository
+    name: pelican-nas-smb
+    namespace: services
+  - apiVersion: kopiur.home-operations.com/v1alpha1
+    kind: Repository
+    name: pelican-r2
+    namespace: services
+  - apiVersion: kopiur.home-operations.com/v1alpha1
+    kind: SnapshotPolicy
+    name: pelican
+    namespace: services
+  - apiVersion: kopiur.home-operations.com/v1alpha1
+    kind: SnapshotSchedule
+    name: pelican-daily
+    namespace: services
+  - apiVersion: kopiur.home-operations.com/v1alpha1
+    kind: SnapshotPolicy
+    name: pelican-plugins
+    namespace: services
+  - apiVersion: kopiur.home-operations.com/v1alpha1
+    kind: SnapshotSchedule
+    name: pelican-plugins-daily
+    namespace: services
+  interval: "${KS_INTERVAL}"
+  retryInterval: "${KS_RETRY_INTERVAL}"
+  timeout: "${KS_TIMEOUT}"
+  postBuild:
+    substitute:
+      APP: pelican
+      NAMESPACE: services

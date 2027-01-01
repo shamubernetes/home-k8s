@@ -1,0 +1,94 @@
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/kopiur.home-operations.com/snapshotpolicy_v1alpha1.json
+apiVersion: kopiur.home-operations.com/v1alpha1
+kind: SnapshotPolicy
+metadata:
+  name: ${APP}
+spec:
+  sources:
+    - pvc:
+        name: ${APP}-kopiur-capture
+      sourcePathOverride: /pvc/${APP}
+  hooks:
+    beforeSnapshot:
+      - runJob:
+          timeout: 12m
+          continueOnFailure: false
+          jobSpec:
+            backoffLimit: 0
+            activeDeadlineSeconds: 600
+            ttlSecondsAfterFinished: 86400
+            template:
+              spec:
+                restartPolicy: Never
+                automountServiceAccountToken: false
+                securityContext:
+                  runAsUser: 568
+                  runAsGroup: 568
+                  fsGroup: 568
+                  fsGroupChangePolicy: OnRootMismatch
+                  runAsNonRoot: true
+                  seccompProfile:
+                    type: RuntimeDefault
+                containers:
+                  - name: sync
+                    image: docker.io/amazon/aws-cli:2.44.11@sha256:6162148aefc9176c2c8612bd0f6380fbf2ca50b8fe8d0c787a3ff63be155e83a
+                    command:
+                      - sh
+                      - -ec
+                      - |
+                        umask 077
+                        # An object written during the copy shows up in the second look, so try again.
+                        for attempt in 1 2 3; do
+                          missing=
+                          for bucket in $BUCKETS; do
+                            aws s3 sync --delete --only-show-errors "s3://$bucket" "/capture/$bucket"
+                            missing="$missing$(aws s3 sync --delete --dryrun "s3://$bucket" "/capture/$bucket")"
+                          done
+                          [ -n "$missing" ] || exit 0
+                        done
+                        echo 'the copy still differs from the bucket after three tries' >&2
+                        exit 1
+                    env:
+                      - name: BUCKETS
+                        value: ${BUCKETS}
+                      - name: AWS_ACCESS_KEY_ID
+                        valueFrom:
+                          secretKeyRef:
+                            name: ${BUCKETS_SECRET}
+                            key: AWS_ACCESS_KEY_ID
+                      - name: AWS_SECRET_ACCESS_KEY
+                        valueFrom:
+                          secretKeyRef:
+                            name: ${BUCKETS_SECRET}
+                            key: AWS_SECRET_ACCESS_KEY
+                      - name: AWS_ENDPOINT_URL
+                        value: http://rook-ceph-rgw-ceph-objectstore.rook-ceph.svc.cluster.local:80
+                      - name: AWS_DEFAULT_REGION
+                        value: us-east-1
+                      - name: AWS_EC2_METADATA_DISABLED
+                        value: "true"
+                      - name: HOME
+                        value: /tmp
+                    securityContext:
+                      allowPrivilegeEscalation: false
+                      readOnlyRootFilesystem: true
+                      capabilities:
+                        drop:
+                          - ALL
+                    resources:
+                      requests:
+                        cpu: 25m
+                        memory: 128Mi
+                      limits:
+                        memory: 1Gi
+                    volumeMounts:
+                      - name: capture
+                        mountPath: /capture
+                      - name: tmp
+                        mountPath: /tmp
+                volumes:
+                  - name: capture
+                    persistentVolumeClaim:
+                      claimName: ${APP}-kopiur-capture
+                  - name: tmp
+                    emptyDir: {}

@@ -8,6 +8,26 @@ metadata:
     policies.kyverno.io/subject: Job
 spec:
   rules:
+  # Kopiur lets a job without its own limit hang for 48 hours, holding one of the few job slots.
+  # The rules below set shorter limits for the apps they list.
+  - name: cap-kopiur-movers-by-default
+    match:
+      any:
+      - resources:
+          kinds: ["batch/v1/Job"]
+          operations: ["CREATE"]
+          selector:
+            matchLabels:
+              app.kubernetes.io/managed-by: kopiur
+    preconditions:
+      all:
+      - key: "{{ request.object.spec.activeDeadlineSeconds || `0` }}"
+        operator: AnyIn
+        value: [0, 172800]
+    mutate:
+      patchStrategicMerge:
+        spec:
+          activeDeadlineSeconds: 14400
   - name: cap-low-risk-kopiur-movers
     match:
       any:

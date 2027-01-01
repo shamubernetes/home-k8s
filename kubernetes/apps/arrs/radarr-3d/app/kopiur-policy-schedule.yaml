@@ -9,6 +9,7 @@ spec:
   schedule:
     suspend: false
     cron: ${VOLSYNC_SCHEDULE_RADARR_3D}
+    timezone: UTC
     jitter: 10m
     runOnCreate: true
     concurrencyPolicy: Forbid

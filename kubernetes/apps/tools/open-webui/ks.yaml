@@ -25,3 +25,58 @@ spec:
       APP: *app
       NAMESPACE: *namespace
       ENVOY_SUBDOMAIN: webui
+---
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/kustomize.toolkit.fluxcd.io/kustomization_v1.json
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: open-webui-backup
+  namespace: "${KS_NAMESPACE}"
+spec:
+  targetNamespace: tools
+  commonMetadata:
+    labels:
+      app.kubernetes.io/name: open-webui-backup
+  dependsOn:
+  - name: kopiur
+  - name: snapshot-controller
+  - name: rook-ceph-cluster
+  - name: external-secrets-secret-store
+  path: ./kubernetes/apps/tools/open-webui/backup
+  prune: true
+  sourceRef:
+    kind: ExternalArtifact
+    name: tools-open-webui
+  wait: false
+  healthChecks:
+  - apiVersion: external-secrets.io/v1
+    kind: ExternalSecret
+    name: open-webui-kopiur-nas
+    namespace: tools
+  - apiVersion: external-secrets.io/v1
+    kind: ExternalSecret
+    name: open-webui-kopiur-r2
+    namespace: tools
+  - apiVersion: kopiur.home-operations.com/v1alpha1
+    kind: Repository
+    name: open-webui-nas-smb
+    namespace: tools
+  - apiVersion: kopiur.home-operations.com/v1alpha1
+    kind: Repository
+    name: open-webui-r2
+    namespace: tools
+  - apiVersion: kopiur.home-operations.com/v1alpha1
+    kind: SnapshotPolicy
+    name: open-webui
+    namespace: tools
+  - apiVersion: kopiur.home-operations.com/v1alpha1
+    kind: SnapshotSchedule
+    name: open-webui-daily
+    namespace: tools
+  interval: "${KS_INTERVAL}"
+  retryInterval: "${KS_RETRY_INTERVAL}"
+  timeout: "${KS_TIMEOUT}"
+  postBuild:
+    substitute:
+      APP: open-webui
+      NAMESPACE: tools

@@ -1,0 +1,67 @@
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/kopiur.home-operations.com/snapshotpolicy_v1alpha1.json
+# Pelican keeps its plugins on a second volume, and a policy backs up only one.
+apiVersion: kopiur.home-operations.com/v1alpha1
+kind: SnapshotPolicy
+metadata:
+  name: pelican-plugins
+spec:
+  repository:
+    kind: Repository
+    name: pelican-nas-smb
+  identity:
+    username: pelican
+    hostname: services
+  copyMethod: Snapshot
+  volumeSnapshotClassName: csi-ceph-blockpool
+  staging:
+    timeout: 10m
+    storageClassName: ceph-block
+    accessModes:
+      - ReadWriteOnce
+  defaultDeletionPolicy: Delete
+  retention:
+    keepDaily: 7
+    keepWeekly: 4
+    keepMonthly: 4
+  sources:
+    - pvc:
+        name: pelican-plugins
+      sourcePathOverride: /pvc/pelican-plugins
+  mover:
+    podSecurityContext:
+      runAsUser: 82
+      runAsGroup: 82
+      fsGroup: 82
+      fsGroupChangePolicy: OnRootMismatch
+  verification:
+    verifyFilesPercent: 10
+    successExpr: "stats.files > 0 && stats.errors == 0"
+    quick:
+      schedule:
+        cron: H H * * *
+      parallel: 4
+      fileParallelism: 2
+      maxErrors: 0
+    deep:
+      schedule:
+        cron: H H * * H
+      capacity: 2Gi
+      storageClassName: ceph-block
+      parallel: 2
+---
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/kopiur.home-operations.com/snapshotschedule_v1alpha1.json
+apiVersion: kopiur.home-operations.com/v1alpha1
+kind: SnapshotSchedule
+metadata:
+  name: pelican-plugins-daily
+spec:
+  policyRef:
+    name: pelican-plugins
+  schedule:
+    timezone: UTC
+    cron: 25 9 * * *
+    jitter: 10m
+    runOnCreate: false
+    concurrencyPolicy: Forbid
+    startingDeadlineSeconds: 3600
+  failedJobsHistoryLimit: 3

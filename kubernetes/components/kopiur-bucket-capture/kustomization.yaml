@@ -1,0 +1,9 @@
+# yaml-language-server: $schema=https://json.schemastore.org/kustomization
+# Adds to kopiur-policy-base: copy the object store buckets named in ${BUCKETS} to a volume
+# and back that volume up. ${BUCKETS_SECRET} holds AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+resources:
+  - ./pvc.yaml
+patches:
+  - path: ./policy.yaml

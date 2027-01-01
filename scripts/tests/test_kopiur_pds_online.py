@@ -264,7 +264,10 @@ for(const name of ['fsyncSync','renameSync']) {
         policy = next(d for d in rendered if d['kind'] == 'SnapshotPolicy' and d['metadata']['name'] == 'atproto-pds')
         policy_spec = policy['spec']
         self.assertEqual(policy_spec['copyMethod'], 'Snapshot')
-        self.assertEqual(policy_spec['defaultDeletionPolicy'], 'Retain')
+        # Retain would remove only the Snapshot object and keep the data forever.
+        retention = {'keepDaily': 7, 'keepWeekly': 4, 'keepMonthly': 3}
+        self.assertEqual(policy_spec['defaultDeletionPolicy'], 'Delete')
+        self.assertEqual(policy_spec['retention'], retention)
         self.assertFalse(policy_spec['suspend'])
         hook = policy_spec['hooks']['beforeSnapshot'][0]['workloadExec']
         self.assertEqual(hook['container'], 'app')
@@ -289,7 +292,7 @@ for(const name of ['fsyncSync','renameSync']) {
         replication = next(d for d in original_docs if d['kind'] == 'SnapshotReplication')
         self.assertFalse(replication['spec']['suspend'])
         self.assertEqual(replication['spec']['migrate']['policies'], 'none')
-        self.assertEqual(replication['spec']['pruning'], {'none': {}})
+        self.assertEqual(replication['spec']['pruning'], {'retention': retention})
 
 
 if __name__ == '__main__':

@@ -309,7 +309,8 @@ fi
 # last-applied annotation, such as big CRDs.
 dry_run_apply() {
   local manifests=$1 apply_namespace=$2 own="${tmpdir}/own-namespace.yaml" other="${tmpdir}/other-namespace.yaml"
-  local -a apply=(apply --server-side --force-conflicts --dry-run=server)
+  # Flux's own field manager, so fields this change drops disappear as they will live.
+  local -a apply=(apply --server-side --force-conflicts --field-manager=kustomize-controller --dry-run=server)
   NS=$apply_namespace yq 'select((.metadata.namespace // strenv(NS)) == strenv(NS))' "$manifests" > "$own"
   NS=$apply_namespace yq 'select((.metadata.namespace // strenv(NS)) != strenv(NS))' "$manifests" > "$other"
   [[ ! -s $own ]] || bounded_kubectl "${apply[@]}" -n "$apply_namespace" -f "$own" >/dev/null

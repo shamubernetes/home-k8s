@@ -125,7 +125,7 @@
       "allowedVersions": "<1.0.0",
     },
     {
-      "description": "Kyverno CLI >=1.20 removed legacy kyverno.io/v1 ClusterPolicy execution; lift after migrating kopiur-movers and grimmory-r2-retain to policies.kyverno.io/v1",
+      "description": "Kyverno CLI >=1.20 removed legacy kyverno.io/v1 ClusterPolicy execution; lift after migrating kopiur-movers to policies.kyverno.io/v1",
       "matchManagers": ["mise"],
       "matchFileNames": [".mise.toml"],
       "matchPackageNames": ["kyverno/kyverno"],

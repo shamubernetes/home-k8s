@@ -40,9 +40,11 @@ spec:
                 memory: 32Mi
         containers:
           hbbs:
-            image: &image
-              repository: docker.io/rustdesk/rustdesk-server
-              tag: 1.1.16@sha256:8ecdab65deb7c84652a626380e31d11a8f1fbafd97916d57f95c20628f943c00
+            # RustDesk 1.1.16 plus a patch: signed-in clients wait for the server to speak
+            # first, and the official server never does, so they time out.
+            image:
+              repository: ghcr.io/maudecode/rustdesk-api-server
+              tag: native-compat-7400b254489f40ffbfc4c95e1592dbc2178e598b@sha256:52a6c3d263b7c3270153ffa1e7c7b8e45a4685320262ea9d228dd002c7c11d8c
             command: [hbbs]
             args: ["-r", "rustdesk.${HOME_DOMAIN}:21117", "-k", "_"]
             workingDir: /data
@@ -78,7 +80,9 @@ spec:
               limits:
                 memory: 256Mi
           hbbr:
-            image: *image
+            image:
+              repository: docker.io/rustdesk/rustdesk-server
+              tag: 1.1.16@sha256:8ecdab65deb7c84652a626380e31d11a8f1fbafd97916d57f95c20628f943c00
             command: [hbbr]
             # '_' loads hbbs' persisted key and rejects a different client key.
             args: ["-k", "_"]
@@ -107,6 +111,8 @@ spec:
             securityContext: *security
             resources: *resources
     defaultPodOptions:
+      imagePullSecrets:
+      - name: ghcr-pull-secret
       securityContext:
         runAsNonRoot: true
         runAsUser: 1000

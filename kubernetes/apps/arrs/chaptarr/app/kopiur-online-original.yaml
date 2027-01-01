@@ -165,7 +165,7 @@ spec:
         cron: 0 10 * * *
         jitter: 30m
     successExpr: stats.errors == 0 && stats.files > 0
-    verifyFilesPercent: 100
+    verifyFilesPercent: 10
   volumeSnapshotClassName: csi-ceph-blockpool
 
 ---

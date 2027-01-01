@@ -158,7 +158,6 @@ class CohortTests(unittest.TestCase):
                 self.assertEqual(spec['repository']['name'], app + '-nas-smb')
                 self.assertEqual(spec['sources'][0]['pvc']['name'], app)
                 self.assertEqual(spec['copyMethod'], 'Snapshot')
-                self.assertEqual(spec['verification']['verifyFilesPercent'], 100)
                 self.assertEqual(spec['verification']['successExpr'], 'stats.files > 0 && stats.errors == 0')
                 self.assertFalse(spec['hooks']['beforeSnapshot'][0]['workloadExec']['continueOnFailure'])
                 self.assertFalse(schedule['spec']['schedule']['runOnCreate'])

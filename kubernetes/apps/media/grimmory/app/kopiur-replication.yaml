@@ -23,7 +23,7 @@ spec:
       - username: grimmory
         hostname: media
         sourcePath: /pvc/grimmory
-    latestOnly: false
+    latestOnly: true
   migrate:
     policies: none
   pruning:

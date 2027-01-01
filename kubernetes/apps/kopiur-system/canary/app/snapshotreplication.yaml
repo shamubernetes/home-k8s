@@ -13,7 +13,7 @@ spec:
     cron: "5 6 * * *"
     jitter: 30m
   selection:
-    latestOnly: false
+    latestOnly: true
   migrate:
     parallel: 2
     policies: none

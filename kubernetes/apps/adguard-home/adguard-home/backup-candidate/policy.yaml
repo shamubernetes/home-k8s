@@ -49,4 +49,4 @@ spec:
       capacity: 10Gi
       storageClassName: ceph-block
     successExpr: stats.files > 0 && stats.errors == 0
-    verifyFilesPercent: 100
+    verifyFilesPercent: 10

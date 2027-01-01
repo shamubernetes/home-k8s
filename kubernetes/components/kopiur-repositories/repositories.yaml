@@ -26,7 +26,7 @@ spec:
   health:
     probe:
       enabled: true
-      interval: 5m
+      interval: 30m
       failureThreshold: 3
       onFailure: Degrade
   maintenance:
@@ -83,7 +83,7 @@ spec:
   health:
     probe:
       enabled: true
-      interval: 5m
+      interval: 30m
       failureThreshold: 3
       onFailure: Degrade
   maintenance:

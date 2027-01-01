@@ -350,7 +350,6 @@ class MediaPolicyTests(unittest.TestCase):
                 self.assertEqual(spec['identity'], {'username': app, 'hostname': 'media'})
                 self.assertEqual(spec['sources'][0]['pvc']['name'], app)
                 self.assertEqual(spec['copyMethod'], 'Snapshot')
-                self.assertEqual(spec['verification']['verifyFilesPercent'], 100)
                 self.assertEqual(spec['verification']['successExpr'], 'stats.errors == 0 && stats.files > 0')
                 hook = spec['hooks']['beforeSnapshot'][0]['workloadExec']
                 self.assertFalse(hook['continueOnFailure'])

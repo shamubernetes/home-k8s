@@ -310,7 +310,7 @@ class CadenceTests(unittest.TestCase):
     def test_live_repositories_probe_their_backend_and_run_maintenance(self):
         # Tunarr is frozen; its repositories only hold the retained rollback original.
         frozen = {'tunarr-nas-smb', 'tunarr-r2'}
-        probe = {'enabled': True, 'interval': '5m', 'failureThreshold': 3, 'onFailure': 'Degrade'}
+        probe = {'enabled': True, 'interval': '30m', 'failureThreshold': 3, 'onFailure': 'Degrade'}
         repositories = {}
         for ks_path, target in iter_backup_kustomizations():
             for doc in render_kustomize_docs(target, ks_path=ks_path):
@@ -326,6 +326,28 @@ class CadenceTests(unittest.TestCase):
                 self.assertIs((spec.get('maintenance') or {}).get('enabled'), True)
         for name in sorted(frozen):
             self.assertIs(repositories[name]['maintenance']['enabled'], False)
+
+    def test_active_policies_verify_daily_and_restore_weekly(self):
+        suspended_repositories, policies = set(), {}
+        for ks_path, target in iter_backup_kustomizations():
+            for doc in render_kustomize_docs(target, ks_path=ks_path):
+                if not isinstance(doc, dict):
+                    continue
+                if doc.get('kind') == 'Repository' and doc['spec'].get('suspend'):
+                    suspended_repositories.add(doc['metadata']['name'])
+                elif doc.get('kind') == 'SnapshotPolicy' and not doc['spec'].get('suspend'):
+                    policies[doc['metadata']['name']] = doc['spec']
+        self.assertLessEqual({'plex', 'atproto-pds', 'grimmory', 'openviking-native-data'}, set(policies))
+        for name, spec in sorted(policies.items()):
+            if spec['repository']['name'] in suspended_repositories:
+                continue
+            with self.subTest(policy=name):
+                verification = spec.get('verification') or {}
+                # Reading every kept snapshot in full each day moved about 1 TB a day.
+                self.assertEqual(verification.get('verifyFilesPercent'), 10)
+                self.assertRegex(verification['quick']['schedule']['cron'], r'^\d+ \d+ \* \* \*$')
+                self.assertRegex(verification['deep']['schedule']['cron'], r'^\d+ \d+ \* \* \d$')
+                self.assertTrue(verification['deep'].get('capacity'))
 
     def test_homarr_retirement_holds_kopiur_work(self):
         app = ROOT / 'kubernetes/apps/services/homarr'

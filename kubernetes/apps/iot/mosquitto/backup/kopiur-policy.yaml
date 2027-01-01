@@ -1,0 +1,34 @@
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/kopiur.home-operations.com/snapshotpolicy_v1alpha1.json
+apiVersion: kopiur.home-operations.com/v1alpha1
+kind: SnapshotPolicy
+metadata:
+  name: ${APP}
+spec:
+  mover:
+    podSecurityContext:
+      runAsUser: 1883
+      runAsGroup: 1883
+      fsGroup: 1883
+  verification:
+    deep:
+      capacity: 1Gi
+---
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/kopiur.home-operations.com/snapshotschedule_v1alpha1.json
+apiVersion: kopiur.home-operations.com/v1alpha1
+kind: SnapshotSchedule
+metadata:
+  name: ${APP}-daily
+spec:
+  schedule:
+    cron: 0 9 * * *
+    startingDeadlineSeconds: 3600
+  failedJobsHistoryLimit: 3
+---
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/kopiur.home-operations.com/snapshotreplication_v1alpha1.json
+apiVersion: kopiur.home-operations.com/v1alpha1
+kind: SnapshotReplication
+metadata:
+  name: ${APP}-nas-to-r2
+spec:
+  schedule:
+    cron: 45 10 * * *

@@ -361,6 +361,7 @@ class CadenceTests(unittest.TestCase):
     def test_active_backup_schedules_are_staggered_with_jitter(self):
         active_jobs = []
         missing_or_zero_jitter = []
+        missing_timezone = []
         for ks_path, target in iter_backup_kustomizations():
             app_name = target.relative_to(ROOT / 'kubernetes/apps').parts[1]
             for doc in render_kustomize_docs(target, ks_path=ks_path):
@@ -380,7 +381,10 @@ class CadenceTests(unittest.TestCase):
                     if spec.get('suspend', False) or sched.get('suspend', False):
                         continue
                     cron = str(sched.get('cron') or '')
-                    tz = str(sched.get('timezone') or 'UTC')
+                    # Kopiur would use the repository's timezone, which differs from the plan here.
+                    tz = sched.get('timezone')
+                    if not tz:
+                        missing_timezone.append(f"{app_name}/{kind}/{doc['metadata']['name']}")
                     jitter = sched.get('jitter')
                     jitter_seconds = parse_duration_seconds(jitter)
                     if jitter_seconds is None or jitter_seconds <= 0:
@@ -392,6 +396,9 @@ class CadenceTests(unittest.TestCase):
         failures = []
         if missing_or_zero_jitter:
             failures.append(f'missing/zero jitter: {missing_or_zero_jitter}')
+
+        if missing_timezone:
+            failures.append(f'no timezone: {missing_timezone}')
 
         for label, ny_offset in (('EST', 5), ('EDT', 4)):
             by_minute = {}

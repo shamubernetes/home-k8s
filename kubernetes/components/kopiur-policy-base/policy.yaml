@@ -61,6 +61,8 @@ spec:
   policyRef:
     name: ${APP}
   schedule:
+    # Without this Kopiur uses the repository's timezone, New York.
+    timezone: UTC
     runOnCreate: false
     concurrencyPolicy: Forbid
     jitter: 10m
@@ -79,6 +81,7 @@ spec:
     name: ${APP}-r2
   suspend: false
   schedule:
+    timezone: UTC
     jitter: 10m
   selection:
     identities:

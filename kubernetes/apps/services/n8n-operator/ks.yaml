@@ -50,3 +50,58 @@ spec:
         name: cluster-settings
       - kind: Secret
         name: cluster-secrets
+---
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/kustomize.toolkit.fluxcd.io/kustomization_v1.json
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: n8n-backup
+  namespace: "${KS_NAMESPACE}"
+spec:
+  targetNamespace: services
+  commonMetadata:
+    labels:
+      app.kubernetes.io/name: n8n-backup
+  dependsOn:
+  - name: kopiur
+  - name: snapshot-controller
+  - name: rook-ceph-cluster
+  - name: external-secrets-secret-store
+  path: ./kubernetes/apps/services/n8n-operator/backup
+  prune: true
+  sourceRef:
+    kind: ExternalArtifact
+    name: services-n8n-operator
+  wait: false
+  healthChecks:
+  - apiVersion: external-secrets.io/v1
+    kind: ExternalSecret
+    name: n8n-kopiur-nas
+    namespace: services
+  - apiVersion: external-secrets.io/v1
+    kind: ExternalSecret
+    name: n8n-kopiur-r2
+    namespace: services
+  - apiVersion: kopiur.home-operations.com/v1alpha1
+    kind: Repository
+    name: n8n-nas-smb
+    namespace: services
+  - apiVersion: kopiur.home-operations.com/v1alpha1
+    kind: Repository
+    name: n8n-r2
+    namespace: services
+  - apiVersion: kopiur.home-operations.com/v1alpha1
+    kind: SnapshotPolicy
+    name: n8n
+    namespace: services
+  - apiVersion: kopiur.home-operations.com/v1alpha1
+    kind: SnapshotSchedule
+    name: n8n-daily
+    namespace: services
+  interval: "${KS_INTERVAL}"
+  retryInterval: "${KS_RETRY_INTERVAL}"
+  timeout: "${KS_TIMEOUT}"
+  postBuild:
+    substitute:
+      APP: n8n
+      NAMESPACE: services

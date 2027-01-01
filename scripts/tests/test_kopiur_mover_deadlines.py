@@ -19,6 +19,11 @@ DATABASE_APPS = {
 }
 
 
+def unlisted(key, value, namespace='arrs', manager='kopiur'):
+    """The limit of a job no list names: four hours, and untouched if Kopiur does not own it."""
+    return 14400 if manager == 'kopiur' else 172800
+
+
 def mover_labels(app):
     return [('config', app), ('config', app + '-nas-smb'),
             ('config', app + '-r2'), ('maintenance', app + '-nas-smb'),
@@ -133,7 +138,7 @@ class MoverDeadlineTests(unittest.TestCase):
             ('whisparr-vfy-q-fixture', 'whisparr', 'arrs', 'kopiur', 7200),
             ('whisparr-vfy-d-fixture', 'whisparr', 'arrs', 'kopiur', 3600),
             ('whisparr-vfy-q-fixture', 'radarr', 'arrs', 'kopiur', 3600),
-            ('whisparr-vfy-q-fixture', 'whisparr', 'default', 'kopiur', 172800),
+            ('whisparr-vfy-q-fixture', 'whisparr', 'default', 'kopiur', 14400),
             ('whisparr-vfy-q-fixture', 'whisparr', 'arrs', 'other', 172800),
         )
         self.assert_deadlines(cases)
@@ -143,7 +148,7 @@ class MoverDeadlineTests(unittest.TestCase):
             ('radarr-vfy-q-fixture', 'radarr', 'arrs', 'kopiur', 7200),
             ('radarr-vfy-d-fixture', 'radarr', 'arrs', 'kopiur', 3600),
             ('radarr-vfy-q-fixture', 'sonarr', 'arrs', 'kopiur', 3600),
-            ('radarr-vfy-q-fixture', 'radarr', 'default', 'kopiur', 172800),
+            ('radarr-vfy-q-fixture', 'radarr', 'default', 'kopiur', 14400),
             ('radarr-vfy-q-fixture', 'radarr', 'arrs', 'other', 172800),
         )
         self.assert_deadlines(cases)
@@ -177,7 +182,7 @@ class MoverDeadlineTests(unittest.TestCase):
         ]
         for arguments, doc in zip(cases, self.apply_jobs(cases)):
             with self.subTest(arguments=arguments):
-                self.assertEqual(doc['spec']['activeDeadlineSeconds'], 172800)
+                self.assertEqual(doc['spec']['activeDeadlineSeconds'], unlisted(*arguments))
 
     def test_database_cohort_job_types_are_capped(self):
         cases = [
@@ -202,7 +207,7 @@ class MoverDeadlineTests(unittest.TestCase):
                         cases.append((key, value, other, manager))
         for (key, value, other, manager), doc in zip(cases, self.apply_jobs(cases)):
             with self.subTest(key=key, value=value, namespace=other, manager=manager):
-                self.assertEqual(doc['spec']['activeDeadlineSeconds'], 172800)
+                self.assertEqual(doc['spec']['activeDeadlineSeconds'], unlisted(key, value, other, manager))
 
     def test_database_allowlists_require_exact_label_values(self):
         cases = []
@@ -215,7 +220,7 @@ class MoverDeadlineTests(unittest.TestCase):
                     cases.append((key, value, namespace))
         for (key, value, namespace), doc in zip(cases, self.apply_jobs(cases)):
             with self.subTest(namespace=namespace, key=key, value=value):
-                self.assertEqual(doc['spec']['activeDeadlineSeconds'], 172800)
+                self.assertEqual(doc['spec']['activeDeadlineSeconds'], unlisted(key, value, namespace))
 
     def test_deletion_coverage_and_volsync_exclusion_are_preserved(self):
         cases = [
@@ -223,7 +228,7 @@ class MoverDeadlineTests(unittest.TestCase):
             for namespace in ('arrs', 'media', 'kopiur-canary', 'observability', 'services')
             for manager, expected in [('kopiur', 3600), ('volsync', 172800)]
         ]
-        cases.append(('op', 'snapshot-delete-batch', 'default', 'kopiur', 172800))
+        cases.append(('op', 'snapshot-delete-batch', 'default', 'kopiur', 14400))
         mutated = self.apply_jobs([(k, v, ns, mgr) for k, v, ns, mgr, _ in cases])
         for (_, _, namespace, manager, expected), doc in zip(cases, mutated):
             with self.subTest(namespace=namespace, manager=manager):
@@ -239,7 +244,7 @@ class MoverDeadlineTests(unittest.TestCase):
                               ('snapshot-replication', value, 'arrs', 'volsync'),
                               ('snapshot-replication', value + '-unrelated'),
                               ('config', value)]:
-                cases.append((arguments, 172800))
+                cases.append((arguments, unlisted(*arguments)))
         mutated = self.apply_jobs([args for args, _ in cases])
         for (arguments, expected), doc in zip(cases, mutated):
             with self.subTest(arguments=arguments):
@@ -261,21 +266,21 @@ class MoverDeadlineTests(unittest.TestCase):
         cases = []
         for key, value in pairs:
             cases.append(((key, value, 'services'), 3600))
-            cases.append(((key, value, 'default'), 172800))
+            cases.append(((key, value, 'default'), 14400))
             cases.append(((key, value, 'services', 'volsync'), 172800))
-            cases.append(((key, value + '-unrelated', 'services'), 172800))
+            cases.append(((key, value + '-unrelated', 'services'), 14400))
         mutated = self.apply_jobs([args for args, _ in cases])
         for (args, expected), doc in zip(cases, mutated):
             with self.subTest(args=args):
                 self.assertEqual(doc['spec']['activeDeadlineSeconds'], expected)
 
-    def test_unrelated_jobs_are_unchanged(self):
+    def test_unrelated_jobs_only_get_the_default_limit(self):
         cases = [('config', 'unrelated'), ('config', 'cwa-bdl', 'default'),
                  ('config', 'cwa-bdl', 'arrs', 'other-controller'),
                  ('unrelated-label', 'cwa-bdl')]
         for arguments, doc in zip(cases, self.apply_jobs(cases)):
             with self.subTest(arguments=arguments):
-                self.assertEqual(doc['spec']['activeDeadlineSeconds'], 172800)
+                self.assertEqual(doc['spec']['activeDeadlineSeconds'], unlisted(*arguments))
 
 
 if __name__ == '__main__':

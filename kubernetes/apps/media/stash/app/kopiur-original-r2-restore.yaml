@@ -7,6 +7,8 @@ metadata:
     kustomize.toolkit.fluxcd.io/prune: disabled
 spec:
   deletionPolicy: Retain
+  # Flux would recreate this object if retention deleted it.
+  pin: true
   repository:
     kind: Repository
     name: stash-r2

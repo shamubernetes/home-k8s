@@ -327,7 +327,7 @@ class CadenceTests(unittest.TestCase):
         for name in sorted(frozen):
             self.assertIs(repositories[name]['maintenance']['enabled'], False)
 
-    def test_active_policies_verify_daily_and_restore_weekly(self):
+    def test_active_policies_have_one_source_a_daily_check_and_a_weekly_restore(self):
         suspended_repositories, policies = set(), {}
         for ks_path, target in iter_backup_kustomizations():
             for doc in render_kustomize_docs(target, ks_path=ks_path):
@@ -342,6 +342,8 @@ class CadenceTests(unittest.TestCase):
             if spec['repository']['name'] in suspended_repositories:
                 continue
             with self.subTest(policy=name):
+                # Kopiur silently backs up only the first of several listed sources.
+                self.assertEqual(len(spec['sources']), 1)
                 verification = spec.get('verification') or {}
                 # Reading every kept snapshot in full each day moved about 1 TB a day.
                 self.assertEqual(verification.get('verifyFilesPercent'), 10)

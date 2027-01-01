@@ -5,6 +5,7 @@ resources:
 - ./ocirepository.yaml
 - ./legacy-data-recovery-secrets.yaml
 - ./helmrelease.yaml
+- ./kopiur-data-policy.yaml
 - ./kopiur-original-data.yaml
 - ./kopiur-config-verification-baseline.yaml
 - ./kopiur-original-restore.yaml

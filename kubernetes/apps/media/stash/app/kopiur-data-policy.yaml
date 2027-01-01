@@ -1,0 +1,176 @@
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/kopiur.home-operations.com/snapshotpolicy_v1alpha1.json
+# Kopiur backs up only the first entry of `sources`, so this volume has its own policy.
+apiVersion: kopiur.home-operations.com/v1alpha1
+kind: SnapshotPolicy
+metadata:
+  name: stash-data
+spec:
+  suspend: false
+  repository:
+    kind: Repository
+    name: stash-nas-smb
+  identity:
+    username: stash
+    hostname: media
+  copyMethod: Snapshot
+  volumeSnapshotClassName: csi-ceph-blockpool
+  staging:
+    timeout: 10m
+    storageClassName: ceph-block
+    accessModes:
+      - ReadWriteOnce
+  sources:
+    - pvc:
+        name: stash-data
+      sourcePathOverride: /pvc/stash-data
+  files:
+    ignoreRules:
+      - /lost+found
+      # Stash creates these previews again.
+      - /generated
+      - /.kopiur-native/previous
+      - /.kopiur-native/pending
+      - /.kopiur-native/lock
+  errorHandling:
+    failFast: true
+    ignoreDirErrors: false
+    ignoreFileErrors: false
+    ignoreUnknownTypes: false
+  defaultDeletionPolicy: Delete
+  retention:
+    keepDaily: 7
+    keepWeekly: 4
+    keepMonthly: 3
+  hooks:
+    beforeSnapshot:
+      - runJob:
+          timeout: 12m
+          continueOnFailure: false
+          jobSpec:
+            backoffLimit: 0
+            activeDeadlineSeconds: 660
+            ttlSecondsAfterFinished: 86400
+            template:
+              metadata:
+                labels:
+                  app.kubernetes.io/name: stash-kopiur-capture
+              spec:
+                automountServiceAccountToken: false
+                restartPolicy: Never
+                securityContext:
+                  runAsNonRoot: true
+                  runAsUser: 1000
+                  runAsGroup: 1000
+                  seccompProfile:
+                    type: RuntimeDefault
+                affinity:
+                  podAffinity:
+                    requiredDuringSchedulingIgnoredDuringExecution:
+                      - labelSelector:
+                          matchLabels:
+                            app.kubernetes.io/name: stash
+                            app.kubernetes.io/controller: stash
+                        topologyKey: kubernetes.io/hostname
+                containers:
+                  - name: capture
+                    image: ghcr.io/jfroy/stash:v0.28.1-cudajellyfin.4@sha256:0e4b5eb7971ddadc0e482fd9799a5fd621160359ce67da4bdda990ccc67e06c2
+                    command:
+                      - python3
+                      - /kopiur/capture.py
+                    env: []
+                    volumeMounts:
+                      - name: source
+                        mountPath: /config
+                        readOnly: false
+                      - name: helper
+                        mountPath: /kopiur
+                        readOnly: true
+                      - name: stash-data
+                        mountPath: /data
+                        readOnly: false
+                      - name: stash-plugins
+                        mountPath: /plugins
+                        readOnly: true
+                      - name: stash-scrapers
+                        mountPath: /scrapers
+                        readOnly: true
+                      - name: tmp
+                        mountPath: /tmp
+                    securityContext:
+                      allowPrivilegeEscalation: false
+                      readOnlyRootFilesystem: true
+                      capabilities:
+                        drop:
+                          - ALL
+                    resources:
+                      requests:
+                        cpu: 25m
+                        memory: 128Mi
+                      limits:
+                        memory: 1Gi
+                volumes:
+                  - name: source
+                    persistentVolumeClaim:
+                      claimName: stash
+                  - name: helper
+                    configMap:
+                      name: stash-kopiur-native
+                  - name: stash-data
+                    persistentVolumeClaim:
+                      claimName: stash-data
+                  - name: stash-plugins
+                    persistentVolumeClaim:
+                      claimName: stash-plugins
+                  - name: stash-scrapers
+                    persistentVolumeClaim:
+                      claimName: stash-scrapers
+                  - name: tmp
+                    emptyDir: {}
+  mover:
+    securityContext:
+      allowPrivilegeEscalation: false
+      capabilities:
+        drop:
+          - ALL
+    podSecurityContext:
+      runAsNonRoot: true
+      runAsUser: 1000
+      runAsGroup: 1000
+      seccompProfile:
+        type: RuntimeDefault
+      fsGroup: 1000
+      fsGroupChangePolicy: OnRootMismatch
+  verification:
+    verifyFilesPercent: 10
+    successExpr: stats.errors == 0 && stats.files > 0
+    quick:
+      schedule:
+        cron: 0 12 * * *
+        jitter: 30m
+      parallel: 2
+      maxErrors: 0
+    deep:
+      schedule:
+        cron: 0 13 * * 0
+        jitter: 1h
+      storageClassName: ceph-block
+      capacity: 200Gi
+      parallel: 2
+---
+# yaml-language-server: $schema=https://k8s-schemas.pages.dev/kopiur.home-operations.com/snapshotschedule_v1alpha1.json
+apiVersion: kopiur.home-operations.com/v1alpha1
+kind: SnapshotSchedule
+metadata:
+  name: stash-data-daily
+spec:
+  policyRef:
+    name: stash-data
+  schedule:
+    cron: 15 1 * * *
+    timezone: UTC
+    jitter: 5m
+    runOnCreate: false
+    concurrencyPolicy: Forbid
+    startingDeadlineSeconds: 3600
+    suspend: false
+  failedJobsHistoryLimit: 3

@@ -45,7 +45,7 @@ class RadarrOriginalTests(unittest.TestCase):
             ORIGINAL['validate_fields'](fields, 'radarr')
         self.assertEqual(NATIVE['CONTRACTS']['radarr-3d'][1], ['radarr_3d_main'])
         self.assertEqual(ORIGINAL['RADARR_3D_ORIGINALS'], {
-            'nas': '4b974fb1e16ad236f02a98a32e7df660',
+            'nas': '082bdef8c7d1b6d53a16b60418d3bf09',
             'r2': '5ce5f1e5dfc49c707e15efd19f94ad6f'})
         self.assertTrue(set(ORIGINAL['RADARR_3D_ORIGINALS'].values()).isdisjoint(
             ORIGINAL['RADARR_ORIGINALS'].values()))
@@ -62,7 +62,7 @@ class RadarrOriginalTests(unittest.TestCase):
             ORIGINAL['validate_fields'](self.fields(), 'sonarr')
         self.assertEqual(NATIVE['CONTRACTS']['sonarr'][1], ['sonarr_main'])
         self.assertEqual(ORIGINAL['SONARR_ORIGINALS'], {
-            'nas': 'fae589bd0c33f21731c9ef5f0ee6c4fa',
+            'nas': '901eab8818209364115f0d81733c93ef',
             'r2': '0b4d52a245eb24cc6421d0e96d4b2f20'})
         self.assertTrue(set(ORIGINAL['SONARR_ORIGINALS'].values()).isdisjoint(
             ORIGINAL['RADARR_ORIGINALS'].values()))

@@ -4,7 +4,6 @@ kind: SnapshotPolicy
 metadata:
   name: ${APP}
 spec:
-  defaultDeletionPolicy: Retain
   hooks:
     beforeSnapshot:
       - workloadExec:
@@ -177,5 +176,3 @@ spec:
   schedule:
     timezone: UTC
     cron: 0 1 * * *
-  pruning:
-    none: {}

@@ -327,8 +327,8 @@ class CadenceTests(unittest.TestCase):
         for name in sorted(frozen):
             self.assertIs(repositories[name]['maintenance']['enabled'], False)
 
-    def test_active_policies_have_one_source_a_daily_check_and_a_weekly_restore(self):
-        suspended_repositories, policies = set(), {}
+    def test_active_backups_are_checked_and_old_ones_deleted(self):
+        suspended_repositories, policies, replications = set(), {}, {}
         for ks_path, target in iter_backup_kustomizations():
             for doc in render_kustomize_docs(target, ks_path=ks_path):
                 if not isinstance(doc, dict):
@@ -337,6 +337,18 @@ class CadenceTests(unittest.TestCase):
                     suspended_repositories.add(doc['metadata']['name'])
                 elif doc.get('kind') == 'SnapshotPolicy' and not doc['spec'].get('suspend'):
                     policies[doc['metadata']['name']] = doc['spec']
+                elif doc.get('kind') == 'SnapshotReplication' and not doc['spec'].get('suspend'):
+                    replications[doc['metadata']['name']] = doc['spec']
+        # The owner's rule. Deletion is permanent, so a smaller number loses backups.
+        rule = {'keepDaily': 7, 'keepWeekly': 4, 'keepMonthly': 4}
+        own_rule = {'talos-backup': {'keepDaily': 14, 'keepWeekly': 4}}
+        self.assertLessEqual({'plex-nas-to-r2', 'grimmory-nas-to-r2'}, set(replications))
+        for name, spec in sorted(replications.items()):
+            if spec['sourceRef']['name'] in suspended_repositories:
+                continue
+            with self.subTest(replication=name):
+                expected = own_rule.get(name.removesuffix('-nas-to-r2'), rule)
+                self.assertEqual(spec.get('pruning'), {'retention': expected})
         self.assertLessEqual({'plex', 'atproto-pds', 'grimmory', 'openviking-native-data'}, set(policies))
         for name, spec in sorted(policies.items()):
             if spec['repository']['name'] in suspended_repositories:
@@ -344,6 +356,9 @@ class CadenceTests(unittest.TestCase):
             with self.subTest(policy=name):
                 # Kopiur silently backs up only the first of several listed sources.
                 self.assertEqual(len(spec['sources']), 1)
+                # With Retain, Kopiur drops the Kubernetes object and keeps the data.
+                self.assertEqual(spec.get('defaultDeletionPolicy'), 'Delete')
+                self.assertEqual(spec.get('retention'), own_rule.get(name, rule))
                 verification = spec.get('verification') or {}
                 # Reading every kept snapshot in full each day moved about 1 TB a day.
                 self.assertEqual(verification.get('verifyFilesPercent'), 10)

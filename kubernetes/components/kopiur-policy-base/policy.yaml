@@ -17,6 +17,13 @@ spec:
     storageClassName: ceph-block
     accessModes:
       - ReadWriteOnce
+  # Kopiur counts the running month, so four monthly backups reach three months back.
+  # With Retain it would remove only the Kubernetes object and keep the data.
+  defaultDeletionPolicy: Delete
+  retention:
+    keepDaily: 7
+    keepWeekly: 4
+    keepMonthly: 4
   sources:
     - pvc:
         name: ${APP}
@@ -82,3 +89,8 @@ spec:
   migrate:
     parallel: 2
     policies: none
+  pruning:
+    retention:
+      keepDaily: 7
+      keepWeekly: 4
+      keepMonthly: 4

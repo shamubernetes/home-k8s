@@ -28,10 +28,6 @@ spec:
     ignoreDirErrors: false
     ignoreFileErrors: false
     ignoreUnknownTypes: false
-  defaultDeletionPolicy: Retain
-  retention:
-    keepDaily: 7
-    keepWeekly: 4
   hooks:
     beforeSnapshot:
       - runJob:
@@ -155,8 +151,6 @@ spec:
     jitter: 5m
   selection:
     latestOnly: true
-  pruning:
-    none: {}
   mover:
     cache:
       mode: Ephemeral

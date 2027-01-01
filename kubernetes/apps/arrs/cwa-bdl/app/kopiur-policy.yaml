@@ -4,10 +4,6 @@ kind: SnapshotPolicy
 metadata:
   name: ${APP}
 spec:
-  defaultDeletionPolicy: Delete
-  retention:
-    keepDaily: 7
-    keepWeekly: 4
   hooks:
     beforeSnapshot:
       - workloadExec:
@@ -128,7 +124,3 @@ metadata:
 spec:
   schedule:
     cron: 2 8 * * *
-  pruning:
-    retention:
-      keepDaily: 7
-      keepWeekly: 4

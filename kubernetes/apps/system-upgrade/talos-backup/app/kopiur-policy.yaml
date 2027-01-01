@@ -4,10 +4,10 @@ kind: SnapshotPolicy
 metadata:
   name: ${APP}
 spec:
-  defaultDeletionPolicy: Delete
   retention:
     keepDaily: 14
     keepWeekly: 4
+    keepMonthly: null
   verification:
     quick:
       schedule:
@@ -40,3 +40,4 @@ spec:
     retention:
       keepDaily: 14
       keepWeekly: 4
+      keepMonthly: null

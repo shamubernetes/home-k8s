@@ -5,6 +5,11 @@ metadata:
   annotations:
     kopiur.home-operations.com/run-requested: "2026-10-21T18:10:00Z"
 spec:
+  pruning:
+    retention:
+      keepDaily: 7
+      keepWeekly: 4
+      keepMonthly: 4
   sourceRef:
     kind: Repository
     name: openviking-nas-smb
@@ -34,6 +39,4 @@ spec:
   migrate:
     parallel: 2
     policies: none
-  pruning:
-    none: {}
   suspend: false

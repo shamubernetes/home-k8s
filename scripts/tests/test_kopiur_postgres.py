@@ -241,7 +241,7 @@ class ManifestTests(unittest.TestCase):
             self.assertFalse(replication["spec"]["suspend"])
         else:
             self.assertIs(replication["spec"]["suspend"], suspended or staged_r2)
-        self.assertEqual(policy["spec"]["defaultDeletionPolicy"], "Retain")
+        self.assertEqual(policy["spec"]["defaultDeletionPolicy"], "Delete")
         self.assertEqual(replication["spec"]["migrate"]["policies"], "none")
 
     def test_activation_requires_the_exact_original_receipt_and_retains_history(self):

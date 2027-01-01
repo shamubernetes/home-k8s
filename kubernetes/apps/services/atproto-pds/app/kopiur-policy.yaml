@@ -7,11 +7,6 @@ metadata:
     kopiur.home.arpa/capture-contract: online-csi-crash-consistent-pds-volume
 spec:
   suspend: false
-  defaultDeletionPolicy: Delete
-  retention:
-    keepDaily: 7
-    keepWeekly: 4
-    keepMonthly: 4
   files:
     ignoreRules:
       - /lost+found

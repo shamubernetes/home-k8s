@@ -21,4 +21,5 @@ spec:
     retention:
       keepDaily: 7
       keepWeekly: 4
+      keepMonthly: 4
   suspend: false

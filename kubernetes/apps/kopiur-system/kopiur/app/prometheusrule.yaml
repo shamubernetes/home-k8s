@@ -132,7 +132,7 @@ spec:
             kopiur_snapshot_last_success_timestamp_seconds{
               name=~".+-copy-[0-9a-f]+-[0-9a-f]+",
               name!~".+(-k8s92-original-to-r2|-acceptance-to-r2|-to-r2-validation|-to-r2-recovery).*",
-              name!~"(homarr|tunarr-rollback)-nas-to-r2-copy-.+"
+              name!~"(homarr|tunarr-rollback)-nas-to-r2-copy-.+|grimmory-pinned-catchup-copy-.+"
             },
             "replication",
             "$1",

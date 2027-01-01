@@ -40,6 +40,11 @@ spec:
               os.sync()
           timeout: 2m
           continueOnFailure: false
+  mover:
+    # Open WebUI runs as root, and some of its files are readable only by their owner.
+    podSecurityContext:
+      runAsUser: 0
+      runAsGroup: 0
   verification:
     deep:
       capacity: 10Gi

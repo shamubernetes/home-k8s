@@ -137,3 +137,55 @@ spec:
       for: 5m
       labels:
         severity: warning
+  - name: kopiur.freshness.rules
+    rules:
+    - alert: KopiurOffsiteCopyStale
+      annotations:
+        description: >-
+          The newest backup that {{ $labels.namespace }}/{{ $labels.replication }} copied offsite
+          is {{ $value | humanizeDuration }} old. Backups and copies run daily, so at least
+          two copies in a row are missing.
+        summary: >-
+          Offsite backup copy {{ $labels.namespace }}/{{ $labels.replication }} has stopped.
+      # A copy carries the time of the backup it copied. The excluded names are finished one-off copies.
+      expr: |-
+        time() - max by (namespace, replication) (
+          label_replace(
+            kopiur_snapshot_last_success_timestamp_seconds{
+              name=~".+-copy-[0-9a-f]+-[0-9a-f]+",
+              name!~".+(-k8s92-original-to-r2|-acceptance-to-r2|-to-r2-validation|-to-r2-recovery).*",
+              name!~"(homarr|tunarr-rollback)-nas-to-r2-copy-.+"
+            },
+            "replication",
+            "$1",
+            "name",
+            "(.+)-copy-[0-9a-f]+-[0-9a-f]+"
+          )
+        ) > 54 * 3600
+      for: 30m
+      labels:
+        severity: warning
+    - alert: KopiurVerificationStale
+      annotations:
+        description: >-
+          Backups of {{ $labels.namespace }}/{{ $labels.policy }} still run, but no check of them
+          has succeeded in the last three days. They may not be restorable.
+        summary: >-
+          Backups of {{ $labels.namespace }}/{{ $labels.policy }} are not being checked.
+      # Only policies with a fresh backup count, which leaves out retired ones.
+      expr: |-
+        (
+          time() - max by (namespace, policy) (kopiur_policy_last_backup_success_timestamp_seconds)
+          <= 54 * 3600
+        )
+        unless on (namespace, policy)
+        (
+          time() - max by (namespace, policy) (
+            label_replace(kopiur_snapshot_verified_timestamp_seconds, "policy", "$1", "name", "(.+)")
+          )
+          <= 48 * 3600
+        )
+      # A new policy gets a day to run its first check.
+      for: 24h
+      labels:
+        severity: warning

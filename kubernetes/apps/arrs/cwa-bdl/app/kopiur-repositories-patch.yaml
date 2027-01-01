@@ -4,14 +4,6 @@ kind: Repository
 metadata:
   name: ${APP}-nas-smb
 spec:
-  maintenance:
-    schedule:
-      quick:
-        cron: 15 */6 * * *
-        jitter: 30m
-      full:
-        cron: 15 3 * * *
-        jitter: 1h
   moverDefaults:
     podSecurityContext:
       runAsUser: 0
@@ -23,14 +15,6 @@ kind: Repository
 metadata:
   name: ${APP}-r2
 spec:
-  maintenance:
-    schedule:
-      quick:
-        cron: 30 */6 * * *
-        jitter: 30m
-      full:
-        cron: 30 4 * * *
-        jitter: 1h
   moverDefaults:
     podSecurityContext:
       runAsUser: 0

@@ -135,13 +135,9 @@ spec:
         type: RuntimeDefault
   verification:
     quick:
-      schedule:
-        cron: 0 10 * * *
       parallel: 2
       fileParallelism: null
     deep:
-      schedule:
-        cron: 0 11 * * 0
       capacity: 10Gi
     successExpr: stats.errors == 0 && stats.files > 0
 ---

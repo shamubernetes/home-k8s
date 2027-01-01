@@ -30,15 +30,13 @@ spec:
   verification:
     quick:
       schedule:
-        cron: "0 4 * * *"
-        jitter: 30m
+        cron: H H * * *
       parallel: 4
       fileParallelism: 2
       maxErrors: 0
     deep:
       schedule:
-        cron: "0 5 * * 0"
-        jitter: 1h
+        cron: H H * * H
       capacity: 1Gi
       storageClassName: ceph-block
       parallel: 2

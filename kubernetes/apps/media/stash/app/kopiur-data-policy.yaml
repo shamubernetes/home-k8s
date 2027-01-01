@@ -145,14 +145,12 @@ spec:
     successExpr: stats.errors == 0 && stats.files > 0
     quick:
       schedule:
-        cron: 0 12 * * *
-        jitter: 30m
+        cron: H H * * *
       parallel: 2
       maxErrors: 0
     deep:
       schedule:
-        cron: 0 13 * * 0
-        jitter: 1h
+        cron: H H * * H
       storageClassName: ceph-block
       capacity: 200Gi
       parallel: 2

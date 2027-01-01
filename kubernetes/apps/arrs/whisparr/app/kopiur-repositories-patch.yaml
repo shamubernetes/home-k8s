@@ -6,13 +6,6 @@ metadata:
 spec:
   maintenance:
     enabled: true
-    schedule:
-      quick:
-        cron: 20 */6 * * *
-        jitter: 30m
-      full:
-        cron: 20 3 * * *
-        jitter: 1h
   moverDefaults:
     affinity:
       nodeAffinity:
@@ -23,10 +16,6 @@ spec:
                   operator: NotIn
                   values:
                     - k8s-rhea
-    cache:
-      mode: Ephemeral
-      capacity: 8Gi
-      storageClassName: ceph-block
     resources:
       limits:
         memory: 8Gi
@@ -39,13 +28,6 @@ metadata:
 spec:
   maintenance:
     enabled: true
-    schedule:
-      quick:
-        cron: 35 */6 * * *
-        jitter: 30m
-      full:
-        cron: 35 4 * * *
-        jitter: 1h
   moverDefaults:
     resources:
       limits:

@@ -35,17 +35,10 @@ spec:
         memory: 128Mi
       limits:
         memory: 4Gi
-    cache:
-      capacity: 64Gi
-      contentCacheSizeMb: 49152
   verification:
     quick:
-      schedule:
-        cron: 45 8 * * *
-      fileParallelism: 256
+      fileParallelism: 64
     deep:
-      schedule:
-        cron: 45 9 * * 0
       capacity: 24Gi
       parallel: 8
 ---

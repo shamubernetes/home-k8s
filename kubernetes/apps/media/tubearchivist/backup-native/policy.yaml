@@ -119,15 +119,13 @@ spec:
       capacity: 20Gi
       parallel: 2
       schedule:
-        cron: 0 11 * * 0
-        jitter: 1h
+        cron: H H * * H
       storageClassName: ceph-block
     quick:
       maxErrors: 0
       parallel: 2
       schedule:
-        cron: 0 10 * * *
-        jitter: 30m
+        cron: H H * * *
     successExpr: stats.errors == 0 && stats.files > 0
     verifyFilesPercent: 10
   files:

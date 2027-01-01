@@ -4,14 +4,6 @@ kind: Repository
 metadata:
   name: ${APP}-nas-smb
 spec:
-  maintenance:
-    schedule:
-      quick:
-        cron: 55 */6 * * *
-        jitter: 30m
-      full:
-        cron: 55 3 * * *
-        jitter: 1h
   moverDefaults:
     resources:
       limits:
@@ -23,14 +15,6 @@ kind: Repository
 metadata:
   name: ${APP}-r2
 spec:
-  maintenance:
-    schedule:
-      quick:
-        cron: 2 */6 * * *
-        jitter: 30m
-      full:
-        cron: 2 5 * * *
-        jitter: 1h
   moverDefaults:
     resources:
       limits:

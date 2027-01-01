@@ -28,7 +28,6 @@ patches:
       path: /metadata/annotations
       value:
         kustomize.toolkit.fluxcd.io/prune: disabled
-- path: ./kopiur-repositories-patch.yaml
 - path: ./kopiur-policy.yaml
 - target:
     kind: HTTPRoute

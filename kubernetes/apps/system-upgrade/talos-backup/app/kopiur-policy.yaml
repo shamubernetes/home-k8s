@@ -9,12 +9,7 @@ spec:
     keepWeekly: 4
     keepMonthly: null
   verification:
-    quick:
-      schedule:
-        cron: 15 4 * * *
     deep:
-      schedule:
-        cron: 15 5 * * 0
       capacity: 5Gi
 ---
 # yaml-language-server: $schema=https://k8s-schemas.pages.dev/kopiur.home-operations.com/snapshotschedule_v1alpha1.json

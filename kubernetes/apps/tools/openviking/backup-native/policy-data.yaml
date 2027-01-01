@@ -29,13 +29,6 @@ spec:
     accessModes:
       - ReadWriteOnce
   mover:
-    cache:
-      mode: Ephemeral
-      capacity: 20Gi
-      # Kopia overruns its cache budget, which fills a fixed-size Ceph volume.
-      storageClassName: openebs-hostpath
-      contentCacheSize:
-        percent: 45
     podSecurityContext:
       runAsUser: 0
       runAsGroup: 0
@@ -58,13 +51,11 @@ spec:
   verification:
     quick:
       schedule:
-        cron: 30 21 * * *
-        jitter: 10m
+        cron: H H * * *
       maxErrors: 0
     deep:
       schedule:
-        cron: 30 22 * * 0
-        jitter: 10m
+        cron: H H * * H
       capacity: 20Gi
       storageClassName: ceph-block
     successExpr: snapshot != null && stats.errors == 0

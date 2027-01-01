@@ -231,36 +231,7 @@ class CadenceTests(unittest.TestCase):
         self.assertGreater(checked, len(common))
 
     def test_core_platform_kopiur_hardening_contracts(self):
-        # Part 1: Core platform Kopiur Repositories enable maintenance (with staggered schedules)
-        # and backend health probes.
-        repo_dirs = (
-            ROOT / 'kubernetes/apps/security/pocket-id/backup-backends',
-            ROOT / 'kubernetes/apps/observability/victoria-metrics-ha/backup-backends',
-            ROOT / 'kubernetes/apps/observability/victoria-traces/backup-backends',
-            ROOT / 'kubernetes/apps/adguard-home/adguard-home/backup-candidate',
-        )
-        seen_schedules = {}
-        for repo_dir in repo_dirs:
-            docs = render_kustomize_docs(repo_dir)
-            repos = [d for d in docs if d.get('kind') == 'Repository']
-            self.assertEqual(len(repos), 2, f'Expected NAS + R2 repositories in {repo_dir}')
-            for repo in repos:
-                name = repo['metadata']['name']
-                spec = repo['spec']
-                with self.subTest(repo=name):
-                    maint = spec.get('maintenance') or {}
-                    self.assertIs(maint.get('enabled'), True, f'{name} maintenance disabled')
-                    schedule = maint.get('schedule') or {}
-                    quick_cron = (schedule.get('quick') or {}).get('cron')
-                    full_cron = (schedule.get('full') or {}).get('cron')
-                    self.assertTrue(quick_cron and full_cron, f'{name} missing maintenance schedule')
-                    pair = (quick_cron, full_cron)
-                    self.assertNotIn(pair, seen_schedules, f'{name} collides with {seen_schedules.get(pair)}')
-                    seen_schedules[pair] = name
-                    probe = (spec.get('health') or {}).get('probe') or {}
-                    self.assertIs(probe.get('enabled'), True, f'{name} health probe disabled')
-
-        # Part 2: Stdlib Python Kopiur hooks/jobs use a pinned Python alpine image.
+        # Stdlib Python Kopiur hooks/jobs use a pinned Python alpine image.
         python_alpine_re = re.compile(r'^docker\.io/library/python:3\.\d+-alpine@sha256:[0-9a-f]{64}$')
 
         pocket_id_docs = render_kustomize_docs(ROOT / 'kubernetes/apps/security/pocket-id/backup-native')
@@ -293,7 +264,7 @@ class CadenceTests(unittest.TestCase):
         )
         self.assertRegex(tautulli_verify['image'], python_alpine_re)
 
-        # Part 3: pocket-id deep verification PVC capacity matches or exceeds capture staging PVC.
+        # pocket-id deep verification PVC capacity matches or exceeds capture staging PVC.
         capture_pvc = next(
             d for d in pocket_id_docs
             if d.get('kind') == 'PersistentVolumeClaim' and d['metadata']['name'] == 'pocket-id-kopiur-capture'
@@ -310,7 +281,7 @@ class CadenceTests(unittest.TestCase):
     def test_live_repositories_probe_their_backend_and_run_maintenance(self):
         # Tunarr is frozen; its repositories only hold the retained rollback original.
         frozen = {'tunarr-nas-smb', 'tunarr-r2'}
-        probe = {'enabled': True, 'interval': '30m', 'failureThreshold': 3, 'onFailure': 'Degrade'}
+        probe = {'enabled': True, 'interval': '6h', 'failureThreshold': 3, 'onFailure': 'Degrade'}
         repositories = {}
         for ks_path, target in iter_backup_kustomizations():
             for doc in render_kustomize_docs(target, ks_path=ks_path):
@@ -324,6 +295,9 @@ class CadenceTests(unittest.TestCase):
                 self.assertEqual((spec.get('health') or {}).get('probe'), probe)
                 # Without maintenance the index grows until connecting outlasts the probe deadline.
                 self.assertIs((spec.get('maintenance') or {}).get('enabled'), True)
+                # H keeps 60 repositories from running maintenance at the same moment.
+                schedule = spec['maintenance']['schedule']
+                self.assertEqual((schedule['quick']['cron'], schedule['full']['cron']), ('H */6 * * *', 'H H * * *'))
         for name in sorted(frozen):
             self.assertIs(repositories[name]['maintenance']['enabled'], False)
 
@@ -362,8 +336,9 @@ class CadenceTests(unittest.TestCase):
                 verification = spec.get('verification') or {}
                 # Reading every kept snapshot in full each day moved about 1 TB a day.
                 self.assertEqual(verification.get('verifyFilesPercent'), 10)
-                self.assertRegex(verification['quick']['schedule']['cron'], r'^\d+ \d+ \* \* \*$')
-                self.assertRegex(verification['deep']['schedule']['cron'], r'^\d+ \d+ \* \* \d$')
+                # Fixed times bunched up: most full restore tests ran within one hour on Sunday.
+                self.assertEqual(verification['quick']['schedule']['cron'], 'H H * * *')
+                self.assertEqual(verification['deep']['schedule']['cron'], 'H H * * H')
                 self.assertTrue(verification['deep'].get('capacity'))
 
     def test_homarr_retirement_holds_kopiur_work(self):

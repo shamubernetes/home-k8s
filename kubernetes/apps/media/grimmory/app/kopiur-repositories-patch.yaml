@@ -7,14 +7,6 @@ spec:
   backend:
     rclone:
       remotePath: mnemosyne:kopiur-grimmory/production/
-  maintenance:
-    schedule:
-      quick:
-        cron: 15 */6 * * *
-        jitter: 30m
-      full:
-        cron: 15 3 * * *
-        jitter: 1h
   moverDefaults:
     securityContext:
       allowPrivilegeEscalation: false
@@ -35,14 +27,6 @@ spec:
   backend:
     s3:
       prefix: production/
-  maintenance:
-    schedule:
-      quick:
-        cron: 30 */6 * * *
-        jitter: 30m
-      full:
-        cron: 30 4 * * *
-        jitter: 1h
   moverDefaults:
     securityContext:
       allowPrivilegeEscalation: false

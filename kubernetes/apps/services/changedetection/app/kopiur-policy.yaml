@@ -40,12 +40,7 @@ spec:
       runAsUser: 0
       runAsGroup: 0
   verification:
-    quick:
-      schedule:
-        cron: 25 8 * * *
     deep:
-      schedule:
-        cron: 25 9 * * 0
       capacity: 1Gi
     successExpr: snapshot != null && stats.errors == 0
 ---

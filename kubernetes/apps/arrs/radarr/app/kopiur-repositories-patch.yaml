@@ -6,18 +6,6 @@ metadata:
 spec:
   maintenance:
     enabled: true
-    schedule:
-      quick:
-        cron: 20 */6 * * *
-        jitter: 30m
-      full:
-        cron: 20 3 * * *
-        jitter: 1h
-  moverDefaults:
-    cache:
-      mode: Ephemeral
-      capacity: 8Gi
-      storageClassName: ceph-block
 ---
 # yaml-language-server: $schema=https://k8s-schemas.pages.dev/kopiur.home-operations.com/repository_v1alpha1.json
 apiVersion: kopiur.home-operations.com/v1alpha1
@@ -34,13 +22,6 @@ spec:
           memory: 128Mi
         limits:
           memory: 2Gi
-    schedule:
-      quick:
-        cron: 35 */6 * * *
-        jitter: 30m
-      full:
-        cron: 35 4 * * *
-        jitter: 1h
   moverDefaults:
     resources:
       limits:

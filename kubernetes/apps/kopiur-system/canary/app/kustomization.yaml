@@ -64,15 +64,6 @@ patches:
     - op: replace
       path: /spec/moverDefaults/resources/limits/memory
       value: 512Mi
-    - op: add
-      path: /spec/maintenance/schedule
-      value:
-        quick:
-          cron: 15 */6 * * *
-          jitter: 30m
-        full:
-          cron: 15 3 * * *
-          jitter: 1h
 - target:
     group: kopiur.home-operations.com
     version: v1alpha1
@@ -94,12 +85,3 @@ patches:
     - op: replace
       path: /spec/moverDefaults/resources/limits/memory
       value: 512Mi
-    - op: add
-      path: /spec/maintenance/schedule
-      value:
-        quick:
-          cron: 30 */6 * * *
-          jitter: 30m
-        full:
-          cron: 30 4 * * *
-          jitter: 1h

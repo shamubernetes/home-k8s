@@ -157,3 +157,8 @@ spec:
     latestOnly: true
   pruning:
     none: {}
+  mover:
+    cache:
+      mode: Ephemeral
+      capacity: 12Gi
+      storageClassName: ceph-block

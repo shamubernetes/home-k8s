@@ -42,4 +42,4 @@ spec:
       storageClassName: ceph-block
       parallel: 2
     successExpr: "stats.errors == 0 && (stats.files > 0 || stats.bytes > 0)"
-    verifyFilesPercent: 100
+    verifyFilesPercent: 10

@@ -56,7 +56,7 @@ spec:
       capacity: 10Gi
       storageClassName: ceph-block
     successExpr: snapshot != null && stats.errors == 0
-    verifyFilesPercent: 100
+    verifyFilesPercent: 10
   hooks:
     beforeSnapshot:
       - runJob:

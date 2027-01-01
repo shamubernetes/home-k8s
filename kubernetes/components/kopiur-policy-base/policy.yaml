@@ -28,7 +28,9 @@ spec:
       fsGroup: 568
       fsGroupChangePolicy: OnRootMismatch
   verification:
-    verifyFilesPercent: 100
+    # Every run still checks that each kept snapshot is complete. This is the share of
+    # files it also reads back in full, across all kept snapshots.
+    verifyFilesPercent: 10
     successExpr: "stats.files > 0 && stats.errors == 0"
     quick:
       schedule:

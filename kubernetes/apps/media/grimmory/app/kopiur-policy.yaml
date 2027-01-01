@@ -21,7 +21,11 @@ spec:
       parallel: null
       fileParallelism: null
       maxErrors: null
-    deep: null
+    deep:
+      schedule:
+        cron: 35 19 * * 0
+        timezone: UTC
+      capacity: 10Gi
   files:
     ignoreRules:
       - /lost+found

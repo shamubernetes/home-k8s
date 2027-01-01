@@ -252,7 +252,7 @@
       "parent": "Applications",
       "page_notes": [
         {
-          "content": "Kyverno in kubernetes/apps/kyverno/kyverno/ with policies: defaultPodResources, disallowEmptyIngress, ghcrPullSecret, grimmory-r2-retain, kopiur-movers, safeToEvict. Apps use restrictive securityContext defaults: runAsNonRoot, readOnlyRootFilesystem, drop ALL capabilities, seccompProfile RuntimeDefault, runAsUser/runAsGroup 568. Reflector (tools/reflector/) mirrors secrets across namespaces."
+          "content": "Kyverno in kubernetes/apps/kyverno/kyverno/ with policies: defaultPodResources, disallowEmptyIngress, ghcrPullSecret, kopiur-movers, safeToEvict. Apps use restrictive securityContext defaults: runAsNonRoot, readOnlyRootFilesystem, drop ALL capabilities, seccompProfile RuntimeDefault, runAsUser/runAsGroup 568. Reflector (tools/reflector/) mirrors secrets across namespaces."
         }
       ]
     }

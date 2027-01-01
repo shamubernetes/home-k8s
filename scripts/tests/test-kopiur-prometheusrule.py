@@ -448,9 +448,12 @@ class KopiurMaintenanceAndCacheAlertTests(unittest.TestCase):
                 copy('radarr-k8s92-original-to-r2', 1), copy('homarr-nas-to-r2', 1),
                 copy('tunarr-rollback-nas-to-r2', 1), copy('tautulli-nas-to-r2-validation', 1),
                 copy('wizarr-acceptance-to-r2-20260818205208', 1),
+                copy('grimmory-pinned-catchup', 1),
+                copy('grimmory-nas-to-r2', 40),
+                copy('other-pinned-catchup', 40),
             ],
             'promql_expr_test': firing(
-                ['late-nas-to-r2', 'victoria-metrics-native-nas-to-r2'],
+                ['grimmory-nas-to-r2', 'late-nas-to-r2', 'other-pinned-catchup', 'victoria-metrics-native-nas-to-r2'],
                 'KopiurOffsiteCopyStale', 'replication'),
         }, {
             'name': 'a policy with fresh backups alerts when its check stopped or never ran',

@@ -10,3 +10,4 @@ spec:
     name: sonarr-r2
     namespace: arrs
   deletionPolicy: Retain
+  pin: true

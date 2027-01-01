@@ -9,6 +9,7 @@ spec:
   policyRef:
     name: whisparr
   deletionPolicy: Retain
+  pin: true
   failurePolicy:
     activeDeadlineSeconds: 3600
     backoffLimit: 0

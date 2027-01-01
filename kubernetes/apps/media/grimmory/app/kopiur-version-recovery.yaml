@@ -7,3 +7,4 @@ spec:
   policyRef:
     name: grimmory
   deletionPolicy: Retain
+  pin: true

@@ -74,7 +74,7 @@ jobs:
         persist-credentials: false
 
     - name: Setup Mise
-      uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
+      uses: jdx/mise-action@186c1e6956aee58542de6e7351b962c1cfdb5f59 # v5.9.0
       with:
         install_args: ${{ matrix.install_args }}
         cache: true
@@ -120,7 +120,7 @@ jobs:
         persist-credentials: false
 
     - name: Setup validation tools
-      uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
+      uses: jdx/mise-action@186c1e6956aee58542de6e7351b962c1cfdb5f59 # v5.9.0
       with:
         install_args: crane flux2 helm jq kubectl kyverno node python talosctl task yq aqua:mitsuhiko/minijinja npm:renovate
         cache: true
@@ -265,7 +265,7 @@ jobs:
         persist-credentials: false
 
     - name: Setup rendering tools
-      uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
+      uses: jdx/mise-action@186c1e6956aee58542de6e7351b962c1cfdb5f59 # v5.9.0
       with:
         install_args: kubectl yq
         cache: true
@@ -289,7 +289,7 @@ jobs:
         persist-credentials: false
 
     - name: Setup YAML parser
-      uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
+      uses: jdx/mise-action@186c1e6956aee58542de6e7351b962c1cfdb5f59 # v5.9.0
       with:
         install_args: yq
         cache: true
@@ -330,7 +330,7 @@ jobs:
         persist-credentials: false
 
     - name: Setup rendering tools
-      uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
+      uses: jdx/mise-action@186c1e6956aee58542de6e7351b962c1cfdb5f59 # v5.9.0
       with:
         install_args: flux2 helm jq kubectl python yq
         cache: true
@@ -395,7 +395,7 @@ jobs:
 
     - name: Setup YAML parser
       if: steps.scope.outputs.applicable == 'true'
-      uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
+      uses: jdx/mise-action@186c1e6956aee58542de6e7351b962c1cfdb5f59 # v5.9.0
       with:
         install_args: yq
         cache: true

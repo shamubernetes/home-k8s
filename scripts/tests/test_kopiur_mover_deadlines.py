@@ -85,62 +85,58 @@ class MoverDeadlineTests(unittest.TestCase):
             self.assertEqual(len(by_key), len(jobs))
             return [by_key[k] for k in keys]
 
-    def test_bazarr_quick_placement_is_soft_and_specific(self):
-        cases = (
-            ('bazarr-vfy-q-fixture', 'bazarr', True),
-            ('bazarr-vfy-d-fixture', 'bazarr', False),
-            ('sonarr-vfy-q-fixture', 'sonarr', False),
-        )
-        mutated = self.apply_jobs([('verify', app, 'arrs', 'kopiur', name) for name, app, _ in cases])
-        for (name, _, expected), doc in zip(cases, mutated):
-            with self.subTest(name=name):
-                spec = doc['spec']
-                self.assertEqual(spec['activeDeadlineSeconds'], 3600)
-                pod = spec['template']['spec']
-                if expected:
-                    self.assertEqual(pod['affinity'], {'nodeAffinity': {
-                        'preferredDuringSchedulingIgnoredDuringExecution': [{
-                            'weight': 100, 'preference': {'matchExpressions': [{
-                                'key': 'kubernetes.io/hostname', 'operator': 'NotIn',
-                                'values': ['k8s-rhea'],
-                            }]},
-                        }],
-                    }})
-                else:
-                    self.assertNotIn('affinity', pod)
+    def assert_deadlines(self, cases):
+        mutated = self.apply_jobs([
+            ('verify', app, namespace, manager, name)
+            for name, app, namespace, manager, _ in cases
+        ])
+        for (name, app, namespace, manager, deadline), doc in zip(cases, mutated):
+            with self.subTest(name=name, app=app, namespace=namespace, manager=manager):
+                self.assertEqual(doc['spec']['activeDeadlineSeconds'], deadline)
 
-    def test_whisparr_quick_preference_preserves_existing_placement(self):
+    def test_movers_prefer_nodes_without_etcd_and_keep_existing_placement(self):
         required_key = 'requiredDuringSchedulingIgnoredDuringExecution'
         preferred_key = 'preferredDuringSchedulingIgnoredDuringExecution'
-        required = {'nodeSelectorTerms': [{'matchExpressions': [{
-            'key': 'kubernetes.io/hostname', 'operator': 'NotIn',
-            'values': ['k8s-chronos', 'k8s-rhea'],
-        }]}]}
-        affinity = {'nodeAffinity': {required_key: required}}
+
+        def term(key, operator, values=None):
+            expression = {'key': key, 'operator': operator}
+            if values:
+                expression['values'] = values
+            return {'matchExpressions': [expression]}
+
+        pinned = {required_key: {'nodeSelectorTerms': [
+            term('kubernetes.io/hostname', 'In', ['k8s-tethys'])]}}
+        own_preference = {preferred_key: [
+            {'weight': 1, 'preference': term('kubernetes.io/hostname', 'In', ['k8s-tethys'])}]}
+        workers_first = {preferred_key: [
+            {'weight': 100, 'preference': term('node-role.kubernetes.io/control-plane', 'DoesNotExist')},
+            {'weight': 50, 'preference': term('kubernetes.io/hostname', 'NotIn', ['k8s-rhea'])},
+        ]}
         cases = (
-            ('whisparr-vfy-q-fixture', 'whisparr', 'arrs', 'kopiur', True, 7200),
-            ('whisparr-vfy-d-fixture', 'whisparr', 'arrs', 'kopiur', False, 3600),
-            ('whisparr-vfy-q-fixture', 'radarr', 'arrs', 'kopiur', False, 3600),
-            ('whisparr-vfy-q-fixture', 'whisparr', 'default', 'kopiur', False, 172800),
-            ('whisparr-vfy-q-fixture', 'whisparr', 'arrs', 'other', False, 172800),
+            ('verify', 'plex', 'media', 'kopiur', None, workers_first),
+            ('repository', 'pocket-id-nas-smb', 'security', 'kopiur', None, workers_first),
+            ('config', 'radarr', 'arrs', 'kopiur', pinned, {**pinned, **workers_first}),
+            ('config', 'radarr', 'arrs', 'kopiur', own_preference, own_preference),
+            ('verify', 'plex', 'media', 'other', None, None),
         )
         mutated = self.apply_jobs([
-            ('verify', app, namespace, manager, name, affinity)
-            for name, app, namespace, manager, _, _ in cases
+            (key, value, namespace, manager, 'placement-fixture', affinity and {'nodeAffinity': affinity})
+            for key, value, namespace, manager, affinity, _ in cases
         ])
-        for (name, app, namespace, manager, changed, deadline), doc in zip(cases, mutated):
-            with self.subTest(name=name, app=app, namespace=namespace, manager=manager):
-                spec = doc['spec']
-                self.assertEqual(spec['activeDeadlineSeconds'], deadline)
-                expected: dict[str, object] = {required_key: required}
-                if changed:
-                    expected[preferred_key] = [{
-                        'weight': 100, 'preference': {'matchExpressions': [{
-                            'key': 'kubernetes.io/hostname', 'operator': 'NotIn',
-                            'values': ['k8s-oceanus'],
-                        }]},
-                    }]
-                self.assertEqual(spec['template']['spec']['affinity'], {'nodeAffinity': expected})
+        for (*labels, existing, expected), doc in zip(cases, mutated):
+            with self.subTest(labels=labels, existing=existing):
+                self.assertEqual(doc['spec']['template']['spec'].get('affinity'),
+                                 expected and {'nodeAffinity': expected})
+
+    def test_whisparr_quick_verify_deadline_is_scoped(self):
+        cases = (
+            ('whisparr-vfy-q-fixture', 'whisparr', 'arrs', 'kopiur', 7200),
+            ('whisparr-vfy-d-fixture', 'whisparr', 'arrs', 'kopiur', 3600),
+            ('whisparr-vfy-q-fixture', 'radarr', 'arrs', 'kopiur', 3600),
+            ('whisparr-vfy-q-fixture', 'whisparr', 'default', 'kopiur', 172800),
+            ('whisparr-vfy-q-fixture', 'whisparr', 'arrs', 'other', 172800),
+        )
+        self.assert_deadlines(cases)
 
     def test_radarr_quick_verify_deadline_is_scoped(self):
         cases = (
@@ -150,15 +146,7 @@ class MoverDeadlineTests(unittest.TestCase):
             ('radarr-vfy-q-fixture', 'radarr', 'default', 'kopiur', 172800),
             ('radarr-vfy-q-fixture', 'radarr', 'arrs', 'other', 172800),
         )
-        mutated = self.apply_jobs([
-            ('verify', app, namespace, manager, name)
-            for name, app, namespace, manager, _ in cases
-        ])
-        for (name, app, namespace, manager, deadline), doc in zip(cases, mutated):
-            with self.subTest(name=name, app=app, namespace=namespace, manager=manager):
-                spec = doc['spec']
-                self.assertEqual(spec['activeDeadlineSeconds'], deadline)
-                self.assertNotIn('affinity', spec['template']['spec'])
+        self.assert_deadlines(cases)
 
     def test_cohort_job_types_are_capped(self):
         cases = [(key, value) for app in APPS for key, value in mover_labels(app)]

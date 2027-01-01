@@ -134,7 +134,18 @@ check_network_policy() {
           (
             if strenv(SET_KIND) == "maudecode" then
               ([.spec.egress[]? | select(has("toEntities") or has("toCIDR"))] | length == 0) and
-              (.spec.egress | length == 2)
+              ([.spec.egress[]? | select(
+                (.toEndpoints | length == 1) and
+                (.toEndpoints[0].matchLabels | length == 3) and
+                (.toEndpoints[0].matchLabels["k8s:io.kubernetes.pod.namespace"] == "services") and
+                (.toEndpoints[0].matchLabels["app.kubernetes.io/instance"] == "convex") and
+                (.toEndpoints[0].matchLabels["app.kubernetes.io/controller"] == "backend") and
+                (.toPorts | length == 1) and
+                (.toPorts[0].ports | length == 1) and
+                (.toPorts[0].ports[0].port == "3210") and
+                (.toPorts[0].ports[0].protocol == "TCP")
+              )] | length == 1) and
+              (.spec.egress | length == 3)
             else
               ([.spec.egress[]? | select(
                 (.toEntities | length == 1) and

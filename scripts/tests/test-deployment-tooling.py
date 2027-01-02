@@ -1344,10 +1344,8 @@ if not release.exists():
                     self.assertEqual(len(active_silences), 2, active_silences)
                     pr1_release.write_text("go", encoding="utf-8")
                     pr2_release.write_text("go", encoding="utf-8")
-                    out1, err1 = p1.communicate(timeout=15)
-                    out2, err2 = p2.communicate(timeout=15)
-                    self.assertEqual(p1.returncode, 0, f"PR 1 failed:\n{out1}\n{err1}")
-                    self.assertEqual(p2.returncode, 0, f"PR 2 failed:\n{out2}\n{err2}")
+                    self._finish_delivery(p1, "801")
+                    self._finish_delivery(p2, "802")
                 finally:
                     pr1_release.write_text("go", encoding="utf-8")
                     pr2_release.write_text("go", encoding="utf-8")
@@ -1377,6 +1375,17 @@ if not release.exists():
                 return
             time.sleep(0.05)
         self.fail(message)
+
+    def _finish_delivery(self, proc: subprocess.Popen[str], label: str, *, expected: int = 0) -> tuple[str, str]:
+        """Wait for a pr-deliver process and fail with its output if it hangs or exits otherwise."""
+        try:
+            out, err = proc.communicate(timeout=20)
+        except subprocess.TimeoutExpired as exc:
+            # The exception carries what was read so far, as bytes even in text mode.
+            out, err = ((part or b"").decode(errors="replace") for part in (exc.stdout, exc.stderr))
+            self.fail(f"PR {label} never finished:\nstdout:\n{out}\nstderr:\n{err}")
+        self.assertEqual(proc.returncode, expected, f"PR {label}:\nstdout:\n{out}\nstderr:\n{err}")
+        return out, err
 
     def _make_queue_gh_and_verify(
         self,
@@ -1637,8 +1646,7 @@ if release:
 
                     p1_release.write_text("go", encoding="utf-8")
                     for proc, label in ((p1, "811"), (p2, "812"), (p3, "813")):
-                        out, err = proc.communicate(timeout=20)
-                        self.assertEqual(proc.returncode, 0, f"PR {label} failed:\n{out}\n{err}")
+                        self._finish_delivery(proc, label)
 
                     self.assertEqual(merge_log.read_text().splitlines(), ["811", "812", "813"])
                 finally:
@@ -1782,8 +1790,7 @@ if release:
 
                     p2_release.write_text("go", encoding="utf-8")
                     for proc, label in ((p1, "821"), (p2, "822"), (p3, "823")):
-                        out, err = proc.communicate(timeout=20)
-                        self.assertEqual(proc.returncode, 0, f"PR {label} failed:\n{out}\n{err}")
+                        self._finish_delivery(proc, label)
                     self.assertEqual(merge_log.read_text().splitlines(), ["821", "822", "823"])
                 finally:
                     p1_release.write_text("go", encoding="utf-8")
@@ -1835,6 +1842,37 @@ if release:
                     "TMPDIR": str(temp),
                 }
                 p1_entered, p1_release = temp / "p1-entered", temp / "p1-release"
+                # PR 832's `cluster-maintenance begin` waits at this gate, so it outlives PR 832 and
+                # runs once PR 831's window is gone. The lock is held until that command exits.
+                begin_entered, begin_release = temp / "begin-entered", temp / "begin-release"
+                begin_running = temp / "begin-running.lock"
+                gated_begin = self.executable(
+                    temp / "gated-cluster-maintenance",
+                    f"""#!/usr/bin/env python3
+import fcntl, os, sys, time
+from pathlib import Path
+fd = os.open({str(begin_running)!r}, os.O_CREAT | os.O_RDWR, 0o600)
+fcntl.flock(fd, fcntl.LOCK_EX)
+os.set_inheritable(fd, True)
+Path({str(begin_entered)!r}).write_text('ready', encoding='utf-8')
+deadline = time.monotonic() + 20
+while not Path({str(begin_release)!r}).exists():
+    if time.monotonic() > deadline or not Path({str(temp)!r}).exists():
+        raise SystemExit(1)
+    time.sleep(0.05)
+real = {str(self.repo / "scripts/cluster-maintenance")!r}
+os.execv(real, [real, *sys.argv[1:]])
+""",
+                )
+
+                def begin_exited() -> bool:
+                    with begin_running.open("r+") as stream:
+                        try:
+                            fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        except BlockingIOError:
+                            return False
+                    return True
+
                 procs: list[subprocess.Popen[str]] = []
                 try:
                     p1 = subprocess.Popen(
@@ -1877,16 +1915,15 @@ if release:
                             str(temp / "pr-832.json"),
                         ],
                         cwd=self.repo,
-                        env=clean_subprocess_env(extra=shared_env),
+                        env=clean_subprocess_env(
+                            extra={**shared_env, "CLUSTER_MAINTENANCE_BIN": str(gated_begin)}
+                        ),
                         text=True,
                         stdout=subprocess.PIPE,
                         stderr=subprocess.PIPE,
                     )
                     procs.append(p2)
-                    self._wait_until(
-                        lambda: any("pr-832-" in p.name for p in queue_dir.glob("*.json")),
-                        message="PR 832 never entered queue",
-                    )
+                    self._wait_until(lambda: begin_entered.exists(), message="PR 832 never asked for a window")
                     # Hard-kill PR 832 while its queue file remains on disk.
                     p2.kill()
                     p2.communicate(timeout=5)
@@ -1894,6 +1931,11 @@ if release:
                         any("pr-832-" in p.name for p in queue_dir.glob("*.json")),
                         "expected stale queue file to remain after SIGKILL",
                     )
+
+                    p1_release.write_text("go", encoding="utf-8")
+                    self._finish_delivery(p1, "831")
+                    begin_release.write_text("go", encoding="utf-8")
+                    self._wait_until(begin_exited, message="PR 832's orphaned begin never exited")
 
                     p3 = subprocess.Popen(
                         [
@@ -1914,15 +1956,12 @@ if release:
                         stderr=subprocess.PIPE,
                     )
                     procs.append(p3)
-                    p1_release.write_text("go", encoding="utf-8")
-                    out1, err1 = p1.communicate(timeout=20)
-                    out3, err3 = p3.communicate(timeout=20)
-                    self.assertEqual(p1.returncode, 0, f"PR 831 failed:\n{out1}\n{err1}")
-                    self.assertEqual(p3.returncode, 0, f"PR 833 failed:\n{out3}\n{err3}")
+                    self._finish_delivery(p3, "833")
                     self.assertEqual(merge_log.read_text().splitlines(), ["831", "833"])
                     self.assertFalse(any("pr-832-" in p.name for p in queue_dir.glob("*.json")))
                 finally:
                     p1_release.write_text("go", encoding="utf-8")
+                    begin_release.write_text("go", encoding="utf-8")
                     for proc in procs:
                         if proc.poll() is None:
                             proc.kill()
@@ -2003,12 +2042,11 @@ if release:
                                     break
                             self.assertTrue(seen_wait, "PR 841 never entered conflict wait")
                             am.silences[other]["status"]["state"] = "expired"
-                            out, err = proc.communicate(timeout=15)
+                            _, err = self._finish_delivery(proc, "841", expected=1)
                         finally:
                             if proc.poll() is None:
                                 proc.kill()
                                 proc.communicate(timeout=5)
-                        self.assertEqual(proc.returncode, 1, f"stdout:\n{out}\nstderr:\n{err}")
                         self.assertIn(expected_err, err)
                         self.assertFalse(merge_log.exists(), "merge must not run after failed recheck")
                         self.assertEqual(am.posts, [], "no maintenance window may open on failed recheck")
@@ -2079,12 +2117,11 @@ if release:
                             break
                     self.assertTrue(seen_wait, "PR 842 never entered conflict wait")
                     am.silences[other]["status"]["state"] = "expired"
-                    out, err = proc.communicate(timeout=15)
+                    self._finish_delivery(proc, "842")
                 finally:
                     if proc.poll() is None:
                         proc.kill()
                         proc.communicate(timeout=5)
-                self.assertEqual(proc.returncode, 0, f"stdout:\n{out}\nstderr:\n{err}")
                 self.assertEqual(merge_log.read_text().splitlines(), ["842"])
         finally:
             am.close()
@@ -2182,12 +2219,11 @@ if release:
                             break
                     self.assertTrue(seen_wait, "PR 852 never entered conflict wait")
                     am.silences[other]["status"]["state"] = "expired"
-                    slow_out, slow_err = slow_proc.communicate(timeout=15)
+                    _, slow_err = self._finish_delivery(slow_proc, "852", expected=4)
                 finally:
                     if slow_proc.poll() is None:
                         slow_proc.kill()
                         slow_proc.communicate(timeout=5)
-                self.assertEqual(slow_proc.returncode, 4, f"stdout:\n{slow_out}\nstderr:\n{slow_err}")
                 self.assertIn("timed out", slow_err)
                 self.assertFalse(merge_log.exists())
                 self.assertEqual(am.posts, [])

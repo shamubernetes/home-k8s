@@ -281,6 +281,15 @@ def build_parser():
         "--recovery-plan",
         help="exact protected home-k8s rollback PR URL",
     )
+    begin_parser.add_argument(
+        "--owner-pid",
+        type=int,
+        metavar="PID",
+        help=(
+            "parent process that will end this window; begin refuses to leave a window open "
+            "once that process has exited"
+        ),
+    )
     renew_parser = subparsers.add_parser("renew", help="extend an active owned silence")
     renew_parser.add_argument("--id", required=True, help="exact maintenance silence ID")
     renew_parser.add_argument("--duration", type=parse_duration, default=DEFAULT_DURATION)
@@ -327,6 +336,7 @@ def main():
                     scope,
                     args.force,
                     kustomizations=args.kustomizations or None,
+                    owner_pid=args.owner_pid,
                 )
             elif args.command == "renew":
                 result = coordinated_renew(cluster, args.id, args.duration)

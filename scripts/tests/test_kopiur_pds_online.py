@@ -100,13 +100,14 @@ class OnlineTests(unittest.TestCase):
 
     def test_no_writer_control_and_concurrent_wal_progress(self):
         # A real WAL writer stays alive and commits while capture prepares escrow.
-        code = '''import sqlite3,sys,time
+        # It stops by itself once this process is gone, so a killed test run leaves nothing writing.
+        code = '''import os,sqlite3,sys,time
 c=sqlite3.connect(sys.argv[1]); c.execute('pragma journal_mode=WAL')
 print('ready',flush=True)
-while True:
+while os.getppid()==int(sys.argv[2]):
  c.execute('update fixture set n=n+1');c.commit();time.sleep(.001)
 '''
-        writer = subprocess.Popen([sys.executable, '-c', code, str(self.root / 'account.sqlite')],
+        writer = subprocess.Popen([sys.executable, '-c', code, str(self.root / 'account.sqlite'), str(os.getpid())],
                                   stdout=subprocess.PIPE, text=True)
         assert writer.stdout is not None
         try:
@@ -119,7 +120,7 @@ while True:
             with closing(sqlite3.connect(self.root / 'account.sqlite')) as c:
                 self.assertGreater(c.execute('select n from fixture').fetchone()[0], before)
         finally:
-            writer.terminate()
+            writer.kill()  # A runner that ignores SIGTERM passes that on, and terminate() would do nothing.
             writer.wait(timeout=5)
             writer.stdout.close()
         source = SCRIPT.read_text()

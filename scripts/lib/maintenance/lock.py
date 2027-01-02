@@ -24,7 +24,18 @@ LEASE_DURATION_SECONDS = 120
 LEASE_RENEW_INTERVAL_SECONDS = 30
 
 
-class FileBeginLock:
+class BeginLock:
+    """Shared begin-lock checks; owner_pid is the parent process the window is opened for."""
+
+    owner_pid = None
+
+    def assert_healthy(self):
+        # A killed parent cannot close the window, so its orphaned begin must not leave one open.
+        if self.owner_pid is not None and os.getppid() != self.owner_pid:
+            raise MaintenanceError(f"owner process {self.owner_pid} exited before its window opened")
+
+
+class FileBeginLock(BeginLock):
     def __init__(self, path):
         self.path = path
         self.handle = None
@@ -40,11 +51,8 @@ class FileBeginLock:
             fcntl.flock(self.handle.fileno(), fcntl.LOCK_UN)
             self.handle.close()
 
-    def assert_healthy(self):
-        return
 
-
-class KubernetesBeginLock:
+class KubernetesBeginLock(BeginLock):
     def __init__(self):
         self.namespace = os.environ.get("ALERTMANAGER_NAMESPACE", "observability")
         self.identity = f"{socket.gethostname()}-{os.getpid()}-{uuid.uuid4()}"
@@ -101,6 +109,7 @@ class KubernetesBeginLock:
                 return
 
     def assert_healthy(self):
+        super().assert_healthy()
         if self.renewal_error:
             raise self.renewal_error
 
@@ -223,6 +232,8 @@ class KubernetesBeginLock:
             )
 
 
-def begin_lock():
+def begin_lock(owner_pid=None):
     path = os.environ.get("MAINTENANCE_LOCK_FILE")
-    return FileBeginLock(path) if path else KubernetesBeginLock()
+    lock = FileBeginLock(path) if path else KubernetesBeginLock()
+    lock.owner_pid = owner_pid
+    return lock

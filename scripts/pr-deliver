@@ -541,6 +541,8 @@ def begin_maintenance(
         f"PR #{pr_number}: {pr_title[:120]}",
         "--duration",
         duration,
+        "--owner-pid",
+        str(os.getpid()),
     ]
     if scope_file is not None:
         begin_args.extend(["--scope-file", str(scope_file)])

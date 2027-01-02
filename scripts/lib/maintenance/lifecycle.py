@@ -472,12 +472,12 @@ def begin(cluster, reason, duration, allowed_alerts=None, independent_silences=N
 
 def coordinated_begin(cluster, reason, duration, allowed_alerts=None, status_api=None,
                       independent_silences=None, recovery_alerts=None, recovery_plan=None, scope=None,
-                      force=False, kustomizations=None):
+                      force=False, kustomizations=None, owner_pid=None):
     scope, recovery_alerts, kustomizations = validate_begin_inputs(
         reason, duration, allowed_alerts, independent_silences,
         recovery_alerts, recovery_plan, scope, force, kustomizations=kustomizations,
     )
-    with begin_lock() as lock:
+    with begin_lock(owner_pid) as lock:
         return _begin_locked(
             cluster,
             lock,
